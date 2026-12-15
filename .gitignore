@@ -41,3 +41,7 @@ example
 # generated native folders
 /ios
 /android
+
+# Local native module build & Gradle caches
+modules/**/android/build/
+modules/**/android/.gradle/

@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android", "web"],
+  "apple": {
+    "modules": ["NativePulseApisModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.nativepulseapis.NativePulseApisModule"]
+  }
+}
