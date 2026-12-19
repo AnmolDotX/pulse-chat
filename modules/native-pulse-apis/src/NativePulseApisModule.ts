@@ -1,10 +1,27 @@
 import { NativeModule, requireNativeModule } from "expo";
 
-import { NativePulseApisModuleEvents } from "./NativePulseApis.types";
+import { NativePulseApisModuleEvents, RadioStatus } from "./NativePulseApis.types";
 
 declare class NativePulseApisModule extends NativeModule<NativePulseApisModuleEvents> {
   setValueAsync(value: string): Promise<void>;
   getDeviceInfo(): Promise<string>;
+  getSystemTheme(): "dark" | "light";
+  getRadioStatus(): Promise<RadioStatus>;
+  requestEnableBluetooth(): Promise<void>;
+  openWifiSettings(): Promise<void>;
+  openLocationSettings(): Promise<void>;
+
+  initialize(serviceId: string): Promise<boolean>;
+  startAdvertising(endpointName: string): Promise<void>;
+  stopAdvertising(): Promise<void>;
+  startDiscovery(): Promise<void>;
+  stopDiscovery(): Promise<void>;
+  requestConnection(endpointId: string, localName: string): Promise<void>;
+  acceptConnection(endpointId: string): Promise<void>;
+  rejectConnection(endpointId: string): Promise<void>;
+  sendBytes(endpointId: string, payload: string): Promise<string>;
+  disconnect(endpointId: string): Promise<void>;
+  stopAllEndpoints(): Promise<void>;
 }
 
 export default requireNativeModule<NativePulseApisModule>("NativePulseApis");
