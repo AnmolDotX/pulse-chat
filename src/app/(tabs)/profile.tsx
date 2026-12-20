@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   Alert,
   AppState,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -366,6 +367,15 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     padding: 18,
     gap: 16,
+    ...Platform.select({
+      android: { elevation: 2 },
+      ios: {
+        shadowColor: "#000",
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.05,
+        shadowRadius: 6,
+      },
+    }),
   },
   heroTop: { flexDirection: "row", alignItems: "center", gap: 14 },
   avatarCircle: {
@@ -443,6 +453,15 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     padding: 18,
     gap: 10,
+    ...Platform.select({
+      android: { elevation: 2 },
+      ios: {
+        shadowColor: "#000",
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.05,
+        shadowRadius: 6,
+      },
+    }),
   },
   sectionHeader: {
     flexDirection: "row",

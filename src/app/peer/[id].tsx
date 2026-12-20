@@ -1,4 +1,12 @@
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  Alert,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -71,9 +79,18 @@ export default function PeerDetailSheet() {
           text: "Forget",
           style: "destructive",
           onPress: () => {
-            void NetworkingCoordinator.forgetPeer(peer.id).then(() => {
-              router.back();
-            });
+            void NetworkingCoordinator.forgetPeer(peer.id)
+              .then(() => {
+                router.back();
+              })
+              .catch((error: unknown) => {
+                Alert.alert(
+                  "Forget Failed",
+                  error instanceof Error
+                    ? error.message
+                    : "Could not remove device."
+                );
+              });
           },
         },
       ]
@@ -173,10 +190,12 @@ export default function PeerDetailSheet() {
             onPress={() => {
               void NetworkingCoordinator.requestConnection(
                 inRangeEndpointId
-              ).catch(() => {
+              ).catch((error: unknown) => {
                 Alert.alert(
                   "Reconnect Failed",
-                  "Could not reconnect. Make sure the device is still in range."
+                  error instanceof Error
+                    ? error.message
+                    : "Could not reconnect. Make sure the device is still in range."
                 );
               });
             }}
@@ -300,6 +319,15 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     padding: 16,
     gap: 8,
+    ...Platform.select({
+      android: { elevation: 2 },
+      ios: {
+        shadowColor: "#000",
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.05,
+        shadowRadius: 6,
+      },
+    }),
   },
   label: {
     fontSize: 12,

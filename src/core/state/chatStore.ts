@@ -14,6 +14,7 @@ interface ChatStoreState {
 
   refreshConversations: () => Promise<void>;
   loadMessagesForPeer: (peerId: string) => Promise<void>;
+  clearPeerMessages: (peerId: string) => void;
   setActivePeerId: (peerId: string | null) => void;
 }
 
@@ -58,6 +59,17 @@ export const useChatStore = create<ChatStoreState>((set) => ({
       },
     }));
   },
+
+  clearPeerMessages: (peerId: string) =>
+    set((state) => {
+      if (!state.messagesByPeer[peerId]) return state;
+      const next = { ...state.messagesByPeer };
+      delete next[peerId];
+      return {
+        messagesByPeer: next,
+        activePeerId: state.activePeerId === peerId ? null : state.activePeerId,
+      };
+    }),
 
   setActivePeerId: (activePeerId) => set({ activePeerId }),
 }));

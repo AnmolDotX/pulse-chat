@@ -191,7 +191,12 @@ export default function ChatThreadScreen() {
             }}
             style={[
               styles.reconnectChip,
-              { backgroundColor: colors.accentSoft },
+              {
+                backgroundColor: colors.accentSoft,
+                borderColor: isDark
+                  ? "rgba(34, 197, 94, 0.24)"
+                  : "rgba(14, 90, 58, 0.18)",
+              },
             ]}
           >
             <Text style={[styles.reconnectText, { color: colors.accent }]}>
@@ -410,6 +415,7 @@ const styles = StyleSheet.create({
   headerName: { fontSize: 16, fontWeight: "700" },
   headerStatus: { fontSize: 12, fontWeight: "600" },
   reconnectChip: {
+    borderWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,

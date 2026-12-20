@@ -128,6 +128,20 @@ export const UserRepository = {
 
   async deletePeer(peerId: string): Promise<void> {
     const db = await DatabaseManager.getDatabase();
-    await db.runAsync("DELETE FROM users WHERE id = ? AND is_self = 0", [peerId]);
+    await db.withTransactionAsync(async () => {
+      // Delete dependent records first to satisfy foreign_keys = ON.
+      // file_chunks rows cascade automatically when their parent file is deleted.
+      await db.runAsync(
+        "DELETE FROM files WHERE owner_id = ? OR recipient_id = ?",
+        [peerId, peerId]
+      );
+      await db.runAsync(
+        "DELETE FROM messages WHERE sender_id = ? OR recipient_id = ?",
+        [peerId, peerId]
+      );
+      await db.runAsync("DELETE FROM users WHERE id = ? AND is_self = 0", [
+        peerId,
+      ]);
+    });
   },
 };

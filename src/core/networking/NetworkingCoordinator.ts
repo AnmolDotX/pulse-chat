@@ -1,6 +1,7 @@
 import { Vibration } from "react-native";
 import { UserRepository } from "@/core/database/repositories/UserRepository";
 import { useAppStore } from "@/core/state/appStore";
+import { useChatStore } from "@/core/state/chatStore";
 import { useConnectionStore } from "@/core/state/connectionStore";
 import { useDiscoveryStore } from "@/core/state/discoveryStore";
 import type { LocalProfile, PeerUser } from "@/core/types/models";
@@ -89,6 +90,25 @@ class NetworkingCoordinatorImpl {
   private lastKnownNames = new Map<string, { displayName: string; avatarValue: string }>();
   private appListeners = new Set<ApplicationEnvelopeListener>();
   private sessionReadyListeners = new Set<PeerSessionReadyListener>();
+  private transitionInFlight = false;
+  private rediscoverTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private clearRediscoverTimer(): void {
+    if (this.rediscoverTimer) {
+      clearTimeout(this.rediscoverTimer);
+      this.rediscoverTimer = null;
+    }
+  }
+
+  private scheduleRediscovery(delayMs = 700): void {
+    this.clearRediscoverTimer();
+    this.rediscoverTimer = setTimeout(() => {
+      this.rediscoverTimer = null;
+      if (useDiscoveryStore.getState().isDiscovering && !this.transitionInFlight) {
+        void this.restartDiscovery();
+      }
+    }, delayMs);
+  }
 
   private clearRequestTimeout(endpointId: string): void {
     const timer = this.pendingTimeouts.get(endpointId);
@@ -132,73 +152,98 @@ class NetworkingCoordinatorImpl {
   }
 
   async start(profile: LocalProfile): Promise<void> {
-    this.localProfile = profile;
-    await this.refreshTrustedPeers();
-
-    if (!this.initialized) {
-      await this.transport.initialize(SERVICE_ID);
-      this.initialized = true;
-    }
-
-    this.ensureSubscribed();
-
-    const discovery = useDiscoveryStore.getState();
-    discovery.setLastError(null);
-
-    const endpointName = encodeEndpointName(profile);
+    if (this.transitionInFlight) return;
+    this.transitionInFlight = true;
+    useDiscoveryStore.getState().setTransitioning(true);
 
     try {
-      if (!discovery.isAdvertising) {
-        await this.transport.startAdvertising(endpointName);
-        useDiscoveryStore.getState().setAdvertising(true);
-      }
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : "Failed to start advertising.";
-      if (isAlreadyActiveError(msg, "advertising")) {
-        useDiscoveryStore.getState().setAdvertising(true);
-      } else {
-        useDiscoveryStore.getState().setAdvertising(false);
-        const friendly = toFriendlyNetworkError(msg);
-        if (friendly) {
-          useDiscoveryStore.getState().setLastError(friendly);
-        }
-      }
-    }
+      this.localProfile = profile;
+      await this.refreshTrustedPeers();
 
-    try {
-      if (!useDiscoveryStore.getState().isDiscovering) {
-        await this.transport.startDiscovery();
-        useDiscoveryStore.getState().setDiscovering(true);
+      if (!this.initialized) {
+        await this.transport.initialize(SERVICE_ID);
+        this.initialized = true;
       }
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : "Failed to start discovery.";
-      if (isAlreadyActiveError(msg, "discovery")) {
-        useDiscoveryStore.getState().setDiscovering(true);
-      } else {
-        useDiscoveryStore.getState().setDiscovering(false);
-        const friendly = toFriendlyNetworkError(msg);
-        if (friendly) {
-          useDiscoveryStore.getState().setLastError(friendly);
-        }
-      }
+
+      this.ensureSubscribed();
+
+      const discovery = useDiscoveryStore.getState();
+      discovery.setLastError(null);
+
+      const endpointName = encodeEndpointName(profile);
+
+      const advTask = discovery.isAdvertising
+        ? Promise.resolve()
+        : this.transport
+            .startAdvertising(endpointName)
+            .then(() => {
+              useDiscoveryStore.getState().setAdvertising(true);
+            })
+            .catch((error: unknown) => {
+              const msg =
+                error instanceof Error
+                  ? error.message
+                  : "Failed to start advertising.";
+              if (isAlreadyActiveError(msg, "advertising")) {
+                useDiscoveryStore.getState().setAdvertising(true);
+              } else {
+                useDiscoveryStore.getState().setAdvertising(false);
+                const friendly = toFriendlyNetworkError(msg);
+                if (friendly) {
+                  useDiscoveryStore.getState().setLastError(friendly);
+                }
+              }
+            });
+
+      const discTask = discovery.isDiscovering
+        ? Promise.resolve()
+        : this.transport
+            .startDiscovery()
+            .then(() => {
+              useDiscoveryStore.getState().setDiscovering(true);
+            })
+            .catch((error: unknown) => {
+              const msg =
+                error instanceof Error
+                  ? error.message
+                  : "Failed to start discovery.";
+              if (isAlreadyActiveError(msg, "discovery")) {
+                useDiscoveryStore.getState().setDiscovering(true);
+              } else {
+                useDiscoveryStore.getState().setDiscovering(false);
+                const friendly = toFriendlyNetworkError(msg);
+                if (friendly) {
+                  useDiscoveryStore.getState().setLastError(friendly);
+                }
+              }
+            });
+
+      await Promise.allSettled([advTask, discTask]);
+    } finally {
+      this.transitionInFlight = false;
+      useDiscoveryStore.getState().setTransitioning(false);
     }
   }
 
   async stop(): Promise<void> {
-    this.clearAllTimeouts();
+    this.clearRediscoverTimer();
+    if (this.transitionInFlight) return;
+    this.transitionInFlight = true;
+    useDiscoveryStore.getState().setTransitioning(true);
+
     try {
-      await this.transport.stopAdvertising();
-    } catch {
-      // Ignore stop errors when already stopped
+      this.clearAllTimeouts();
+      await Promise.allSettled([
+        this.transport.stopAdvertising(),
+        this.transport.stopDiscovery(),
+      ]);
+      const discovery = useDiscoveryStore.getState();
+      discovery.setAdvertising(false);
+      discovery.setDiscovering(false);
+    } finally {
+      this.transitionInFlight = false;
+      useDiscoveryStore.getState().setTransitioning(false);
     }
-    try {
-      await this.transport.stopDiscovery();
-    } catch {
-      // Ignore stop errors when already stopped
-    }
-    const discovery = useDiscoveryStore.getState();
-    discovery.setAdvertising(false);
-    discovery.setDiscovering(false);
   }
 
   private async restartDiscovery(): Promise<void> {
@@ -278,6 +323,29 @@ class NetworkingCoordinatorImpl {
         );
       }
 
+      if (
+        msg.includes("8009") ||
+        msg.includes("STATUS_OUT_OF_ORDER")
+      ) {
+        try {
+          await this.transport.disconnect(endpointId);
+        } catch {
+          // Ignore cleanup errors before retrying
+        }
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        useConnectionStore.getState().setOutgoingRequestEndpointId(endpointId);
+        try {
+          await this.transport.requestConnection(
+            endpointId,
+            encodeEndpointName(profile)
+          );
+          return;
+        } catch (retryError) {
+          useConnectionStore.getState().setOutgoingRequestEndpointId(null);
+          throw retryError;
+        }
+      }
+
       const friendly = toFriendlyNetworkError(msg);
       if (friendly) {
         useDiscoveryStore.getState().setLastError(friendly);
@@ -324,6 +392,8 @@ class NetworkingCoordinatorImpl {
       await this.transport.disconnect(endpointId);
     } finally {
       useConnectionStore.getState().removeActiveSession(endpointId);
+      useDiscoveryStore.getState().removeEndpointFromInRange(endpointId);
+      this.scheduleRediscovery(700);
     }
   }
 
@@ -331,7 +401,10 @@ class NetworkingCoordinatorImpl {
     await this.disconnectPeer(userId);
     await UserRepository.deletePeer(userId);
     useDiscoveryStore.getState().clearPeerInRange(userId);
+    useChatStore.getState().clearPeerMessages(userId);
+    await useChatStore.getState().refreshConversations();
     await this.refreshTrustedPeers();
+    void this.restartDiscovery();
   }
 
   onApplicationEnvelope(listener: ApplicationEnvelopeListener): () => void {
@@ -600,6 +673,7 @@ class NetworkingCoordinatorImpl {
     const discovery = useDiscoveryStore.getState();
     discovery.removeEndpointFromInRange(ev.endpointId);
     discovery.removeStranger(ev.endpointId);
+    this.scheduleRediscovery(700);
   }
 
   private handleNetworkError(ev: NetworkErrorEvent): void {

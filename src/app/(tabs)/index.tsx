@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { Alert, AppState, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  Alert,
+  AppState,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -30,6 +39,7 @@ export default function RadarScreen() {
 
   const isDiscovering = useDiscoveryStore((s) => s.isDiscovering);
   const isAdvertising = useDiscoveryStore((s) => s.isAdvertising);
+  const isTransitioning = useDiscoveryStore((s) => s.isTransitioning);
   const lastError = useDiscoveryStore((s) => s.lastError);
   const nearbyStrangersMap = useDiscoveryStore((s) => s.nearbyStrangers);
 
@@ -86,7 +96,7 @@ export default function RadarScreen() {
   );
 
   const handleToggleDiscovery = () => {
-    if (!profile) return;
+    if (!profile || isTransitioning) return;
     if (isDiscovering || isAdvertising) {
       userPausedRef.current = true;
       void NetworkingCoordinator.stop();
@@ -125,13 +135,24 @@ export default function RadarScreen() {
   };
 
   const handleReconnect = (endpointId: string) => {
-    void NetworkingCoordinator.requestConnection(endpointId).catch(() => {
-      Alert.alert(
-        "Reconnect Failed",
-        "Could not reconnect. Make sure the device is still in range."
-      );
-    });
+    void NetworkingCoordinator.requestConnection(endpointId).catch(
+      (error: unknown) => {
+        Alert.alert(
+          "Reconnect Failed",
+          error instanceof Error
+            ? error.message
+            : "Could not reconnect. Make sure the device is still in range."
+        );
+      }
+    );
   };
+
+  const subtleBorderColor = isDark
+    ? "rgba(255, 255, 255, 0.09)"
+    : "rgba(17, 22, 19, 0.08)";
+  const accentSubtleBorderColor = isDark
+    ? "rgba(34, 197, 94, 0.28)"
+    : "rgba(14, 90, 58, 0.20)";
 
   const showRadioBanner =
     !radioStatus.bluetoothEnabled || !radioStatus.wifiEnabled;
@@ -147,30 +168,46 @@ export default function RadarScreen() {
       <View style={styles.topBar}>
         <Pressable
           onPress={handleToggleDiscovery}
+          disabled={isTransitioning}
           style={({ pressed }) => [
             styles.statusPill,
-            { backgroundColor: colors.surface },
-            pressed ? styles.pressed : null,
+            {
+              backgroundColor: colors.surface,
+              borderColor: subtleBorderColor,
+            },
+            pressed && !isTransitioning ? styles.pressed : null,
           ]}
         >
-          <View
-            style={[
-              styles.statusDot,
-              {
-                backgroundColor: isDiscovering
-                  ? colors.success
-                  : colors.textMuted,
-              },
-            ]}
-          />
+          {isTransitioning ? (
+            <ActivityIndicator size="small" color={colors.accent} />
+          ) : (
+            <View
+              style={[
+                styles.statusDot,
+                {
+                  backgroundColor: isDiscovering
+                    ? colors.success
+                    : colors.textMuted,
+                },
+              ]}
+            />
+          )}
           <Text style={[styles.statusText, { color: colors.textPrimary }]}>
-            {isDiscovering ? "Discovering…" : "Discovery paused"}
+            {isTransitioning
+              ? isDiscovering
+                ? "Stopping…"
+                : "Starting…"
+              : isDiscovering
+                ? "Discovering…"
+                : "Discovery paused"}
           </Text>
-          <Ionicons
-            name={isDiscovering ? "pause" : "play"}
-            size={13}
-            color={colors.textSecondary}
-          />
+          {!isTransitioning ? (
+            <Ionicons
+              name={isDiscovering ? "pause" : "play"}
+              size={13}
+              color={colors.textSecondary}
+            />
+          ) : null}
         </Pressable>
 
         <Pressable
@@ -180,6 +217,10 @@ export default function RadarScreen() {
             {
               backgroundColor:
                 pendingCount > 0 ? colors.accentSoft : colors.surface,
+              borderColor:
+                pendingCount > 0
+                  ? accentSubtleBorderColor
+                  : subtleBorderColor,
             },
             pressed ? styles.pressed : null,
           ]}
@@ -283,9 +324,19 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
+    borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 9,
     borderRadius: 999,
+    ...Platform.select({
+      android: { elevation: 2 },
+      ios: {
+        shadowColor: "#000",
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.05,
+        shadowRadius: 6,
+      },
+    }),
   },
   statusDot: {
     width: 8,
@@ -301,8 +352,18 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
+    ...Platform.select({
+      android: { elevation: 2 },
+      ios: {
+        shadowColor: "#000",
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.05,
+        shadowRadius: 6,
+      },
+    }),
   },
   bellBadge: {
     position: "absolute",

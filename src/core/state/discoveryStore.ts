@@ -14,6 +14,7 @@ export interface NearbyStranger {
 interface DiscoveryStoreState {
   isAdvertising: boolean;
   isDiscovering: boolean;
+  isTransitioning: boolean;
   lastError: string | null;
   nearbyStrangers: Record<string, NearbyStranger>;
   /** Maps trusted peer userId -> currently discoverable Nearby endpointId */
@@ -21,6 +22,7 @@ interface DiscoveryStoreState {
 
   setAdvertising: (value: boolean) => void;
   setDiscovering: (value: boolean) => void;
+  setTransitioning: (value: boolean) => void;
   setLastError: (message: string | null) => void;
   upsertStranger: (params: {
     endpointId: string;
@@ -73,12 +75,14 @@ export function computeStableRadarPosition(
 export const useDiscoveryStore = create<DiscoveryStoreState>((set) => ({
   isAdvertising: false,
   isDiscovering: false,
+  isTransitioning: false,
   lastError: null,
   nearbyStrangers: {},
   inRangePeerEndpoints: {},
 
   setAdvertising: (isAdvertising) => set({ isAdvertising }),
   setDiscovering: (isDiscovering) => set({ isDiscovering }),
+  setTransitioning: (isTransitioning) => set({ isTransitioning }),
   setLastError: (lastError) => set({ lastError }),
 
   upsertStranger: ({ endpointId, displayName, avatarValue, idHint }) =>
@@ -173,6 +177,7 @@ export const useDiscoveryStore = create<DiscoveryStoreState>((set) => ({
     set({
       isAdvertising: false,
       isDiscovering: false,
+      isTransitioning: false,
       lastError: null,
       nearbyStrangers: {},
       inRangePeerEndpoints: {},

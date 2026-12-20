@@ -1,4 +1,11 @@
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -40,8 +47,11 @@ export function ConnectedDevicesSheet({
 }: ConnectedDevicesSheetProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const dragStartProgress = useSharedValue(0);
+  const chipBorderColor = isDark
+    ? "rgba(34, 197, 94, 0.24)"
+    : "rgba(14, 90, 58, 0.18)";
 
   const trustedPeers = useConnectionStore((s) => s.trustedPeers);
   const activeSessions = useConnectionStore((s) => s.activeSessions);
@@ -276,7 +286,10 @@ export function ConnectedDevicesSheet({
                       }}
                       style={({ pressed }) => [
                         styles.connectChip,
-                        { backgroundColor: colors.accentSoft },
+                        {
+                          backgroundColor: colors.accentSoft,
+                          borderColor: chipBorderColor,
+                        },
                         pressed ? styles.pressed : null,
                       ]}
                     >
@@ -312,6 +325,15 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 24,
     paddingHorizontal: 18,
     paddingTop: 10,
+    ...Platform.select({
+      android: { elevation: 6 },
+      ios: {
+        shadowColor: "#000",
+        shadowOffset: { width: 0, height: -4 },
+        shadowOpacity: 0.06,
+        shadowRadius: 12,
+      },
+    }),
   },
   header: {
     gap: 10,
@@ -442,6 +464,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   connectChip: {
+    borderWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,
