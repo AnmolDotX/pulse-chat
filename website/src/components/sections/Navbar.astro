@@ -1,17 +1,20 @@
 ---
+import { Image } from "astro:assets";
 import { SITE_LINKS } from "../../data/content";
+import pulseLogo from "../../assets/images/pulse-logo.png";
 ---
 
 <div class="nav-anchor">
   <nav class="floating-nav" aria-label="Primary navigation">
     <a class="brand" href="#top">
-      <span class="brand-mark" aria-hidden="true">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-          <circle cx="12" cy="12" r="9" stroke="#fff" stroke-opacity="0.45" stroke-width="2" />
-          <circle cx="12" cy="12" r="5" stroke="#fff" stroke-opacity="0.85" stroke-width="2" />
-          <circle cx="12" cy="12" r="2.2" fill="#4ADE80" />
-        </svg>
-      </span>
+      <Image
+        src={pulseLogo}
+        width={26}
+        height={26}
+        alt=""
+        class="brand-logo"
+        aria-hidden="true"
+      />
       Pulse
     </a>
 
