@@ -1,0 +1,176 @@
+---
+title: Project Setup and the Learning Phase
+description: Everything done before Stage 0, from cleaning the Expo template and setting up the dev client to building a throwaway Todo app to learn React Native.
+---
+
+# Project Setup and the Learning Phase
+
+Before touching the real product, we prepared the repository and built a **throwaway Todo app** to get comfortable with React Native coming from React.js. This page records that work and the lessons from it.
+
+---
+
+## 1. Starting point
+
+- Created with `create-expo-app` on **Expo SDK 58** (React Native 0.88, React 19, TypeScript, Expo Router, React Compiler enabled).
+- Package manager: **pnpm** (`pnpm-lock.yaml`).
+- Routes live in `src/app/` (Expo Router file-based routing).
+
+---
+
+## 2. Understanding `app.json`
+
+`app.json` is the source of truth for the native app identity. Because the project uses **Continuous Native Generation (CNG)**, the `android/` and `ios/` folders are generated from it (and from config plugins), and are git-ignored.
+
+| Field | Value | Meaning |
+| --- | --- | --- |
+| `name` / `slug` | `pulse-chat` | Display name / Expo project slug |
+| `scheme` | `pulsechat` | Deep-link scheme |
+| `android.package` | `com.zarasana.pulsechat` | Unique Android application ID |
+| `plugins` | `expo-router`, `expo-splash-screen` | Config plugins applied during prebuild |
+| `experiments.typedRoutes` | `true` | Type-safe `href`s |
+| `experiments.reactCompiler` | `true` | Automatic memoization |
+
+### Why it said `com.anonymous.pulsechat`
+
+When you run `create-expo-app` without an Expo account or owner, Expo fills in `anonymous` as the organization part of the reverse-domain ID. Android and the Play Store need a **globally unique** ID, so we renamed it to `com.zarasana.pulsechat`. **This must be settled before the first Play Store upload. After that it can never change.**
+
+---
+
+## 3. Cleaning the template
+
+The starter shipped demo tabs, themed components, hooks, demo images, and a `reset-project` script. We removed:
+
+- `src/app/explore.tsx`, `src/components/`, `src/constants/`, `src/hooks/`, `src/global.css`
+- Demo images in `assets/images/` (React logos, tab icons, tutorial images)
+- `scripts/reset-project.js` and its npm script
+
+…and reset to a minimal `Stack` root layout plus a single `index.tsx` screen.
+
+---
+
+## 4. Development build workflow (not Expo Go)
+
+Pulse ships custom native code (the local module and, later, Nearby Connections). **Expo Go only bundles Expo's own native modules**, so we use a **development build** (`expo-dev-client`).
+
+### `package.json` scripts we added
+
+| Script | Command | Purpose |
+| --- | --- | --- |
+| `start` | `expo start --dev-client` | Metro for the dev build |
+| `start:clear` | `expo start --dev-client --clear` | Clear the Metro cache |
+| `android` | `expo run:android` | Build and install on an emulator or device |
+| `android:device` | `expo run:android --device` | Pick a physical device |
+| `android:sync` | `expo prebuild --platform android` | Regenerate `android/` |
+| `android:clean` | `cd android && ./gradlew clean` | Clean the Gradle build |
+| `adb:devices` / `adb:reverse` | `adb devices` / `adb reverse tcp:8081 tcp:8081` | USB helpers |
+| `typecheck` | `tsc --noEmit` | Type safety gate |
+
+### Rule of thumb
+
+| You changed… | You need… |
+| --- | --- |
+| `.ts` / `.tsx` | Nothing. Metro hot-reloads. |
+| `.kt`, `.swift`, `build.gradle`, `AndroidManifest.xml`, `app.json`, a new native dependency | **Rebuild**: `pnpm run android:device` |
+
+---
+
+## 5. Lessons from connecting devices to Metro
+
+### 5.1 "Development servers" launcher screen
+
+Opening a dev build directly shows the **dev-client launcher**. It isn't the app UI. It waits for you to pick a Metro server.
+
+### 5.2 `ENETUNREACH` when pressing `a`
+
+```text
+java.net.ConnectException: Failed to connect to /192.168.1.x:8081
+Caused by: android.system.ErrnoException: connect failed: ENETUNREACH
+```
+
+- By default `expo start` runs in **LAN mode** and hands the phone your Mac's Wi-Fi IP.
+- If the phone's **Wi-Fi is off** (Airplane Mode, or mobile data only), that IP is unreachable.
+- Fixes:
+  - **USB:** keep `adb reverse tcp:8081 tcp:8081` and use `expo start --dev-client --localhost`, then connect to `http://localhost:8081`.
+  - **Wireless (preferred for two-phone testing):** put the phone on the **same Wi-Fi** as the Mac. The LAN IP works and no cable is needed.
+
+### 5.3 Installing on two phones
+
+- Build once with `pnpm run android:device` (phone 1).
+- Install the same debug APK on phone 2: `adb -s SERIAL install -r android/app/build/outputs/apk/debug/app-debug.apk`.
+- A **debug** APK needs Metro. A **release** APK (`expo run:android --variant release`) runs standalone.
+
+---
+
+## 6. Git hygiene: Gradle caches in local modules
+
+Building the local module produced about 160 untracked files (`classes.jar`, `R-def.txt`, `*.tab`, `last-build.bin`). They're **Gradle and Kotlin incremental build caches** in `modules/native-pulse-apis/android/build/` and `.gradle/`.
+
+The root `.gitignore` ignored `/android` and `/ios` **only at the root**, so we added:
+
+```gitignore
+# Local native module build & Gradle caches
+modules/**/android/build/
+modules/**/android/.gradle/
+```
+
+---
+
+## 7. The Todo learning app (throwaway)
+
+**Goal:** learn React Native syntax, navigation, state, lifecycle, lists, and a native module, all in one small CRUD app. Once the concepts clicked, we deleted it.
+
+### 7.1 Structure
+
+```text
+src/app/
+├── _layout.tsx        # Root Stack: (tabs), todo/[id], add-todo (formSheet)
+├── add-todo.tsx       # Bottom sheet (presentation: "formSheet")
+├── todo/[id].tsx      # Dynamic route: view/edit/delete
+└── (tabs)/
+    ├── _layout.tsx    # Bottom Tabs with Ionicons
+    ├── index.tsx      # FlashList + search + filter chips + FAB
+    └── settings.tsx   # Theme switch + native module tester
+src/store/todoStore.ts # Zustand store
+```
+
+### 7.2 React.js → React Native mapping we learned
+
+| React.js | React Native | Gotcha |
+| --- | --- | --- |
+| `div` | `View` | Flexbox by default, `flexDirection: "column"` |
+| `p`, `span` | `Text` | **All** text must be inside `Text`. Styles don't cascade from `View`. |
+| `button` | `Pressable` | `onPress`, and `style={({ pressed }) => ...}` for feedback |
+| `input` | `TextInput` | `onChangeText(text)` instead of `e.target.value` |
+| scrolling `div` | `ScrollView` / `FlashList` | `View` never scrolls |
+| CSS | `StyleSheet.create` | camelCase properties, unitless dp |
+| `window.confirm` | `Alert.alert` | Native dialog |
+
+### 7.3 Concepts practised
+
+| Concept | Where |
+| --- | --- |
+| Stack, Tabs, dynamic `[id]` route, `formSheet` bottom sheet | Expo Router layouts |
+| `useRouter`, `useLocalSearchParams` | Navigation and params |
+| `useFocusEffect` | Runs when a tab or screen regains focus. Screens stay mounted in stacks and tabs. |
+| `AppState` | Foreground / background lifecycle |
+| `useRef` | Focus chaining between inputs (`ComponentRef<typeof TextInput>`) |
+| Zustand | Global store with selectors (`useTodoStore(s => s.theme)`) and no Provider |
+| FlashList | Virtualized list, `ListEmptyComponent` |
+| Native module (Kotlin + Swift) | `getSystemTheme()` (sync `Function`), `getDeviceInfo()` (`AsyncFunction`) |
+
+### 7.4 TypeScript gotchas we hit
+
+- `useRef<TextInput>` failed on RN 0.88 types. Use `useRef<ComponentRef<typeof TextInput>>(null)`.
+- Tab-bar icon `color` is typed as `ColorValue` (which can be null). Narrow it before passing to `Ionicons`.
+
+### 7.5 Cleanup
+
+All Todo files (`src/store/`, `(tabs)/`, `todo/`, `add-todo.tsx`) were deleted. `zustand` and `@shopify/flash-list` stayed installed for Pulse.
+
+---
+
+## 8. Interview talking points
+
+- *"Why a dev build instead of Expo Go?"* Custom native code (Nearby Connections) isn't in Expo Go's prebuilt binary.
+- *"What is CNG?"* `android/` and `ios/` are generated from `app.json` and config plugins. Native customization goes into config plugins or local modules, never hand edits.
+- *"How did you ramp up on React Native?"* We built a throwaway CRUD app that exercised every navigator type, state approach, lifecycle hook, list, and a two-platform native module. Then we deleted it and started the product clean.

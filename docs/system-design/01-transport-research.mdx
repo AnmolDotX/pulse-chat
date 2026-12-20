@@ -1,0 +1,139 @@
+---
+title: Transport Research — BLE vs Wi-Fi Direct vs Nearby Connections
+description: Why Pulse uses Google Nearby Connections as its first offline transport, and what alternatives were considered.
+---
+
+# Transport Research
+
+Pulse has to find nearby phones and move data between them with **no internet, no SIM, and no router**. Before writing any code, we compared the offline radio technologies available on Android. This document records that comparison and the decision we made.
+
+---
+
+## 1. Requirements the transport must satisfy
+
+Taken from [`pulse_chat.md`](../../pulse_chat.md) (sections 1.3, 3, and 4.1):
+
+| # | Requirement | Why it matters |
+| --- | --- | --- |
+| R1 | Works fully offline (no internet, no access point) | Core product promise |
+| R2 | Discovers nearby Pulse users automatically | Radar screen |
+| R3 | Explicit, user-approved connection | Privacy principle 3.3 |
+| R4 | Bidirectional small messages (chat, ACKs, sync) | Messaging and sync protocol |
+| R5 | High-throughput transfer for large files | File sharing (Stage 4) |
+| R6 | Works on as many Android devices and OEMs as possible | "Must work on every Android device" goal |
+| R7 | Encrypted on the wire | Security section 14 |
+| R8 | Reasonable engineering effort for a small team | Ship an MVP |
+
+---
+
+## 2. Candidates
+
+### 2.1 Bluetooth Low Energy (BLE): GATT and advertising
+
+| Aspect | Notes |
+| --- | --- |
+| Discovery | Excellent. Low-power advertising and scanning, ideal for presence detection. |
+| Throughput | Poor. Real-world throughput is roughly tens to a few hundred kbps, limited by MTU and connection intervals. |
+| Effort | High. You design GATT services and characteristics, chunk data to MTU size, and handle reconnects yourself. |
+| Device support | Universal on modern phones, but OEM BLE stacks vary a lot (scan throttling, background limits). |
+| Verdict | Great for **discovery**, too slow and too much work to be the **only** transport. |
+
+### 2.2 Bluetooth Classic (RFCOMM sockets)
+
+| Aspect | Notes |
+| --- | --- |
+| Throughput | Better than BLE (around 1–2 Mbps in practice). |
+| UX | Often needs pairing and system dialogs, which is bad for a radar-style "tap to connect" flow. |
+| Verdict | Workable fallback, poor UX on its own. |
+
+### 2.3 Wi-Fi Direct (Wi-Fi P2P)
+
+| Aspect | Notes |
+| --- | --- |
+| Throughput | Excellent (tens of Mbps). Great for files. |
+| Effort | Very high. Group-owner negotiation, IP assignment, your own TCP sockets, and handling the `WifiP2pManager` state machine. |
+| Reliability | Known to be flaky across OEMs. Some devices show system "Accept invitation" dialogs, and group formation often fails silently. |
+| Coexistence | Can drop or interfere with an existing Wi-Fi connection on some devices. |
+| Verdict | Strong data pipe, but expensive and fragile to own end-to-end. |
+
+### 2.4 Wi-Fi Aware (NAN, Neighbor Awareness Networking)
+
+| Aspect | Notes |
+| --- | --- |
+| Capability | Designed exactly for this: discovery plus a direct data path without an access point. |
+| Device support | Android 8+, and only on hardware that supports it. Many mid-range and budget devices don't, so it fails R6. |
+| Verdict | Promising for the future, not reliable enough for "every Android device". |
+
+### 2.5 Apple Multipeer Connectivity
+
+iOS-only, with no Android interoperability. Relevant later for the iOS app, not for the Android MVP.
+
+### 2.6 Google Nearby Connections API (chosen)
+
+A Google Play services API that **abstracts all of the above**. It discovers over Bluetooth / BLE and then **automatically upgrades the connection** to the best available medium (Bluetooth, BLE, Wi-Fi LAN, Wi-Fi hotspot, or Wi-Fi Direct, depending on the device and Play services version).
+
+| Aspect | Notes |
+| --- | --- |
+| Discovery | Built in (`startAdvertising` / `startDiscovery` with a shared `serviceId`). |
+| Connection model | Explicit request, then **both sides** accept (fits R3). Supplies `authenticationDigits` for optional out-of-band verification. |
+| Data | `BYTES` payloads (up to 32 KB each) for control messages, and `FILE` / `STREAM` payloads for large data (fits R4 and R5). |
+| Encryption | Connections are encrypted by the SDK (fits R7). |
+| Effort | Low. A few callbacks replace thousands of lines of radio code (fits R8). |
+| Device support | Any Android device with Google Play services (fits R6, with one exception below). |
+
+---
+
+## 3. Comparison matrix
+
+| Criterion | BLE | BT Classic | Wi-Fi Direct | Wi-Fi Aware | **Nearby Connections** |
+| --- | --- | --- | --- | --- | --- |
+| Offline | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Auto discovery | ✅ | ⚠️ | ⚠️ | ✅ | ✅ |
+| Throughput | ❌ | ⚠️ | ✅ | ✅ | ✅ (auto-upgrade) |
+| OEM reliability | ⚠️ | ⚠️ | ❌ | ❌ (hardware) | ✅ |
+| Built-in encryption | ❌ (DIY) | ⚠️ | ❌ (DIY) | ⚠️ | ✅ |
+| Engineering effort | High | Medium | Very high | High | **Low** |
+| Needs Google Play services | No | No | No | No | **Yes** |
+
+---
+
+## 4. Decision
+
+> **Use Google Nearby Connections as the first transport, behind a transport-agnostic interface.**
+
+This matches PRD section 4.1:
+
+- Nearby handles **discovery, connection setup, bidirectional bytes, and file payloads**.
+- Pulse implements its **own application protocol** (`PulseEnvelope`: `HELLO`, `MESSAGE`, `MESSAGE_ACK`, `SYNC_*`, `FILE_*`) **on top of** Nearby.
+- No custom TCP or WebSocket server is needed for the MVP.
+- We **do not assume** any specific BLE → Wi-Fi Direct upgrade path, and we never rely on a Wi-Fi Direct IP address. Nearby picks the medium.
+
+### Why behind an interface?
+
+Every layer above the native adapter (messaging, sync, database) talks to an abstract `P2PTransport`, never to Nearby directly. That keeps these options open:
+
+- Adding a Wi-Fi Aware or raw Wi-Fi Direct transport later for non-GMS devices.
+- Adding an iOS transport (Multipeer Connectivity, or Nearby for iOS) without rewriting messaging.
+- Testing services with a fake in-memory transport.
+
+---
+
+## 5. Known trade-offs and risks we accepted
+
+| Risk | Impact | Mitigation |
+| --- | --- | --- |
+| **Requires Google Play services** | Devices without GMS (for example, newer Huawei phones) can't use Pulse | Accepted for the MVP. A future non-GMS transport can implement the same interface. |
+| **Location permission** still checked at runtime on many devices | Users see a "location" prompt that feels odd for a chat app | Clear permission-education screen (Stage 1). See the 8034 bug in the Stage 0 walkthrough. |
+| **Bluetooth and Wi-Fi radios must be ON** | `8007 STATUS_RADIO_ERROR` if they're off | Native `getRadioStatus()` plus enable prompts (built in Stage 0). |
+| **Strategy choice limits bandwidth** | `P2P_CLUSTER` (M-to-N) usually stays on Bluetooth-class bandwidth, while `P2P_POINT_TO_POINT` can upgrade to high-speed Wi-Fi | We use `P2P_CLUSTER` for discovery and chat. **We'll revisit in Stage 4** and may switch to `P2P_POINT_TO_POINT` for file transfers. |
+| Background execution limits | Discovery stops when Android kills the app | Foreground-first design. Foreground service evaluated in Stage 5. |
+| iOS interop | Nearby on iOS is limited / evolving | iOS is out of MVP scope. The transport abstraction protects us. |
+
+---
+
+## 6. Interview talking points
+
+- *"Why not raw Wi-Fi Direct?"* It's the fastest pipe, but the state machine is fragile across OEMs and you own sockets, IP assignment, and encryption. Nearby gives us that same upgrade path, managed and encrypted.
+- *"Why not BLE?"* Ideal for discovery, but throughput is too low for files, and GATT chunking is a lot of custom work.
+- *"What's the biggest risk of Nearby?"* The Google Play services dependency, plus the strategy/bandwidth trade-off. Both are isolated behind our transport interface.
+- *"Is the radar distance real?"* No. Nearby exposes no reliable distance or RSSI, so radar positions are purely visual (PRD section 7.4).

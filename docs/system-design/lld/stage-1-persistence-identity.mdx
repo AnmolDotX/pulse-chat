@@ -1,0 +1,164 @@
+---
+title: LLD — Stage 1 Persistence, Identity, and Onboarding Bootstrap
+description: Low-level design of the hardware-backed Android Keystore identity manager, SQLite schema and migrations, repositories, IdentityService, and Expo Router Stack.Protected bootstrap.
+---
+
+# LLD: Stage 1 Persistence, Identity, and Onboarding Bootstrap
+
+> **Stage:** 1 (Foundation, SQLite, Identity, and Onboarding)
+> **Status:** ✅ Implemented and verified offline on physical Android device
+> **Chronological walkthrough:** [Stage 1 walkthrough](../../implementation-walkthrough/02-stage-1-identity-sqlite-onboarding.mdx)
+
+---
+
+## 1. Component diagram
+
+```text
+┌────────────────────────────────────────────────────────────────────┐
+│                    PRESENTATION (Expo Router)                      │
+│   _layout.tsx (Stack.Protected + SplashScreen hold)                │
+│   ├── (onboarding)/index.tsx      → Profile setup (name + emoji)   │
+│   ├── (onboarding)/permissions.tsx → Permissions + live radios     │
+│   └── (tabs)/profile.tsx          → View/edit identity & keys      │
+└──────────────────┬─────────────────────────────┬───────────────────┘
+                   │                             │
+                   ▼                             ▼
+┌──────────────────────────────────┐  ┌──────────────────────────────┐
+│    TRANSIENT BOOTSTRAP STATE     │  │     APPLICATION SERVICES     │
+│       src/core/state/            │  │  IdentityService.ts (Zod)    │
+│          appStore.ts             │  │  PermissionManager.ts        │
+└──────────────────┬───────────────┘  └──────────────┬───────────────┘
+                   │                                 │
+                   ├────────────────┬────────────────┘
+                   ▼                ▼
+┌────────────────────────────┐  ┌────────────────────────────────────┐
+│     PERSISTENCE LAYER      │  │          NATIVE ADAPTER            │
+│  DatabaseManager.ts (WAL)  │  │  NativePulseApisModule.kt / .ts    │
+│  migrations.ts (v1)        │  │  └── KeystoreIdentityManager.kt    │
+│  repositories/             │  │      (AndroidKeyStore EC P-256)    │
+│    UserRepository.ts       │  │      • ensureIdentityKeyPair()     │
+│    MessageRepository.ts    │  │      • hasIdentityKeyPair()        │
+│    FileRepository.ts       │  │      • signData(data)              │
+└────────────────────────────┘  └────────────────────────────────────┘
+```
+
+---
+
+## 2. Hardware-backed identity (`KeystoreIdentityManager.kt`)
+
+**File:** `modules/native-pulse-apis/android/src/main/java/expo/modules/nativepulseapis/KeystoreIdentityManager.kt`
+
+### Why Android Keystore instead of `expo-secure-store` or JS crypto?
+
+- `expo-secure-store` encrypts short strings (tokens, secrets) stored in `SharedPreferences` — if you generate an asymmetric keypair in JS and save the private key string there, the private key still passes through JS memory.
+- PRD 6.2 and 14.1 specify: *"Private identity material is not exposed to ordinary JavaScript application state."*
+- Using Android's built-in `KeyPairGenerator` with provider `"AndroidKeyStore"` generates an **EC P-256 (`secp256r1`)** keypair **inside the Android Keystore**. The private key never leaves the Keystore and cannot be exported. JavaScript only ever receives the Base64-encoded X.509 **public key**.
+
+### Exposed native methods
+
+| Method | Signature | Responsibility |
+| --- | --- | --- |
+| `ensureIdentityKeyPair()` | `Promise<string>` | Checks alias `pulse_identity_key_v1` in `AndroidKeyStore`. Generates an EC P-256 signing keypair (`PURPOSE_SIGN \| PURPOSE_VERIFY`, `DIGEST_SHA256`) if absent, and returns `Base64.NO_WRAP` of `publicKey.encoded`. |
+| `hasIdentityKeyPair()` | `Promise<boolean>` | Checks `keyStore.containsAlias("pulse_identity_key_v1")`. |
+| `signData(data)` | `Promise<string>` | Signs UTF-8 bytes with `SHA256withECDSA` using the Keystore private key entry and returns a Base64 signature. Built now so Stage 2's `HELLO` handshake can verify peer identity without another native rebuild. |
+
+---
+
+## 3. Local-first SQLite architecture (`src/core/database/`)
+
+### 3.1 `DatabaseManager.ts`
+
+Singleton wrapper around `expo-sqlite` (`SQLite.openDatabaseAsync("pulse.db")`):
+
+- Deduplicates concurrent `initialize()` calls via a shared `initPromise`.
+- Resets `initPromise = null` on failure so a user-triggered **Retry** on bootstrap error can recover cleanly.
+- Exposes `getDatabase()` for all repositories.
+
+### 3.2 `migrations.ts`
+
+Versioned migration runner using SQLite's built-in `PRAGMA user_version` (currently `DATABASE_VERSION = 1`):
+
+```ts
+// Connection-level pragmas MUST run outside an active transaction.
+await db.execAsync("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+```
+
+**Critical SQLite detail:** SQLite silently ignores `PRAGMA foreign_keys = ON` if executed *inside* a transaction (`BEGIN ... COMMIT`). Running both `WAL` and `foreign_keys` **before** `db.withTransactionAsync(...)` guarantees referential integrity is active on the connection.
+
+### 3.3 Schema (Migration v1)
+
+All four tables from PRD 10.4 are created upfront so Stages 2, 3, and 4 don't require destructive schema rewrites:
+
+| Table | Primary Key | Key Constraints & Indexes | Purpose |
+| --- | --- | --- | --- |
+| `users` | `id` (UUID) | Partial unique index `idx_users_single_self ON users(is_self) WHERE is_self = 1`, `is_trusted` flag | Stores the single local self-profile (`is_self = 1`) and all known/trusted peers (`is_self = 0`). |
+| `messages` | `id` (UUID) | `UNIQUE(sender_id, conversation_id, sender_sequence)`, FKs to `users(id)`, indexes on `(conversation_id, created_at)`, `(status, created_at)`, `(recipient_id, status)` | Durable 1-to-1 message history, idempotent deduplication, and offline outbox queries (Stage 3). |
+| `files` | `id` (UUID) | FKs to `users(id)` and `messages(id)`, index on `(transfer_status, updated_at)` | File transfer metadata and SHA-256 checksums; binary content stays on disk (Stage 4). |
+| `file_chunks` | `id` | `UNIQUE(file_id, chunk_index)`, `FOREIGN KEY (file_id) REFERENCES files(id) ON DELETE CASCADE` | Per-chunk transfer checkpoints for pause/resume recovery (Stage 4). |
+
+### 3.4 Repositories (`src/core/database/repositories/`)
+
+UI components and services never write raw SQL. Repositories own all persistence and snake_case ↔ camelCase mapping:
+
+- **`UserRepository.ts`:**
+  - Stage 1: `getSelfProfile()`, `createSelfProfile(profile)`, `updateSelfProfile({ displayName, avatarType, avatarValue })`.
+  - Stage 2-ready: `upsertPeer(peer)` (uses `ON CONFLICT(id) DO UPDATE`), `getTrustedPeers()`, `deletePeer(peerId)` (for **Forget**).
+- **`MessageRepository.ts` & `FileRepository.ts`:** Typed query shells (`countByConversation`, `getPendingCount`, `hasMessageId`, `getActiveTransferCount`) ready for Stages 3 and 4.
+
+---
+
+## 4. `IdentityService.ts` (`src/core/security/IdentityService.ts`)
+
+Coordinates offline identity validation, generation, and persistence:
+
+1. **Zod v4 validation (`profileInputSchema`):** Trims display name, enforces `1..30` characters, validates `avatarType` (`"emoji" | "image"`).
+2. **Offline UUID v4:** Uses `Crypto.randomUUID()` from `expo-crypto` (RFC 4122).
+3. **Keypair orchestration:** Calls `NativePulseApisModule.ensureIdentityKeyPair()` on Android to obtain the Base64 public key.
+4. **Idempotent creation:** If a self-profile already exists in SQLite, returns it instead of violating `idx_users_single_self`.
+5. **Fingerprint helper:** `formatPublicKeyFingerprint(publicKey)` formats a readable 16-char grouped fingerprint (`XXXX · XXXX · XXXX · XXXX`) for the Profile screen.
+
+---
+
+## 5. Bootstrap State (`src/core/state/appStore.ts`) & Routing (`src/app/_layout.tsx`)
+
+### Transient Zustand state
+
+`useAppStore` holds **transient bootstrap/session state only** (SQLite remains the durable source of truth):
+
+- `isBootstrapped` / `bootstrapError`
+- `profile: LocalProfile | null` (in-memory mirror of SQLite self-profile)
+- `permissionsGranted`, `radioStatus`, `radiosReady`
+- `onboardingCompleted: boolean`
+
+### Why `onboardingCompleted` is separate from `permissionsGranted`
+
+Consider a first-time user on `(onboarding)/permissions.tsx`:
+
+- If `Stack.Protected` switched to `(tabs)` immediately when `permissionsGranted` flipped to `true`, the screen would vanish **before** the user could see or tap the Bluetooth / Wi-Fi / Location toggles on that same screen.
+- Solution:
+  - On cold-start `bootstrap()`, `onboardingCompleted` is initialized to `Boolean(profile) && permissionsGranted` — so returning users skip onboarding automatically, even if they later turned off Bluetooth to read offline chats (honoring PRD 3.1: usable when disconnected).
+  - During first-time onboarding, granting permissions updates `permissionsGranted` while keeping the user on the checklist screen until they tap **Enter Pulse** (`completeOnboarding()`).
+
+### Expo Router `Stack.Protected` flow
+
+```mermaid
+flowchart TD
+    LAUNCH["App launch (SplashScreen held)"] --> BOOT["appStore.bootstrap()"]
+    BOOT --> DB["DatabaseManager.initialize() (WAL + FK + v1)"]
+    DB --> PAR["Parallel: getLocalIdentity + checkAllPermissions + getRadioStatus"]
+    PAR --> HIDE["SplashScreen.hideAsync()"]
+    HIDE --> GUARD{"onboardingCompleted?"}
+    GUARD -- "false" --> ONB["Stack.Protected: (onboarding)"]
+    ONB --> HASPROF{"profile exists?"}
+    HASPROF -- "No" --> PROF["(onboarding)/index.tsx"]
+    PROF --> PERM["(onboarding)/permissions.tsx"]
+    HASPROF -- "Yes (e.g. perms revoked)" --> PERM
+    PERM -- "completeOnboarding()" --> TABS
+    GUARD -- "true" --> TABS["Stack.Protected: (tabs) + dev-nearby"]
+```
+
+---
+
+## 6. Build & bundler hygiene (`metro.config.js`)
+
+`metro.config.js` blocks both `/[/\\]docs[/\\].*/` and `/[/\\]\.agents[/\\].*/` in `config.resolver.blockList` so repository docs, screenshots, and AI agent skills are never watched by Metro or bundled into the Android APK.

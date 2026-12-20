@@ -1,0 +1,21 @@
+---
+title: Future Scope
+description: Features and architectural extensions intentionally left out of the MVP, and what each would require.
+---
+
+# Future Scope
+
+These items are **deliberately out of MVP scope** (PRD 1.4 non-goals and section 19). The transport-agnostic architecture is designed so each can be added without rewriting messaging or storage.
+
+| Feature | Why deferred | What it would need |
+| --- | --- | --- |
+| **iOS app** | Different radio stack; Nearby on iOS is limited | iOS transport (Multipeer Connectivity or Nearby for iOS) implementing `P2PTransport`, plus a Swift side of `native-pulse-apis` and cross-platform interop testing |
+| **Multi-hop mesh routing** | Very high complexity (PRD 19) | `RoutedMessage` envelope (`hopCount`, `maxHops`, `expiresAt`), relay selection, loop prevention, store-and-forward buffers, end-to-end encryption through relays |
+| **End-to-end encryption** (beyond transport encryption) | Needs an audited protocol | A reviewed library/protocol (for example, a Signal-style double ratchet) using the Stage 1 identity keys. No home-made crypto. |
+| **QR / short-code peer verification** | TOFU is enough for MVP | Compare key fingerprints via QR or `authenticationDigits` (PRD 14.2) |
+| **Group chat** | 1-to-1 first | Group membership model, fan-out sends, per-member ACK state |
+| **Non-GMS transport** | Nearby needs Google Play services | Wi-Fi Aware or raw Wi-Fi Direct + BLE transport behind the same interface |
+| **Background discoverability** | Android background limits | Foreground service UX, battery budgets, OEM-specific allow-listing guidance |
+| **Voice notes / media previews** | Scope | Built on Stage 4 file transfer |
+| **Read-receipt privacy toggle** | Scope (PRD 9.8) | Setting in Profile + protocol flag |
+| **Peer-to-peer "posts" / mood status** (from the design inspiration) | Not core to messaging | Lightweight broadcast payload in the `HELLO` / advertisement |

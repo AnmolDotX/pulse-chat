@@ -1,0 +1,266 @@
+---
+title: LLD — Stage 0 Native Transport Layer
+description: Low-level design of the Nearby Connections native adapter, typed JS bridge, and PermissionManager built in Stage 0.
+---
+
+# LLD: Stage 0 Native Transport Layer
+
+> **Stage:** 0 (Nearby Connections feasibility)
+> **Status:** ✅ Implemented and verified on two physical Android devices
+> **Chronological story and bugs:** [Stage 0 walkthrough](../../implementation-walkthrough/01-stage-0-nearby-feasibility.mdx)
+
+---
+
+## 1. Component diagram
+
+```text
+┌─────────────────────────────────────────────────────────────┐
+│                   UI / TEST HARNESS (TSX)                   │
+│                     src/app/index.tsx                       │
+└──────────────┬───────────────────────────────┬──────────────┘
+               │                               │
+               ▼                               ▼
+┌──────────────────────────────┐  ┌───────────────────────────┐
+│   Permission & Radio Layer   │  │   Typed Native Bridge     │
+│     PermissionManager.ts     │  │ NativePulseApisModule.ts  │
+└──────────────┬───────────────┘  │ NativePulseApis.types.ts  │
+               │                  └────────────┬──────────────┘
+               └───────────────┬───────────────┘
+                               ▼
+┌─────────────────────────────────────────────────────────────┐
+│              EXPO MODULE ADAPTER (Kotlin)                   │
+│                 NativePulseApisModule.kt                    │
+│  • Exposes AsyncFunctions & sync Functions to JS            │
+│  • Emits native events (sendEvent)                          │
+│  • Checks/prompts OS radios (Bluetooth, Wi-Fi, Location)    │
+└──────────────────────────────┬──────────────────────────────┘
+                               │ delegates P2P lifecycle
+                               ▼
+┌─────────────────────────────────────────────────────────────┐
+│              CONNECTION MANAGER (Kotlin)                    │
+│                NearbyConnectionManager.kt                   │
+│  • Owns ConnectionsClient & Strategy.P2P_CLUSTER            │
+│  • Advertising, Discovery, Connect/Accept/Reject/Disconnect │
+└──────────────────────────────┬──────────────────────────────┘
+                               │ delegates data transfer
+                               ▼
+┌─────────────────────────────────────────────────────────────┐
+│                PAYLOAD MANAGER (Kotlin)                     │
+│                 NearbyPayloadManager.kt                     │
+│  • Sends Payload.fromBytes(...) & handles PayloadCallback   │
+└─────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 2. Android build configuration
+
+### 2.1 `modules/native-pulse-apis/android/build.gradle`
+
+```groovy
+dependencies {
+  implementation 'com.google.android.gms:play-services-nearby:19.3.0'
+}
+```
+
+**Why here and not in the app?** The dependency belongs to the module that uses it. Autolinking merges it into the generated `android/` project, so the root app config stays clean and survives `expo prebuild`.
+
+### 2.2 `modules/native-pulse-apis/android/src/main/AndroidManifest.xml`
+
+| Permission | Scope | Why |
+| --- | --- | --- |
+| `BLUETOOTH`, `BLUETOOTH_ADMIN` | `maxSdkVersion="30"` | Legacy Bluetooth on Android 11 and below |
+| `ACCESS_WIFI_STATE`, `CHANGE_WIFI_STATE` | All | Nearby upgrades to Wi-Fi mediums |
+| `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION` | **All (no maxSdk)** | Nearby still checks location at runtime on many devices and OEMs (see bug 8034) |
+| `BLUETOOTH_SCAN`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT` | Android 12+ | New granular Bluetooth runtime permissions |
+| `NEARBY_WIFI_DEVICES` | Android 13+ | Wi-Fi peer discovery permission |
+
+The module manifest is **merged** into the final app manifest by Gradle's manifest merger.
+
+---
+
+## 3. Kotlin classes
+
+### 3.1 `NativePulseApisModule.kt`: the bridge adapter
+
+**Responsibility:** convert JS calls into Kotlin calls and Kotlin callbacks into JS events. It contains **no** Nearby business logic.
+
+```kotlin
+private var connectionManager: NearbyConnectionManager? = null
+
+private fun getOrCreateManager(): NearbyConnectionManager {
+    connectionManager?.let { return it }
+    val context = appContext.reactContext
+        ?: throw IllegalStateException("React context is not available")
+    return NearbyConnectionManager(context) { name, body -> sendEvent(name, body) }
+        .also { connectionManager = it }
+}
+```
+
+- **Lazy creation:** the manager (and therefore `ConnectionsClient`) is only created when first needed.
+- **Callback injection:** the manager gets a plain lambda, not the module. It doesn't depend on Expo and can be tested on its own.
+- **`OnDestroy`:** calls `stopAllEndpoints()` and nulls the reference, so the radios never stay busy after teardown.
+
+**Exposed API**
+
+| JS name | Kind | Delegates to |
+| --- | --- | --- |
+| `initialize(serviceId)` | Async → `boolean` | `manager.initialize` |
+| `startAdvertising(endpointName)` | Async (Promise) | `manager.startAdvertising` |
+| `stopAdvertising()` | Async | `manager.stopAdvertising` |
+| `startDiscovery()` | Async (Promise) | `manager.startDiscovery` |
+| `stopDiscovery()` | Async | `manager.stopDiscovery` |
+| `requestConnection(endpointId, localName)` | Async (Promise) | `manager.requestConnection` |
+| `acceptConnection(endpointId)` | Async (Promise) | `manager.acceptConnection` |
+| `rejectConnection(endpointId)` | Async (Promise) | `manager.rejectConnection` |
+| `sendBytes(endpointId, payload)` | Async → payload id | `manager.sendBytes` |
+| `disconnect(endpointId)` | Async | `manager.disconnect` |
+| `stopAllEndpoints()` | Async | `manager.stopAllEndpoints` |
+| `getRadioStatus()` | Async → `RadioStatus` | `BluetoothManager`, `WifiManager`, `LocationManagerCompat` |
+| `requestEnableBluetooth()` | Async | `Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)` |
+| `openWifiSettings()` | Async | `Settings.Panel.ACTION_WIFI` (API 29+) or `Settings.ACTION_WIFI_SETTINGS` |
+| `openLocationSettings()` | Async | `Settings.ACTION_LOCATION_SOURCE_SETTINGS` |
+| `getDeviceInfo()` / `getSystemTheme()` | Async / Sync | Learning-phase helpers |
+
+**Events:** `onEndpointFound`, `onEndpointLost`, `onConnectionInitiated`, `onConnectionResult`, `onDisconnected`, `onPayloadReceived`, `onNetworkError` (plus the template's `onChange`).
+
+### 3.2 `NearbyConnectionManager.kt`: connection lifecycle owner
+
+**Responsibility:** own `ConnectionsClient` and every advertising, discovery, and connection callback.
+
+```kotlin
+private val connectionsClient = Nearby.getConnectionsClient(context)
+private val payloadManager = NearbyPayloadManager(onEvent)
+private var serviceId = "com.zarasana.pulsechat"
+private val strategy = Strategy.P2P_CLUSTER
+```
+
+**Strategy comparison**
+
+| Strategy | Topology | Bandwidth | Fit |
+| --- | --- | --- | --- |
+| `P2P_CLUSTER` ✅ | M-to-N | Lower (typically Bluetooth-class) | Many peers on radar, chat |
+| `P2P_STAR` | 1-to-N hub | Higher (can use Wi-Fi hotspot) | Broadcast-style apps |
+| `P2P_POINT_TO_POINT` | 1-to-1 | Highest | Large file transfer (evaluate in Stage 4) |
+
+> **Both sides must use the same strategy and `serviceId`** or they won't see each other.
+
+**Promise bridging pattern** (used by every async method):
+
+```kotlin
+connectionsClient.startDiscovery(serviceId, endpointDiscoveryCallback, options)
+    .addOnSuccessListener { promise.resolve(null) }
+    .addOnFailureListener { e ->
+        emitError("START_DISCOVERY_FAILED", e)            // event for logs/UI
+        promise.reject("START_DISCOVERY_FAILED", e.message, e) // settles the JS await
+    }
+```
+
+**Callbacks → events**
+
+| Nearby callback | Event emitted | Payload |
+| --- | --- | --- |
+| `EndpointDiscoveryCallback.onEndpointFound` | `onEndpointFound` | `endpointId`, `endpointName`, `serviceId` |
+| `EndpointDiscoveryCallback.onEndpointLost` | `onEndpointLost` | `endpointId` |
+| `ConnectionLifecycleCallback.onConnectionInitiated` | `onConnectionInitiated` | `endpointId`, `endpointName`, `authenticationDigits`, **`isIncomingConnection`** |
+| `ConnectionLifecycleCallback.onConnectionResult` | `onConnectionResult` | `endpointId`, `status` (`CONNECTED` / `REJECTED` / `ERROR`), `statusCode` |
+| `ConnectionLifecycleCallback.onDisconnected` | `onDisconnected` | `endpointId` |
+| Any `Task` failure | `onNetworkError` | `code`, `message` |
+
+`acceptConnection` passes `payloadManager.payloadCallback`, which is how incoming payloads get routed once the connection is live.
+
+### 3.3 `NearbyPayloadManager.kt`: data transport owner
+
+```kotlin
+fun sendBytes(client: ConnectionsClient, endpointId: String, data: String, promise: Promise) {
+    val payload = Payload.fromBytes(data.toByteArray(StandardCharsets.UTF_8))
+    client.sendPayload(endpointId, payload)
+        .addOnSuccessListener { promise.resolve(payload.id.toString()) }
+        .addOnFailureListener { e -> promise.reject("SEND_BYTES_FAILED", e.message, e) }
+}
+```
+
+- Handles `Payload.Type.BYTES` only (Stage 0). Each `BYTES` payload is limited to about **32 KB**, which is fine for control and chat envelopes.
+- `onPayloadTransferUpdate` is intentionally empty. Stage 4 adds `FILE` / `STREAM` payloads with batched progress events here, **without touching** the connection manager.
+- **Important for Stage 3:** a successful `sendPayload` means "handed to the transport", **not** "delivered". Delivery is confirmed only by the app-level `MESSAGE_ACK`.
+
+---
+
+## 4. TypeScript bridge
+
+### 4.1 `modules/native-pulse-apis/src/NativePulseApis.types.ts`
+
+Strongly typed event payloads: `EndpointFoundEvent`, `EndpointLostEvent`, `ConnectionInitiatedEvent`, `ConnectionResultEvent`, `DisconnectedEvent`, `PayloadReceivedEvent`, `NetworkErrorEvent`, `RadioStatus`. These are collected into `NativePulseApisModuleEvents`, which types `addListener` calls.
+
+### 4.2 `modules/native-pulse-apis/src/NativePulseApisModule.ts`
+
+```ts
+declare class NativePulseApisModule extends NativeModule<NativePulseApisModuleEvents> {
+  initialize(serviceId: string): Promise<boolean>;
+  startAdvertising(endpointName: string): Promise<void>;
+  startDiscovery(): Promise<void>;
+  requestConnection(endpointId: string, localName: string): Promise<void>;
+  acceptConnection(endpointId: string): Promise<void>;
+  sendBytes(endpointId: string, payload: string): Promise<string>;
+  getRadioStatus(): Promise<RadioStatus>;
+  // ...stop*, reject, disconnect, stopAllEndpoints, open*Settings
+}
+export default requireNativeModule<NativePulseApisModule>("NativePulseApis");
+```
+
+`declare class` adds types only and emits no runtime code. `requireNativeModule` returns the JSI-backed object registered under `Name("NativePulseApis")`.
+
+---
+
+## 5. `src/core/permissions/PermissionManager.ts`
+
+**Responsibility:** the single source of truth for which permissions are required on the current Android version, and whether the hardware radios are ready (PRD 17.1: "permission handling must be centralized").
+
+| Method | Behavior |
+| --- | --- |
+| `getRequiredPermissions()` | Branches on `Platform.Version`: **SDK ≥ 33** BT scan/advertise/connect + `NEARBY_WIFI_DEVICES` + fine/coarse location. **SDK 31–32** BT trio + location. **SDK ≤ 30** location only. |
+| `checkAllPermissions()` | Runs `PermissionsAndroid.check` on each permission in parallel with no prompt (for app launch). |
+| `requestAllPermissions()` | One `requestMultiple` call. Returns `{ granted, denied[], permanentlyDenied }`. `permanentlyDenied` is true if any result is `NEVER_ASK_AGAIN`. |
+| `getRadioStatus()` | Native `{ bluetoothEnabled, wifiEnabled, locationEnabled }` |
+| `requestEnableBluetooth()` / `openWifiSettings()` / `openLocationSettings()` | Native OS prompts and panels |
+| `openAppSettings()` | `Linking.openSettings()` for permanently denied permissions |
+
+**Readiness = permissions granted AND Bluetooth on AND Wi-Fi on** (and Location services on for devices that need it).
+
+---
+
+## 6. Test harness: `src/app/index.tsx` (temporary)
+
+A throwaway screen to prove the transport works. Stage 1 and 2 replace it with onboarding and Radar.
+
+| Feature | Implementation |
+| --- | --- |
+| Init | `useEffect` → `initialize(SERVICE_ID)` plus 7 `addListener` subscriptions, all `.remove()`d on unmount, followed by `stopAllEndpoints()` |
+| Dedup discovered peers | `setEndpoints(prev => prev.some(...) ? prev : [...prev, ev])` |
+| **Initiator auto-accept** | In `onConnectionInitiated`, if `!ev.isIncomingConnection` → `acceptConnection(ev.endpointId)` with no UI |
+| **Receiver prompt** | If `ev.isIncomingConnection` → `setPendingRequest(ev)` → Accept / Reject card |
+| Double-tap safety | Clear `pendingRequest` **before** calling accept/reject, and `.catch` every promise |
+| Radio error UX | `onNetworkError` containing `8007` → `Alert` telling the user to turn on Bluetooth / Wi-Fi |
+| Messaging | `sendBytes(id, text)` per connected peer, with `onPayloadReceived` logged |
+
+---
+
+## 7. Error codes we met (Nearby `ConnectionsStatusCodes`)
+
+| Code | Name | Root cause in Pulse | Fix |
+| --- | --- | --- | --- |
+| `8034` | `MISSING_PERMISSION_ACCESS_COARSE_LOCATION` | Location capped at `maxSdkVersion="32"` while Nearby still checks it on SDK 37 | Declare location for all SDKs and request it at runtime |
+| `8007` | `STATUS_RADIO_ERROR` | Bluetooth switched off | Native `getRadioStatus()` + `requestEnableBluetooth()` |
+| `8009` | `STATUS_OUT_OF_ORDER_API_CALL` | `acceptConnection` called twice / sender showed the receiver prompt | Initiator auto-accept, receiver-only prompt, clear state before calling |
+
+---
+
+## 8. What changes in later stages
+
+| Stage | Change to this layer |
+| --- | --- |
+| 1 | `PermissionManager` drives the onboarding permissions screen |
+| 2 | JS `P2PTransport` + `DiscoveryService` / `ConnectionService` wrap this module. The test harness is deleted. `HELLO` handshake maps `endpointId → userId`. |
+| 3 | `sendBytes` carries Zod-validated `PulseEnvelope` JSON |
+| 4 | `NearbyPayloadManager` gains `FILE` / `STREAM` payloads, progress batching, and `NativeFileStorage.kt`. Strategy may change for transfers. |
+| 5 | Foreground service and lifecycle-aware advertising |

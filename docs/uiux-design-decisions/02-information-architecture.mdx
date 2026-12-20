@@ -1,0 +1,82 @@
+---
+title: Information Architecture and Navigation
+description: Every Pulse screen, how the screens map to Expo Router files, and which navigator presents each one.
+---
+
+# Information Architecture and Navigation
+
+## 1. Screen inventory
+
+| # | Screen | Route file (planned) | Presentation | Stage |
+| --- | --- | --- | --- | --- |
+| 1 | Welcome + Profile setup | `src/app/(onboarding)/index.tsx` | Stack | 1 |
+| 2 | Permissions and radios | `src/app/(onboarding)/permissions.tsx` | Stack | 1 |
+| 3 | **Radar** (nearby + connected sheet) | `src/app/(tabs)/index.tsx` | Tab (left pill) | 2 |
+| 4 | Chats list | `src/app/(tabs)/chats.tsx` | Tab | 3 |
+| 5 | Transfers | `src/app/(tabs)/transfers.tsx` | Tab | 4 |
+| 6 | Profile / Settings | `src/app/(tabs)/profile.tsx` | Tab | 1 → 2 |
+| 7 | Chat thread | `src/app/chat/[id].tsx` | Stack push | 3 |
+| 8 | **Alerts** (connection requests) | `src/app/alerts.tsx` | Modal / sheet from the top-right bell | 2 |
+| 9 | Peer details (trust, forget) | `src/app/peer/[id].tsx` | Modal / sheet | 2 |
+
+---
+
+## 2. Navigation tree
+
+```mermaid
+flowchart TD
+    ROOT["Root Stack (_layout.tsx)"] --> BOOT{"Profile exists AND permissions ready?"}
+    BOOT -- No --> ONB["(onboarding) Stack"]
+    ONB --> O1["index: name + avatar"]
+    O1 --> O2["permissions: perms + radios"]
+    O2 --> TABS
+    BOOT -- Yes --> TABS["(tabs) with FloatingTabBar"]
+    TABS --> RADAR["Radar"]
+    TABS --> TRANSFERS["Transfers"]
+    TABS --> CHATS["Chats"]
+    TABS --> PROFILE["Profile"]
+    RADAR -- bell --> ALERTS["alerts (modal)"]
+    RADAR -- connected sheet item --> PEER["peer/[id] (sheet)"]
+    CHATS -- row --> THREAD["chat/[id] (push)"]
+    THREAD -- header --> PEER
+```
+
+---
+
+## 3. Navigator choices and why
+
+| Need | Navigator | Reason |
+| --- | --- | --- |
+| Onboarding as a linear flow | Stack inside the `(onboarding)` group | Back works naturally. The group keeps it out of the main URLs. |
+| Four primary destinations | `Tabs` with a **custom `tabBar`** | Lets us build the split floating bar while keeping tab state (each tab stays mounted). |
+| Conversation | Stack push `chat/[id]` | A deep, focused context with a back gesture. |
+| Requests | Modal / form sheet `alerts` | A temporary task launched from any screen's bell. Dismissing returns you to where you were. |
+| Peer details | Sheet `peer/[id]` | A quick look and action (Forget) without losing context. |
+
+### Root bootstrap logic (Stage 1)
+
+1. Open SQLite and run migrations.
+2. Look for a `users` row with `is_self = 1`.
+3. Run `PermissionManager.checkAllPermissions()`.
+4. Route to `(onboarding)` if either check fails, otherwise to `(tabs)`. Keep the splash screen up until this resolves.
+
+---
+
+## 4. Radar screen layout (Stage 2)
+
+```text
+┌──────────────────────────────────────┐
+│  Discovering… (toggle)        🔔(2)  │  ← top bar: status + Alerts bell with badge
+│                                      │
+│              ◯   ◯                   │
+│          ◯  ( YOU )  ◯               │  ← animated rings, nearby UNCONNECTED peers
+│              ◯                       │
+│                                      │
+│ ───────────── drag handle ────────── │
+│  Connected devices                   │  ← bottom sheet (peek → expand)
+│  ● Rahul   in range        ›         │
+│  ○ Priya   last seen 2h    ›         │
+│                                      │
+│  [◎ Radar]   [ ⇅   💬   🙂 ]          │  ← floating nav
+└──────────────────────────────────────┘
+```

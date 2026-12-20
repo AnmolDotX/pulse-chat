@@ -1,0 +1,119 @@
+---
+title: Stage 1 — Foundation, SQLite, Identity, and Onboarding (Walkthrough)
+description: Chronological walkthrough of Stage 1 covering package setup with pnpm, Android Keystore identity, SQLite migrations, Expo Router Stack.Protected onboarding, and verification.
+---
+
+# Stage 1: Foundation, SQLite, Identity, and Onboarding
+
+> **Goal (PRD section 21, Phase 1):** Enable completely offline accountless profile creation, hardware-backed cryptographic identity, durable local SQLite persistence, and a clear Android permission & radio onboarding flow that survives app restarts.
+>
+> **Result:** ✅ Verified offline on physical Android device — fresh onboarding, live permissions/radios checklist, Profile display & editing persisted across force-close and relaunch, and automatic onboarding bypass on restart.
+>
+> **Structural reference:** [Stage 1 LLD](../system-design/lld/stage-1-persistence-identity.mdx)
+
+---
+
+## 1. Prerequisites & tooling setup
+
+Before writing Stage 1 code, we standardized two repo conventions:
+
+1. **Package manager:** Strictly `pnpm` (`pnpm exec expo install ...`, `pnpm dlx ...`, `pnpm run typecheck`) instead of `npm`/`npx`.
+2. **Design & RN skills:** Installed 5 skill packs from `skills.sh` into `.agents/skills/` (`ui-ux-pro-max-skill`, `frontend-design`, `taste-skill`, `design-system-patterns`, `vercel-react-native-skills`) and added `.agents/` alongside `docs/` in `metro.config.js` `resolver.blockList` so neither ever enters the APK.
+3. **Stage 1 packages installed via `pnpm exec expo install`:**
+   - `expo-sqlite` (`~58.0.19`, auto-added config plugin in `app.json`)
+   - `expo-crypto` (`~58.0.9`)
+   - `zod` (`^4.6.7`)
+
+---
+
+## 2. Build order
+
+### Step 1: Hardware-backed identity in Kotlin
+
+Created `modules/native-pulse-apis/android/src/main/java/expo/modules/nativepulseapis/KeystoreIdentityManager.kt` and exposed `ensureIdentityKeyPair()`, `hasIdentityKeyPair()`, and `signData(data)` through `NativePulseApisModule.kt` and `NativePulseApisModule.ts`.
+
+- Uses Android's built-in `AndroidKeyStore` with `EC P-256` (`secp256r1`) and `SHA256withECDSA`.
+- No third-party crypto native library required, and private key bytes never cross the JS bridge.
+
+### Step 2: SQLite database, migrations, and repositories
+
+Created `src/core/types/models.ts` and `src/core/database/`:
+
+- `migrations.ts`: Sets `PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;` **outside** the transaction, checks `PRAGMA user_version`, and creates `users`, `messages`, `files`, and `file_chunks` + all indexes atomically inside `withTransactionAsync`.
+- `DatabaseManager.ts`: Singleton async opener for `pulse.db`.
+- `UserRepository.ts`: Full CRUD for self-profile (`is_self = 1`) plus Stage 2-ready peer upsert/query/delete methods.
+- `MessageRepository.ts` & `FileRepository.ts`: Clean repository shells ready for Stages 3 and 4.
+
+### Step 3: `IdentityService`, `appStore`, and theme tokens
+
+- `src/core/security/IdentityService.ts`: Validates display name (`1..30` chars via Zod), generates an offline UUID v4 via `Crypto.randomUUID()`, calls `ensureIdentityKeyPair()`, persists via `UserRepository`, and formats a readable public key fingerprint.
+- `src/core/state/appStore.ts`: Zustand bootstrap store (`bootstrap()`, `refreshReadiness()`, `setProfile()`, `completeOnboarding()`).
+- `src/theme/colors.ts`: Light & dark color tokens derived from [01-design-language.mdx](../uiux-design-decisions/01-design-language.mdx) (warm off-white `#F7F6F2`, deep forest green `#0B5D3B`, dark radar surface `#0B0F0D`).
+
+### Step 4: Onboarding, `Stack.Protected` bootstrap, and tab shell
+
+- Moved the Stage 0 test harness from `src/app/index.tsx` → `src/app/dev-nearby.tsx` so it stays usable during Stage 1 without colliding with `src/app/(tabs)/index.tsx` at route `/`.
+- Built `src/app/_layout.tsx` holding `SplashScreen.preventAutoHideAsync()` until `bootstrap()` completes, then guarding `(onboarding)` vs. `(tabs)` via Expo Router SDK 58's `<Stack.Protected>`.
+- Built `src/app/(onboarding)/index.tsx`: Display name with live `0/30` counter, inline Zod errors, and 12 curated emoji avatars. If a profile already exists (e.g., user revoked permissions later), redirects straight to `/(onboarding)/permissions`.
+- Built `src/app/(onboarding)/permissions.tsx`: Education copy + live 4-row readiness checklist (App Permissions, Bluetooth, Wi-Fi, Location) with 1-tap OS prompts/panels and an `AppState` `"active"` listener that re-checks automatically when returning from Android Settings.
+- Built temporary 4-tab shell (`(tabs)/_layout.tsx`, `index.tsx`, `transfers.tsx`, `chats.tsx`, `profile.tsx`). `profile.tsx` displays the persisted avatar, name, UUID, EC P-256 fingerprint, radio readiness, and inline profile editing persisted to SQLite.
+
+---
+
+## 3. Issues hit & resolved during Stage 1
+
+### Issue 1: Stale Expo Router typed routes (`tsc --noEmit`)
+
+- **Symptom:** After creating `(onboarding)/`, `(tabs)/`, and `dev-nearby.tsx`, `pnpm run typecheck` failed on `router.push("/(onboarding)/permissions")` and `router.push("/dev-nearby")` because `.expo/types/router.d.ts` still reflected the old single-file route tree.
+- **Root cause:** Expo Router regenerates `.expo/types/router.d.ts` when Metro starts; running `tsc` before restarting Metro checks against stale route types.
+- **Fix:** Regenerated `.expo/types/router.d.ts` using `@expo/router-server/build/typed-routes/generate`, after which `pnpm run typecheck` passed with 0 errors.
+
+### Issue 2: Premature redirect off Permissions screen
+
+- **Design catch before testing:** If `<Stack.Protected>` gated directly on `Boolean(profile) && permissionsGranted`, granting OS permissions would immediately jump into `(tabs)` before the user could toggle on Bluetooth or Wi-Fi on the checklist screen.
+- **Fix:** Separated `onboardingCompleted` from `permissionsGranted` in `appStore.ts`: cold-start bootstrap computes `Boolean(profile) && permissionsGranted` (so returning users skip onboarding), while first-time users stay on `permissions.tsx` until they tap **Enter Pulse**.
+
+---
+
+## 4. Device verification results
+
+Tested offline on a physical Android device after a fresh native rebuild (`pnpm run android:device`):
+
+- ✅ Onboarding welcome & profile creation worked offline (name + emoji persisted to SQLite + Keystore keypair generated).
+- ✅ Permissions & radio checklist worked smoothly and entered the main tabs.
+- ✅ Profile tab displayed persisted identity and inline profile edits saved cleanly.
+- ✅ Force-closing and reopening the app skipped onboarding and loaded straight into `(tabs)` with the persisted profile intact.
+- ✅ Stage 0 Nearby test bench remained accessible from the temporary Radar tab (`Open Stage 0 Nearby Test Bench`).
+
+---
+
+## 5. Files added & modified in Stage 1
+
+| File | Change |
+| --- | --- |
+| `metro.config.js` | Blocked `.agents/` alongside `docs/` |
+| `modules/native-pulse-apis/android/.../KeystoreIdentityManager.kt` | **New.** Hardware-backed EC P-256 Android Keystore manager |
+| `modules/native-pulse-apis/android/.../NativePulseApisModule.kt` | Exposed `ensureIdentityKeyPair`, `hasIdentityKeyPair`, `signData` |
+| `modules/native-pulse-apis/src/NativePulseApisModule.ts` | Typed declarations for Keystore methods |
+| `src/core/types/models.ts` | **New.** Domain models for `users`, `messages`, `files`, `file_chunks` |
+| `src/core/database/migrations.ts` | **New.** WAL, foreign keys, and `user_version` v1 schema |
+| `src/core/database/DatabaseManager.ts` | **New.** Singleton async SQLite initializer |
+| `src/core/database/repositories/UserRepository.ts` | **New.** Self-profile + trusted peer persistence |
+| `src/core/database/repositories/MessageRepository.ts` | **New.** Stage 3 repository shell |
+| `src/core/database/repositories/FileRepository.ts` | **New.** Stage 4 repository shell |
+| `src/core/security/IdentityService.ts` | **New.** Zod validation, UUID v4, Keystore + SQLite orchestration |
+| `src/core/state/appStore.ts` | **New.** Zustand bootstrap & readiness store |
+| `src/theme/colors.ts` | **New.** Light & dark theme tokens |
+| `src/app/_layout.tsx` | SplashScreen hold + `Stack.Protected` bootstrap |
+| `src/app/(onboarding)/_layout.tsx`, `index.tsx`, `permissions.tsx` | **New.** Complete offline onboarding flow |
+| `src/app/(tabs)/_layout.tsx`, `index.tsx`, `chats.tsx`, `transfers.tsx`, `profile.tsx` | **New.** Temporary Stage 1 tab shell + full Profile screen |
+| `src/app/dev-nearby.tsx` | Moved from `src/app/index.tsx` (Stage 0 test bench) |
+
+---
+
+## 6. Interview talking points
+
+1. **"Why put identity keys in Android Keystore instead of `AsyncStorage` or `expo-secure-store`?"** `AsyncStorage` is unencrypted, and even with `expo-secure-store`, generating keys in JS exposes the private key in the JS heap. `AndroidKeyStore` generates and keeps the EC P-256 private key inside hardware-backed storage — JS only ever sees the public key and signatures.
+2. **"Why set `PRAGMA foreign_keys = ON` outside `withTransactionAsync`?"** SQLite silently ignores changes to `PRAGMA foreign_keys` inside an open transaction. Enabling `WAL` and `foreign_keys` on the connection before starting the migration transaction guarantees constraints are enforced.
+3. **"Why use Expo Router `Stack.Protected` instead of `useEffect` + `router.replace`?"** `Stack.Protected` prevents flashes of protected screens, automatically clears history when guards flip, and keeps access boundaries declarative at the layout level.
+4. **"Why separate `onboardingCompleted` from `permissionsGranted`?"** Cold restarts should skip onboarding once a profile + OS permissions exist (even if Bluetooth is temporarily off so offline chat history stays readable), while first-time users shouldn't be yanked off the permissions screen before turning on Bluetooth and Wi-Fi.

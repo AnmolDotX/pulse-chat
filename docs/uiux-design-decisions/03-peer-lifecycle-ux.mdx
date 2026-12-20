@@ -1,0 +1,90 @@
+---
+title: Peer Lifecycle UX — Nearby, Requests, Connected, In-Range, Forget
+description: How a peer moves through the UI, from first discovery to connected history, and the permission UX that comes before it.
+---
+
+# Peer Lifecycle UX
+
+## 1. The core rule
+
+> **Radar shows strangers. Connected devices show people you know.**
+
+Once two devices connect, the peer **leaves the Radar** and lives in **Connected devices / Chats**, like a phone's Bluetooth "paired devices" list. When that known peer is nearby again, they get an **in-range indicator** instead of reappearing as a radar bubble.
+
+---
+
+## 2. State machine (UI perspective)
+
+```mermaid
+stateDiagram-v2
+    [*] --> Nearby: discovered, never connected
+    Nearby --> RequestSent: I tap bubble
+    Nearby --> RequestReceived: they tap me
+    RequestReceived --> Connected: I Accept (Alerts)
+    RequestReceived --> Nearby: I Decline
+    RequestSent --> Connected: they Accept
+    RequestSent --> Nearby: they Decline / timeout
+    Connected --> KnownInRange: session ends, still discoverable
+    Connected --> KnownOutOfRange: session ends, not discoverable
+    KnownOutOfRange --> KnownInRange: discovered again
+    KnownInRange --> KnownOutOfRange: lost
+    KnownInRange --> Connected: reconnect (tap in Connected devices)
+    KnownInRange --> Nearby: Forget
+    KnownOutOfRange --> [*]: Forget
+```
+
+| UI state | Where shown | Visual |
+| --- | --- | --- |
+| **Nearby** | Radar bubble | Avatar + name. Tap to send a request. |
+| **Request sent** | Radar bubble | Pulsing outline + "Requested". |
+| **Request received** | Alerts panel + bell badge | Row with optional note, ✕ / ✓ |
+| **Connected (active session)** | Connected devices + Chats | Solid green dot, "Connected" |
+| **Known, in range** | Connected devices + Chats | Green dot, "In range". Tap to reconnect. |
+| **Known, out of range** | Connected devices + Chats | Grey dot, "Last seen 2h ago" |
+| **Forgotten** | Nowhere (returns to Radar if discovered) | Chat history deleted or archived (to be decided in Stage 3) |
+
+---
+
+## 3. How "known" is recognized (technical note)
+
+Nearby `endpointId`s change every session, so we **can't** recognize a known peer by endpoint ID. The plan is:
+
+- **Stage 2:** after connecting, the `HELLO` exchange gives the stable `userId` + public key, which we persist in `users`.
+- **To show "in range" without connecting**, the advertised endpoint name will carry a compact identity hint (for example, a short hash of the user ID along with the display name). The discovering side can then match it against `users` and route the peer to Connected devices instead of the Radar.
+- The full public-key check (TOFU) still happens in `HELLO` on reconnect. If the key changed, we show an identity-change warning (PRD 14.2).
+
+---
+
+## 4. Alerts panel (connection requests)
+
+- Opened from the **top-right bell** (badge = number of pending requests).
+- Each row: avatar, "*Name* wants to connect", relative time, optional note, **✕ Decline**, **✓ Accept**.
+- Haptic feedback when a new request arrives (PRD 8.3).
+- Pending requests **time out** (stale Nearby connections are rejected after N seconds).
+- Duplicate requests from the same peer collapse into one row.
+- Only the **receiver** sees a request. The initiator auto-accepts at the Nearby layer (lesson from Stage 0, bug 3).
+
+---
+
+## 5. Forget / Disconnect
+
+| Action | Effect |
+| --- | --- |
+| **Disconnect** | Ends the current Nearby session. The peer stays known and its chats are kept. |
+| **Forget** | Disconnects, removes the trusted identity (`users` row / trust), and makes the peer appear on the Radar again as a stranger. Confirmed with a destructive `Alert`. |
+
+---
+
+## 6. Permission and radio UX (Stage 1)
+
+Learned the hard way in Stage 0 (bugs 8034 and 8007):
+
+1. **Explain before asking.** One screen with three short reasons:
+   - *Bluetooth / Nearby devices:* "to find Pulse users around you"
+   - *Location:* "Android requires it for nearby discovery. We never read or store your location."
+   - *Wi-Fi:* "for fast direct transfers, no internet needed"
+2. **One batched request** via `PermissionManager.requestAllPermissions()`.
+3. **Then check radios** with `getRadioStatus()`, and offer one-tap fixes: system Bluetooth enable dialog, Wi-Fi panel, Location settings.
+4. **Permanently denied** → explain, then **Open Settings**.
+5. Show a live checklist (✓ Bluetooth, ✓ Wi-Fi, ✓ Location, ✓ Permissions). *Continue* stays disabled until all items are ✓.
+6. Re-check on `AppState` → `active`, so returning from Settings updates the checklist automatically.

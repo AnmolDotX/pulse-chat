@@ -1,0 +1,211 @@
+---
+title: Stage 0 — Nearby Connections Feasibility (Walkthrough)
+description: Chronological walkthrough of Stage 0, covering what we built, in what order, every bug we hit on real devices, and how each was fixed.
+---
+
+# Stage 0: Nearby Connections Feasibility
+
+> **Goal (PRD section 21, Phase 0):** prove that two physical Android phones can **discover each other, connect, exchange a payload, and disconnect** using Google Nearby Connections, before building any real product UI.
+>
+> **Result:** ✅ verified on **Vivo V2356** and **Motorola Edge 60 Pro (Android 17 / SDK 37)**.
+>
+> **Structural reference:** [Stage 0 LLD](../system-design/lld/stage-0-native-transport.mdx)
+> **Commit:** `694b0c4` (`feat(stage-0): implement Nearby Connections Android P2P feasibility and PermissionManager`)
+
+---
+
+## 1. Why Stage 0 exists
+
+The highest technical risk in Pulse is the **native radio layer**. If two phones can't reliably connect offline, nothing else matters. So the PRD says: *"Do not proceed to full application development until this works."* Stage 0 is a deliberately ugly test harness that answers that one question.
+
+---
+
+## 2. Build order
+
+```mermaid
+flowchart LR
+    A["1. Gradle dependency + manifest permissions"] --> B["2. Kotlin managers"]
+    B --> C["3. Expo bridge module"]
+    C --> D["4. TS types + typed module"]
+    D --> E["5. Test harness screen"]
+    E --> F["6. Real-device testing"]
+    F --> G["7. Fixes: permissions, radios, handshake"]
+    G --> H["8. PermissionManager + radio checks"]
+```
+
+### Step 1: dependency and permissions
+
+- `modules/native-pulse-apis/android/build.gradle` → `play-services-nearby:19.3.0`
+- `modules/native-pulse-apis/android/src/main/AndroidManifest.xml` → Bluetooth, Wi-Fi, location, and nearby-devices permissions (final list in the LLD)
+
+### Step 2: Kotlin managers
+
+- `NearbyPayloadManager.kt`: `Payload.fromBytes` send, plus `PayloadCallback` that decodes UTF-8 and emits `onPayloadReceived`.
+- `NearbyConnectionManager.kt`: owns `ConnectionsClient` with `Strategy.P2P_CLUSTER`, the advertising and discovery callbacks, and the connection lifecycle callbacks. Every Play services `Task` resolves or rejects an Expo `Promise` and emits `onNetworkError` on failure.
+
+### Step 3: Expo bridge
+
+`NativePulseApisModule.kt` registers the events, lazily creates the manager, exposes the async functions, and stops all endpoints in `OnDestroy`.
+
+### Step 4: TypeScript
+
+`NativePulseApis.types.ts` (event payload types) and `NativePulseApisModule.ts` (typed `declare class` + `requireNativeModule`).
+
+### Step 5: test harness (`src/app/index.tsx`)
+
+A single scrollable screen with:
+
+1. Local endpoint name (random `Pulse-NNN`)
+2. **Grant Permissions**
+3. **Start/Stop Advertising** and **Start/Stop Discovery**
+4. A pending connection request card (Accept / Reject)
+5. A discovered endpoints list with **Connect**
+6. A connected peers list with **Send** and **Disconnect**
+7. A live **event log** (last 30 lines)
+
+---
+
+## 3. Real-device debugging journal
+
+This is the most interview-relevant part: everything that broke on real hardware and why.
+
+### Bug 1: `8034 MISSING_PERMISSION_ACCESS_COARSE_LOCATION` (Motorola, Android 17)
+
+![Motorola showing 8034 error](./assets/stage-0-error-8034-location.png)
+
+**Symptoms**
+
+- Tapping *Grant Permissions* on the Motorola showed **no dialog** and went straight to "Permissions OK".
+- *Start Discovery* failed with `8034: MISSING_PERMISSION_ACCESS_COARSE_LOCATION`.
+
+**Root cause**
+
+1. The manifest declared location with `android:maxSdkVersion="32"`, and `NEARBY_WIFI_DEVICES` with `usesPermissionFlags="neverForLocation"`. This follows the "modern" guidance that Android 13+ doesn't need location.
+2. On SDK 37, Android therefore **removed** location from the app entirely.
+3. The JS request list for SDK ≥ 33 didn't include location, and the other permissions were already granted. So `requestMultiple` had nothing to ask and returned success immediately.
+4. But **Play services Nearby still checks coarse location at runtime** for discovery on this device.
+
+**Fix**
+
+- Removed `maxSdkVersion="32"` from both location permissions, and removed `neverForLocation`.
+- Added `ACCESS_FINE_LOCATION` + `ACCESS_COARSE_LOCATION` to the runtime request on **every** SDK.
+- Logged denied permissions by name, so "permissions OK" can't be a silent lie again.
+
+**Lesson:** Android documentation says what the OS requires, but the **SDK you depend on** can require more. Always test on the newest Android version you can get.
+
+---
+
+### Bug 2: `8007 STATUS_RADIO_ERROR` (Vivo)
+
+![Vivo showing 8007 radio error](./assets/stage-0-error-8007-radio.png)
+
+**Symptoms:** *Start Advertising* failed with `8007: STATUS_RADIO_ERROR`, even though every permission was granted.
+
+**Root cause:** `adb shell settings get global bluetooth_on` returned `0`. **Bluetooth was switched off.** Runtime permissions and radio state are separate things, and `PermissionsAndroid` can't see radio state.
+
+**Fix (two parts)**
+
+1. Immediate: an `Alert` when `onNetworkError` contains `8007`.
+2. Proper fix: native `getRadioStatus()` (Bluetooth, Wi-Fi, Location services) plus `requestEnableBluetooth()` (system "turn on Bluetooth?" dialog), `openWifiSettings()` (Wi-Fi panel), and `openLocationSettings()`. These are wrapped in `PermissionManager`, and *Grant Permissions* now checks **permissions and radios together**.
+
+**Lesson:** "permission granted" does not mean "feature available". Hardware state needs its own check.
+
+---
+
+### Bug 3: Accept prompt on the sender, then `8009 STATUS_OUT_OF_ORDER_API_CALL`
+
+| Sender (Motorola) | Receiver (Vivo) |
+| --- | --- |
+| ![Sender also showing accept prompt](./assets/stage-0-sender-duplicate-prompt.jpg) | ![Receiver 8009 error](./assets/stage-0-error-8009-out-of-order.png) |
+
+**Symptoms**
+
+- Motorola tapped *Connect*. **Both** phones showed "Connection Request: … Accept / Reject".
+- Tapping *Accept* on Vivo seemed to do nothing. Tapping again threw `8009: STATUS_OUT_OF_ORDER_API_CALL` (with uncaught promise errors in Metro).
+
+**Root cause**
+
+- Nearby fires `onConnectionInitiated` on **both** ends. The connection completes only after **both** call `acceptConnection`.
+- The harness showed the prompt to everyone. Vivo accepted, then waited for Motorola, which was sitting on its own prompt. Vivo's second tap was a duplicate accept → `8009`. The promises had no `.catch`, so they surfaced as uncaught errors.
+
+**Fix** (in `onConnectionInitiated`)
+
+```ts
+if (!ev.isIncomingConnection) {
+  // I am the initiator: I already expressed intent by tapping Connect
+  NativePulseApisModule.acceptConnection(ev.endpointId).catch(...);
+  return;
+}
+setPendingRequest(ev); // only the receiver sees Accept / Reject
+```
+
+…plus: clear `pendingRequest` **before** calling accept/reject (so a double tap can't fire twice), and `.catch` every promise.
+
+**Lesson:** read the SDK's handshake model carefully. Nearby's symmetric accept exists to support out-of-band verification with `authenticationDigits`. Product UX decides **who** actually sees a prompt.
+
+---
+
+### Non-bug: dev client opened the LAN IP while Wi-Fi was off
+
+See [setup notes, section 5.2](./00-project-setup-and-learning-phase.mdx). Nothing in Pulse was wrong here. It was Metro LAN mode versus the phone's Wi-Fi being off.
+
+---
+
+## 4. Successful end-to-end run
+
+1. Both phones: **Grant Permissions** (location + Bluetooth + nearby devices, with Bluetooth and Wi-Fi on).
+2. Vivo: **Start Advertising**. Motorola: **Start Discovery**.
+3. Motorola log: `Found: Pulse-156 (KLWU)` → tap **Connect** → auto-accepts as the initiator.
+4. Vivo shows the request with auth code → **Accept**.
+5. Both: `Connection result: CONNECTED`. The peer appears under *Connected Peers*.
+6. **Send** → the other phone logs `RX from …: "Hello offline from Pulse!"`.
+7. **Disconnect** → both log `Disconnected`.
+
+All PRD Phase 0 exit criteria were met.
+
+---
+
+## 5. Post-verification hardening: `PermissionManager`
+
+After the feasibility run, we built the permission and radio logic properly so Stage 1 can reuse it:
+
+- `src/core/permissions/PermissionManager.ts`: SDK-aware permission list, a single batched request, `permanentlyDenied` detection, radio status, and settings deep-links.
+- Native additions in `NativePulseApisModule.kt`: `getRadioStatus`, `requestEnableBluetooth`, `openWifiSettings`, `openLocationSettings`.
+- The test harness's *Grant Permissions* now runs: request permissions → if permanently denied, offer **Open Settings** → check radios → prompt to enable Bluetooth / Wi-Fi / Location → mark ready only when everything is on.
+
+---
+
+## 6. Files touched in Stage 0
+
+| File | Change |
+| --- | --- |
+| `modules/native-pulse-apis/android/build.gradle` | + Nearby dependency |
+| `modules/native-pulse-apis/android/src/main/AndroidManifest.xml` | Permissions (revised after bug 1) |
+| `modules/native-pulse-apis/android/src/main/java/expo/modules/nativepulseapis/NativePulseApisModule.kt` | Bridge, events, radio functions |
+| `modules/native-pulse-apis/android/src/main/java/expo/modules/nativepulseapis/NearbyConnectionManager.kt` | **New.** Lifecycle owner. |
+| `modules/native-pulse-apis/android/src/main/java/expo/modules/nativepulseapis/NearbyPayloadManager.kt` | **New.** Bytes payloads. |
+| `modules/native-pulse-apis/ios/NativePulseApisModule.swift` | `getDeviceInfo` parity (learning phase) |
+| `modules/native-pulse-apis/src/NativePulseApis.types.ts` | Event and radio types |
+| `modules/native-pulse-apis/src/NativePulseApisModule.ts` | Typed API |
+| `src/core/permissions/PermissionManager.ts` | **New.** Centralized permissions and radios. |
+| `src/app/index.tsx` | Stage 0 test harness (temporary) |
+
+---
+
+## 7. Known limitations carried forward
+
+- Endpoint names are random strings. Real identity (UUID + public key via `HELLO`) arrives in Stage 2.
+- Nothing is persisted. SQLite arrives in Stage 1.
+- `P2P_CLUSTER` bandwidth is fine for chat. Revisit for files in Stage 4.
+- No background behavior. Discovery stops with the app (foreground-first, by design).
+- The test harness will be **deleted** when Radar ships in Stage 2.
+
+---
+
+## 8. Interview talking points
+
+1. **"How did you de-risk the project?"** A Phase 0 spike on two real devices with internet off, before writing any product code. It surfaced three device-specific issues that an emulator would never show.
+2. **"Permissions vs radio state?"** `PermissionsAndroid` covers manifest/runtime permissions only. Bluetooth, Wi-Fi, and Location on/off state needs native `BluetoothManager`, `WifiManager`, and `LocationManager` checks, otherwise you get `8007`.
+3. **"Why did Android 17 still need location?"** The OS allowed us to drop it, but Play services Nearby checks it at runtime (`8034`). Dependencies can be stricter than the platform.
+4. **"Explain the Nearby handshake."** Request → `onConnectionInitiated` on both sides → both must accept → `onConnectionResult`. Our UX auto-accepts on the initiator and prompts only the receiver, which avoids `8009`.
+5. **"Why does a successful send not mean delivered?"** `sendPayload` success means the transport accepted it. Pulse treats a message as delivered only after the receiver persists it and returns `MESSAGE_ACK` (Stage 3).

@@ -71,8 +71,10 @@ Pulse follows a layered, local-first architecture ensuring the UI stays fast and
 
 ## 🗺 Development Roadmap
 
-- [ ] **Phase 0: Technical Feasibility** — Validate Nearby Connections P2P transport and payload exchange on physical devices.
-- [ ] **Phase 1: Foundation & Identity** — Offline profile creation, SQLite schemas, migrations, and permission management.
+Track live stage-by-stage progress in [`docs/roadmap/todo.mdx`](./docs/roadmap/todo.mdx) and browse the full architecture, UI/UX decisions, and implementation walkthroughs in [`docs/README.mdx`](./docs/README.mdx).
+
+- [x] **Phase 0: Technical Feasibility** — Validate Nearby Connections P2P transport and payload exchange on physical devices.
+- [x] **Phase 1: Foundation & Identity** — Offline profile creation, SQLite schemas, migrations, and permission management.
 - [ ] **Phase 2: Discovery & Handshake** — Animated radar interface, advertising/discovery lifecycle, and connection negotiation.
 - [ ] **Phase 3: Offline Messaging & Sync** — P2P envelope protocol, persistent outbox, delivery receipts, and reconnect sync.
 - [ ] **Phase 4: Resumable File Transfers** — Chunk-based binary transfers, SHA-256 checksums, and interrupt recovery.

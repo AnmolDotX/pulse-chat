@@ -1,0 +1,92 @@
+---
+title: Design Language and Inspiration
+description: Visual direction for Pulse, covering inspiration references, the floating navigation pattern, color, typography, and surfaces.
+---
+
+# Design Language and Inspiration
+
+## 1. Inspiration references
+
+The visual direction is inspired by a "nearby people" social app. We borrow **patterns**, not branding.
+
+| Messages | Nearby / Radar | Profile | Alerts |
+| --- | --- | --- | --- |
+| ![Messages inspiration](./assets/inspiration-messages.jpg) | ![Radar inspiration](./assets/inspiration-radar.jpg) | ![Profile inspiration](./assets/inspiration-profile.jpg) | ![Alerts inspiration](./assets/inspiration-alerts.jpg) |
+
+### What we take from each
+
+| Reference | Pattern adopted in Pulse |
+| --- | --- |
+| Messages | Large left-aligned title, rounded search field, soft card rows with avatar, name, preview, relative time, and unread badge. A "You're connected! Say hello" state for new connections. |
+| Nearby | A full-bleed discovery canvas with avatar bubbles. **Top-right bell** for requests. A **drag-up sheet** at the bottom for more people (we use it for connected devices). |
+| Profile | Card grid ("bento" tiles) for identity and settings shortcuts. Large rounded hero card. |
+| Alerts | Request list with an optional note, and circular **✕ Decline / ✓ Accept** buttons on the right. Filter chips at the top. "Mark all as read". |
+
+---
+
+## 2. Floating bottom navigation
+
+The defining element is a **split, floating bottom bar**:
+
+```text
+ ┌──────────────┐   ┌──────────────────────────────────┐
+ │  ◎  Radar    │   │   ⇅ Transfers   💬 Chats(2)   🙂 │
+ └──────────────┘   └──────────────────────────────────┘
+   primary action          secondary destinations
+```
+
+| Part | Content | Behavior |
+| --- | --- | --- |
+| **Left pill** | Radar icon + "Radar" label | The primary action, and visually dominant. Filled accent when active, outlined when not. |
+| **Right pill** | Transfers, Chats (unread badge), Profile (user avatar) | Icon-only. The active item gets a soft tinted capsule. |
+
+**Why split?** Discovery is the product's identity and its main entry point, so it gets its own labeled button. The rest are standard destinations. This follows PRD 6.1 (Radar, Chats, Transfers, Profile) while making Radar feel special.
+
+**Implementation note (Stage 2):** a custom `tabBar` component (`src/components/FloatingTabBar.tsx`) passed to Expo Router `Tabs`. It's absolutely positioned above the safe-area inset, and screens add bottom padding so lists aren't hidden behind it.
+
+---
+
+## 3. Color
+
+| Token | Light | Dark | Usage |
+| --- | --- | --- | --- |
+| `accent` | Deep green (around `#0B5D3B`) | Brighter green (around `#22C55E`) | Active Radar pill, primary buttons, "connected" text |
+| `background` | Warm off-white (around `#F7F6F2`) | Near-black (around `#0B0F0D`) | Screen background |
+| `surface` | `#FFFFFF` | around `#141A17` | Cards, pills, sheets |
+| `border` | around `#E7E5DF` | around `#232B27` | Hairlines |
+| `textPrimary` | around `#111111` | around `#F5F5F4` | Titles |
+| `textSecondary` | around `#6B6B6B` | around `#A3A3A3` | Previews, timestamps |
+| `success` / `inRange` | Green dot | Green dot | Peer currently in range |
+| `danger` | Red | Red | Decline, Forget, Disconnect |
+
+The **Radar screen is dark** in both themes (PRD 7.2: "full-screen dark interface"), so the pulsing rings read clearly.
+
+Exact values will be finalized in `src/theme/` during Stage 2. This table records the **intent**.
+
+---
+
+## 4. Typography and shape
+
+- Large bold screen titles ("Messages", "Profile", "Alerts"), with compact secondary text.
+- Rounded everywhere: pills fully rounded, cards around 16–20 dp radius, avatars circular.
+- Soft elevation (subtle shadow on Android), no hard borders.
+
+---
+
+## 5. Motion
+
+| Element | Motion |
+| --- | --- |
+| Radar rings | Continuous slow pulse and rotation (Reanimated worklets, never JS intervals) |
+| Peer bubbles | Spring in on discover, fade and shrink on lost |
+| Connection request | Haptic feedback + badge bump on the bell |
+| Tab switch | Capsule slides to the active item |
+
+---
+
+## 6. Principles
+
+1. **Discovery first:** the app opens on Radar.
+2. **Calm, not noisy:** requests collect in Alerts and never pop over the radar without warning.
+3. **Honest visuals:** radar position is decorative, never presented as real distance.
+4. **Thumb-reachable:** primary actions sit in the bottom half of the screen.

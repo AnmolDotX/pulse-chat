@@ -1,0 +1,117 @@
+---
+title: Native Module Strategy — Why a Local Expo Module (native-pulse-apis)
+description: How and why Pulse talks to Android (Kotlin) and iOS (Swift) code through a local Expo module instead of Turbo Modules or third-party libraries.
+---
+
+# Native Module Strategy
+
+Nearby Connections, Bluetooth and Wi-Fi radio checks, Android Keystore, and (later) native file I/O are **not reachable from JavaScript**. Pulse needs a native bridge. This document explains which bridging approach we picked and why.
+
+---
+
+## 1. Options considered
+
+| Option | Description | Pros | Cons |
+| --- | --- | --- | --- |
+| **A. Third-party npm package** (community Nearby wrappers) | `npm install` a library | Zero native code | Usually unmaintained, missing New Architecture support, and none expose the exact callbacks we need (`isIncomingConnection`, payload IDs, radio state). We'd still have to fork it. |
+| **B. Turbo Native Module (React Native Codegen)** | Write a TS spec, run Codegen, implement in Kotlin / ObjC++ | Official RN New Architecture path, and what the PRD originally suggested | Much boilerplate (spec, codegen config, package registration), more manual event-emitter wiring, and awkward in an Expo / CNG project |
+| **C. Expo Modules API: local module** ✅ | Kotlin / Swift DSL module in `modules/`, autolinked by Expo | Minimal boilerplate, first-class Kotlin and Swift, typed events, JSI-based (works on the New Architecture), autolinked with no manual registration, survives `expo prebuild` | Ties us to the Expo Modules runtime (we already use Expo, so this costs us nothing) |
+
+### Decision
+
+> **Option C: a local Expo module at `modules/native-pulse-apis/`.**
+
+This is a **deliberate deviation from the PRD**, which assumed a bare React Native CLI project with Turbo Modules. Since the app is built on **Expo SDK 58 with Continuous Native Generation (CNG)**, the Expo Modules API is the idiomatic, lowest-friction way to write native code. Under the hood it gives us the same benefits (JSI, New Architecture compatibility).
+
+---
+
+## 2. Why "local" and not a published package?
+
+- `android/` and `ios/` at the project root are **generated** by `expo prebuild` and are git-ignored. Hand edits there get wiped on the next prebuild.
+- A **local module** in `modules/` is a real, versioned part of our repo. Expo autolinking finds it automatically, and its own `build.gradle`, `AndroidManifest.xml`, and `.podspec` merge into the generated native projects at build time.
+- That gives us **native code under source control** without breaking CNG.
+
+```text
+modules/native-pulse-apis/
+├── expo-module.config.json        # tells Expo autolinking which native classes to register
+├── src/
+│   ├── NativePulseApisModule.ts   # typed JS handle: requireNativeModule("NativePulseApis")
+│   ├── NativePulseApis.types.ts   # event payload types
+│   └── NativePulseApisModule.web.ts
+├── android/
+│   ├── build.gradle               # adds play-services-nearby dependency
+│   └── src/main/
+│       ├── AndroidManifest.xml    # permissions merged into the final app manifest
+│       └── java/expo/modules/nativepulseapis/
+│           ├── NativePulseApisModule.kt    # bridge adapter (thin)
+│           ├── NearbyConnectionManager.kt  # Nearby lifecycle owner
+│           └── NearbyPayloadManager.kt     # payload send/receive
+└── ios/
+    ├── NativePulseApis.podspec
+    └── NativePulseApisModule.swift # iOS counterpart (theme/device info today)
+```
+
+---
+
+## 3. How an Expo module call actually flows
+
+```mermaid
+sequenceDiagram
+    participant UI as React component
+    participant TS as NativePulseApisModule.ts
+    participant JSI as Expo Modules (JSI)
+    participant KT as NativePulseApisModule.kt
+    participant MGR as NearbyConnectionManager.kt
+    participant GMS as Google Play services
+
+    UI->>TS: startDiscovery()
+    TS->>JSI: call native AsyncFunction
+    JSI->>KT: AsyncFunction("startDiscovery") with Promise
+    KT->>MGR: startDiscovery(promise)
+    MGR->>GMS: connectionsClient.startDiscovery(...)
+    GMS-->>MGR: Task success / failure
+    MGR-->>KT: promise.resolve() / reject()
+    KT-->>UI: Promise settles in JS
+
+    GMS-->>MGR: onEndpointFound callback (later, async)
+    MGR-->>KT: onEvent("onEndpointFound", map)
+    KT-->>UI: sendEvent → addListener callback fires
+```
+
+### Building blocks of the Expo Modules DSL used in Pulse
+
+| DSL block | Meaning | Example in Pulse |
+| --- | --- | --- |
+| `Name("NativePulseApis")` | The name JS uses in `requireNativeModule(...)` | Module registration |
+| `Function("x") { }` | **Synchronous** call that returns a value immediately | `getSystemTheme()` |
+| `AsyncFunction("x") { }` | Returns a JS **Promise**. Can take an Expo `Promise` parameter for callback-style async work. | `startDiscovery`, `sendBytes`, `getRadioStatus` |
+| `Events(...)` | Declares the events JS can subscribe to | `onEndpointFound`, `onPayloadReceived`, … |
+| `sendEvent(name, map)` | Pushes data from native to JS listeners | Every Nearby callback |
+| `OnDestroy { }` | Lifecycle hook when the module is torn down | `stopAllEndpoints()` to free radios |
+
+---
+
+## 4. Design rules for the native layer
+
+1. **The bridge stays thin.** `NativePulseApisModule.kt` only converts arguments and delegates. Nearby logic lives in manager classes (PRD 15.5).
+2. **Managers don't know about Expo.** `NearbyConnectionManager` gets a plain `(name, body) -> Unit` callback instead of a reference to the module. That makes it testable and reusable.
+3. **Events stay lightweight.** We send small maps (IDs, names, short strings). Binary files will **never** be Base64'd through JS (PRD 11.8, 16.2).
+4. **Every async SDK call settles a Promise.** Google Play services `Task` listeners resolve or reject the Expo `Promise`, and failures also emit `onNetworkError`, so the UI always learns what happened.
+5. **Hardware state is queried natively.** `PermissionsAndroid` only knows about app permissions. Radio on/off state comes from `BluetoothManager`, `WifiManager`, and `LocationManager`.
+6. **Native edits require a rebuild.** Changes to `.kt`, `.swift`, `build.gradle`, or `AndroidManifest.xml` require `pnpm run android:device` (a new dev build). JS/TS changes hot-reload through Metro.
+
+---
+
+## 5. History: how we got here
+
+1. **Template phase.** `create-expo-app` produced a sample local module with `setValueAsync` and an `onChange` event.
+2. **Learning phase.** We added `getDeviceInfo()` (Kotlin `Build.MODEL`, Swift `UIDevice`) and `getSystemTheme()` (Kotlin `Configuration.UI_MODE_NIGHT_MASK`, Swift `traitCollection.userInterfaceStyle`) to learn sync vs async native functions on **both platforms**.
+3. **Stage 0.** We grew the same module into the real Nearby Connections adapter, plus radio checks. See the [Stage 0 LLD](./lld/stage-0-native-transport.mdx).
+
+---
+
+## 6. Interview talking points
+
+- *"Turbo Modules or Expo Modules?"* Both are JSI-based and New Architecture-ready. In an Expo CNG project, the Expo Modules API removes the Codegen boilerplate and gives typed events out of the box. We chose it deliberately and documented the deviation from the PRD.
+- *"Why not edit `android/` directly?"* It's generated by `expo prebuild` and git-ignored. Native code lives in a local module that autolinking merges in, so it's versioned and reproducible.
+- *"How do native events reach React?"* Kotlin callbacks → `sendEvent` → Expo's event emitter → `Module.addListener(...)` subscriptions. Each subscription returns a handle we `.remove()` on unmount.

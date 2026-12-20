@@ -1,0 +1,131 @@
+---
+title: Implementation Checklist
+description: Live, stage-by-stage progress tracker for Pulse. Tick items here as they ship.
+---
+
+# Pulse: Implementation Checklist
+
+> **Target:** Android-first offline P2P messaging and file sharing
+> **Design direction:** floating bottom-left **Radar** pill + grouped **Transfers / Chats / Profile** pill, a top-right **Alerts** panel for connection requests, and a split between **Nearby (unconnected)** and **Connected devices (in-range indicator + Forget)**.
+>
+> Update this file in the same PR that ships the work. See [docs/README.mdx](../README.mdx#how-to-maintain-these-docs).
+
+---
+
+## Pre-work: setup and learning ✅
+
+- [x] Clean the Expo template boilerplate
+- [x] Rename the Android package to `com.zarasana.pulsechat`
+- [x] Set up `expo-dev-client` and the Android build/adb scripts
+- [x] Ignore local-module Gradle caches in `.gitignore`
+- [x] Build and delete the throwaway Todo learning app (navigation, state, lifecycle, FlashList, Kotlin + Swift module)
+
+Walkthrough: [00-project-setup-and-learning-phase](../implementation-walkthrough/00-project-setup-and-learning-phase.mdx)
+
+---
+
+## Stage 0: Nearby Connections native feasibility (Android) ✅
+
+- [x] Add the `com.google.android.gms:play-services-nearby` dependency in `modules/native-pulse-apis/android/build.gradle`
+- [x] Add Android permissions (`BLUETOOTH_*`, `NEARBY_WIFI_DEVICES`, fine/coarse location for all SDKs, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_STATE`) in the module `AndroidManifest.xml`
+- [x] Structure the Kotlin native layer in `modules/native-pulse-apis/android/src/main/java/expo/modules/nativepulseapis/`:
+  - [x] `NearbyConnectionManager.kt` (advertising, discovery, request/accept/reject/disconnect)
+  - [x] `NearbyPayloadManager.kt` (byte payload send/receive)
+  - [x] `NativePulseApisModule.kt` (Expo module bridge + event emitter)
+- [x] Expose the TypeScript interface and events in `modules/native-pulse-apis/src/`:
+  - [x] `initialize(serviceId)`, `startAdvertising(endpointName)`, `stopAdvertising()`
+  - [x] `startDiscovery()`, `stopDiscovery()`
+  - [x] `requestConnection(endpointId, localName)`, `acceptConnection(endpointId)`, `rejectConnection(endpointId)`
+  - [x] `sendBytes(endpointId, payload)`, `disconnect(endpointId)`, `stopAllEndpoints()`
+  - [x] Events: `onEndpointFound`, `onEndpointLost`, `onConnectionInitiated`, `onConnectionResult`, `onDisconnected`, `onPayloadReceived`, `onNetworkError`
+- [x] Initiator auto-accept / receiver-only prompt (fixes `8009`)
+- [x] Native radio checks: `getRadioStatus`, `requestEnableBluetooth`, `openWifiSettings`, `openLocationSettings` (fixes `8007`)
+- [x] **Verified on 2 physical Android devices (Vivo V2356 + Motorola Edge 60 Pro):** discover, connect, exchange a byte payload, disconnect cleanly
+
+Walkthrough: [01-stage-0-nearby-feasibility](../implementation-walkthrough/01-stage-0-nearby-feasibility.mdx) · LLD: [stage-0-native-transport](../system-design/lld/stage-0-native-transport.mdx)
+
+---
+
+## Stage 1: Foundation, SQLite, identity, and onboarding ✅
+
+- [x] Install core dependencies (`expo-sqlite`, `expo-crypto`, `zod`) with `pnpm exec expo install`
+- [x] Configure SQLite (`src/core/database/`):
+  - [x] `DatabaseManager.ts` + migration runner (`PRAGMA journal_mode = WAL`, `PRAGMA foreign_keys = ON`, `PRAGMA user_version`)
+  - [x] Tables: `users` (with `is_self`, `public_key`, `is_trusted`, `last_seen_at`), `messages`, `files`, `file_chunks`
+  - [x] Repositories: `UserRepository` (plus stubs for `MessageRepository` and `FileRepository`)
+- [x] Implement `IdentityService` (`src/core/security/`) + `KeystoreIdentityManager.kt`:
+  - [x] Generate a local UUID v4 (`expo-crypto`) + EC P-256 keypair offline
+  - [x] Store the private key directly inside hardware-backed Android Keystore (never exposed to JS)
+- [x] Centralized Android `PermissionManager` (`src/core/permissions/`), built early during Stage 0 hardening:
+  - [x] Handle Android ≤ 11, Android 12, and Android 13+ permission sets
+  - [x] Detect permanently denied permissions + `Linking.openSettings()` helper
+  - [x] Radio status + enable prompts
+- [x] Build the onboarding screens (`src/app/(onboarding)/`):
+  - [x] `index.tsx`: welcome + display name (1–30 chars) + emoji avatar picker
+  - [x] `permissions.tsx`: permission education + batched OS request + radio checklist + Retry / Open Settings, re-checked on `AppState` active
+- [x] Root bootstrap in `src/app/_layout.tsx` (Expo Router `Stack.Protected` routing to `(onboarding)` or `(tabs)`, with splash screen held until resolved)
+- [x] Temporary 4-tab shell with editable Profile screen & preserved Stage 0 test bench (`src/app/dev-nearby.tsx`)
+- [x] Docs: Stage 1 walkthrough + LLD
+
+Walkthrough: [02-stage-1-identity-sqlite-onboarding](../implementation-walkthrough/02-stage-1-identity-sqlite-onboarding.mdx) · LLD: [stage-1-persistence-identity](../system-design/lld/stage-1-persistence-identity.mdx)
+
+---
+
+## Stage 2: Navigation shell, Radar discovery, Alerts, and connected devices
+
+- [ ] Custom floating bottom navigation bar (`src/components/FloatingTabBar.tsx`):
+  - [ ] Left pill: **Radar** button (accent state when active)
+  - [ ] Right grouped pill: **Transfers**, **Chats** (unread badge), **Profile** (user avatar)
+- [ ] Theme tokens (`src/theme/`) per [design language](../uiux-design-decisions/01-design-language.mdx)
+- [ ] Zustand transient stores (`src/core/state/`): `appStore`, `discoveryStore`, `connectionStore`
+- [ ] JS `P2PTransport` interface + Nearby implementation wrapping the native module
+- [ ] `DiscoveryService` and `ConnectionService` (`src/core/networking/`):
+  - [ ] `HELLO` / `HELLO_ACK` handshake (protocol version, UUID, public key, TOFU)
+  - [ ] Identity hint in the advertised endpoint name, so known peers are recognized before connecting
+  - [ ] Keep connected/known peers off the Radar and mark them **in range** in Connected devices
+  - [ ] **Disconnect / Forget** actions
+- [ ] **Radar screen** (`src/app/(tabs)/index.tsx`):
+  - [ ] Concentric animated rings (Reanimated UI thread)
+  - [ ] Nearby **unconnected** peer bubbles + tap-to-connect
+  - [ ] Top-right **bell / Alerts** button with pending badge
+  - [ ] Drag-up **Connected devices** sheet (in-range indicator + Forget)
+- [ ] **Alerts screen** (`src/app/alerts.tsx`): requests with optional note, ✕ Decline / ✓ Accept, timeout, dedupe
+- [ ] Delete the Stage 0 test harness
+- [ ] Docs: Stage 2 walkthrough + LLD
+
+---
+
+## Stage 3: Offline 1-to-1 messaging and sync
+
+- [ ] `PulseEnvelope` schemas + Zod validation (`MESSAGE`, `MESSAGE_ACK`, `READ_RECEIPT`, `SYNC_REQUEST`, `SYNC_RESPONSE`)
+- [ ] `MessagingService` + `SyncCoordinator` (`OutboxProcessor`, `InboxProcessor`, `AcknowledgementHandler`)
+- [ ] Monotonic `sender_sequence` + transactional SQLite deduplication
+- [ ] **Chats list** (`src/app/(tabs)/chats.tsx`) with search, unread badges, and in-range dot
+- [ ] **Chat thread** (`src/app/chat/[id].tsx`) with `FlashList`, delivery ticks (`PENDING` / `DELIVERED` / `READ` / `FAILED`), and reconnect sync
+- [ ] Docs: Stage 3 walkthrough + LLD
+
+---
+
+## Stage 4: Resumable file sharing
+
+- [ ] Re-evaluate the Nearby strategy for transfers (`P2P_POINT_TO_POINT` vs `P2P_CLUSTER`)
+- [ ] `NativeFileStorage.kt` + file/stream payload methods (`sendFile`, `cancelTransfer`, `onTransferProgress`, `onTransferCompleted`)
+- [ ] `FileTransferService` (`FILE_OFFER`, `FILE_ACCEPT`, `FILE_REJECT`, `FILE_CHUNK`, `FILE_ACK`, `FILE_RESUME`, `FILE_COMPLETE`) with 256 KB chunks + SHA-256
+- [ ] **Transfers screen** (`src/app/(tabs)/transfers.tsx`): progress, pause/resume, cancel, history
+- [ ] Docs: Stage 4 walkthrough + LLD
+
+---
+
+## Stage 5: Android reliability and hardening
+
+- [ ] Lifecycle-aware discovery/advertising (`AppState`) + foreground service for active transfers
+- [ ] Bounded exponential backoff retries + connection throttling
+- [ ] Storage quota checks, memory/battery profiling on physical devices
+- [ ] Docs: Stage 5 walkthrough
+
+---
+
+## Stage 6: Release readiness
+
+- [ ] App icon, splash screen, crash handling, release signing, Play Store data safety declarations
+- [ ] Docs: release checklist

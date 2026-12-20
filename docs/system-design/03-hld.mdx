@@ -1,0 +1,191 @@
+---
+title: High-Level Design (HLD)
+description: Overall architecture of Pulse, covering layers, responsibilities, data ownership, and the end-to-end flows across stages.
+---
+
+# High-Level Design
+
+> **Scope:** the target architecture for the Android MVP (Stages 0–6). Parts not yet built are marked **(planned)**. Per-stage low-level details live in [`lld/`](./lld/stage-0-native-transport.mdx).
+
+---
+
+## 1. Architectural principles
+
+| Principle | What it means in code |
+| --- | --- |
+| **Local-first** | SQLite is the source of truth. The UI reads from repositories, never from network callbacks directly. |
+| **Offline by default** | No feature depends on internet access, including onboarding, discovery, chat, and files. |
+| **Explicit connection** | A peer must accept before any session exists. |
+| **Reliable delivery** | `DELIVERED` means the receiver **persisted** the message and ACKed it, not just that a send succeeded. |
+| **Transport independence** | Messaging, sync, and DB code depend on a `P2PTransport` interface, never on Nearby directly. |
+| **Thin bridge, heavy native work** | Radio, file I/O, and hashing run natively. JS orchestrates. |
+
+---
+
+## 2. Layered architecture
+
+```mermaid
+flowchart TB
+    subgraph UI["Presentation (React Native + Expo Router)"]
+        ONB["Onboarding"]
+        RAD["Radar"]
+        CHT["Chats / Chat thread"]
+        TRF["Transfers"]
+        PRF["Profile"]
+        ALR["Alerts panel"]
+    end
+
+    subgraph STATE["Transient state (Zustand) (planned)"]
+        S1["discoveryStore"]
+        S2["connectionStore"]
+        S3["chatUIStore / transferUIStore / appStore"]
+    end
+
+    subgraph APP["Application services (planned, except PermissionManager)"]
+        PM["PermissionManager ✅"]
+        IDS["IdentityService"]
+        DS["DiscoveryService"]
+        CS["ConnectionService"]
+        MS["MessagingService"]
+        SC["SyncCoordinator"]
+        FTS["FileTransferService"]
+    end
+
+    subgraph PERSIST["Persistence (planned)"]
+        DB[("SQLite: users, messages, files, file_chunks")]
+        FS["App file storage"]
+        KS["Secure store / Android Keystore"]
+    end
+
+    subgraph NET["Network abstraction (planned)"]
+        TR["P2PTransport interface"]
+        PROTO["PulseEnvelope protocol + Zod validation"]
+    end
+
+    subgraph NATIVE["Native adapter ✅ (modules/native-pulse-apis)"]
+        MOD["NativePulseApisModule.kt"]
+        NCM["NearbyConnectionManager.kt"]
+        NPM["NearbyPayloadManager.kt"]
+    end
+
+    GMS["Google Nearby Connections (Play services)"]
+
+    UI --> STATE
+    UI --> APP
+    APP --> PERSIST
+    APP --> NET
+    NET --> NATIVE
+    PM --> MOD
+    MOD --> NCM --> NPM
+    NCM --> GMS
+```
+
+### Responsibilities by layer
+
+| Layer | Owns | Must NOT |
+| --- | --- | --- |
+| Presentation | Rendering, gestures, navigation | Call native networking directly, or hold durable data |
+| Zustand stores | Ephemeral UI state (discovered peers, pending requests, progress) | Become a second database |
+| Services | Business rules, handshake, sync, retries | Know about Nearby-specific types |
+| Persistence | Durable data, transactions, dedup constraints | Hold binary file contents in SQLite |
+| Network abstraction | Envelope encode/decode, validation, routing events to services | Assume TCP, BLE, or any specific medium |
+| Native adapter | Nearby SDK lifecycle, radios, binary payloads | Contain messaging or business logic |
+
+---
+
+## 3. Identity model
+
+| Identifier | Lifetime | Source | Used for |
+| --- | --- | --- | --- |
+| `endpointId` | **Per Nearby session** (changes every discovery) | Nearby SDK | Talking to a peer right now |
+| `user.id` (UUID) | **Permanent** per install | Generated locally at onboarding (Stage 1) | Conversations, message ownership |
+| Public key | Permanent per install | Keypair generated locally, private key in Keystore | TOFU peer verification |
+
+> Endpoint IDs must **never** be stored as user identity. After a connection, peers exchange `HELLO` with their UUID and public key, and the app maps `endpointId → userId` for that session (Stage 2).
+
+---
+
+## 4. Key flows
+
+### 4.1 Discovery and connection (Stage 0 ✅ native; Stage 2 full handshake)
+
+```mermaid
+sequenceDiagram
+    participant A as Device A (initiator)
+    participant B as Device B (receiver)
+    B->>B: startAdvertising(name)
+    A->>A: startDiscovery()
+    A-->>A: onEndpointFound(B)
+    A->>B: requestConnection(B)
+    Note over A,B: onConnectionInitiated fires on BOTH devices
+    A->>A: isIncomingConnection=false → auto acceptConnection
+    B->>B: isIncomingConnection=true → show Accept / Decline
+    B->>B: user taps Accept → acceptConnection
+    A-->>A: onConnectionResult CONNECTED
+    B-->>B: onConnectionResult CONNECTED
+    A->>B: HELLO (uuid, publicKey, version) (planned)
+    B->>A: HELLO_ACK (planned)
+    A->>B: SYNC_REQUEST (planned)
+```
+
+### 4.2 Sending a message (Stage 3, planned)
+
+1. UI calls `MessagingService.send()`.
+2. The message is inserted into SQLite as `PENDING` (one grey tick), and the UI updates from the DB.
+3. `SyncCoordinator` sends a `MESSAGE` envelope through `P2PTransport`.
+4. The receiver validates it, dedupes by `message.id`, and **commits**, then replies `MESSAGE_ACK`.
+5. The sender marks it `DELIVERED` (two grey ticks). Later a `READ_RECEIPT` marks it `READ` (two blue ticks).
+6. If the peer is offline, the message stays `PENDING` in the outbox and syncs on the next connection.
+
+### 4.3 File transfer (Stage 4, planned)
+
+`FILE_OFFER` → `FILE_ACCEPT` → native file/stream payloads in 256 KB chunks → per-chunk checkpoints in `file_chunks` → `FILE_RESUME` after a reconnect sends only the missing chunks → full SHA-256 verification → `FILE_COMPLETE`.
+
+---
+
+## 5. Threading model
+
+| Work | Where it runs |
+| --- | --- |
+| Radar animation | Reanimated UI thread (worklets) |
+| Nearby callbacks | Play services callback threads, forwarded via `sendEvent` |
+| Event handling and orchestration | JS thread (kept light) |
+| SQLite | Native SQLite thread (via `expo-sqlite`) |
+| File hashing and chunk I/O | Native background threads (Stage 4) |
+
+---
+
+## 6. Peer presentation model (product-level)
+
+| Peer state | Where it appears |
+| --- | --- |
+| Discovered, never connected | **Radar** bubbles (tap to request) |
+| Incoming request pending | **Alerts** panel (top-right bell) with Accept / Decline |
+| Connected or previously connected | **Chats / Connected devices**, removed from Radar |
+| Previously connected and currently in range | Chats / Connected devices, with an **in-range indicator** |
+| Forgotten | Removed from Connected devices. Shows on Radar again if discovered. |
+
+See [UI/UX: peer lifecycle](../uiux-design-decisions/03-peer-lifecycle-ux.mdx).
+
+---
+
+## 7. Technology choices
+
+| Concern | Choice | Status |
+| --- | --- | --- |
+| App framework | Expo SDK 58, React Native 0.88, TypeScript | ✅ |
+| Navigation | Expo Router (file-based) | ✅ |
+| Native bridge | Local Expo module (`modules/native-pulse-apis`) | ✅ |
+| P2P transport | Google Nearby Connections (`play-services-nearby:19.3.0`) | ✅ |
+| Database | `expo-sqlite` | Stage 1 |
+| Secure keys | `expo-secure-store` (Android Keystore) | Stage 1 |
+| Validation | Zod | Stage 1 / 3 |
+| State | Zustand | Installed, used from Stage 2 |
+| Lists | `@shopify/flash-list` | Installed, used from Stage 3 |
+| Animation | Reanimated 4 + Gesture Handler | Stage 2 |
+
+---
+
+## 8. Out of scope for MVP (future)
+
+Group chat, voice and video, cloud backup, multi-hop mesh routing, non-GMS transport, iOS. See [roadmap/future-scope.mdx](../roadmap/future-scope.mdx).

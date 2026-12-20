@@ -1,0 +1,85 @@
+---
+title: Pulse Documentation
+description: Entry point for every design, architecture, and implementation document in the Pulse repository.
+---
+
+# Pulse Documentation
+
+Pulse is an **offline-first, peer-to-peer messaging and file-sharing app** for Android (iOS later). Nearby phones discover each other and talk directly, with no internet, accounts, or servers.
+
+This folder is the project's knowledge base. Read it to understand **what** we built, **why** we built it that way, and **what comes next**, without needing anyone to explain it to you.
+
+> The original product requirements live in [`pulse_chat.md`](../pulse_chat.md) at the repository root. These docs record how those requirements turned into real decisions and code.
+
+---
+
+## Folder map
+
+| Folder | What it contains | Read it when you want to… |
+| --- | --- | --- |
+| [`roadmap/`](./roadmap/README.mdx) | Stage-by-stage plan, the live progress checklist, and future scope | …know where the project is and what is next |
+| [`system-design/`](./system-design/03-hld.mdx) | Transport research, native-module strategy, HLD, and per-stage LLDs | …understand the architecture or prepare for a system design interview |
+| [`implementation-walkthrough/`](./implementation-walkthrough/00-project-setup-and-learning-phase.mdx) | Step-by-step stories of what was implemented in each stage, including bugs and fixes | …understand how the code got to its current shape |
+| [`uiux-design-decisions/`](./uiux-design-decisions/01-design-language.mdx) | Visual language, navigation structure, and peer-lifecycle UX | …build or review UI |
+
+---
+
+## Recommended reading order
+
+1. [Transport research: BLE vs Wi-Fi Direct vs Nearby Connections](./system-design/01-transport-research.mdx)
+2. [Native module strategy: why a local Expo module](./system-design/02-native-module-strategy.mdx)
+3. [High-Level Design (HLD)](./system-design/03-hld.mdx)
+4. [Roadmap overview](./roadmap/README.mdx)
+5. [Project setup and the learning phase](./implementation-walkthrough/00-project-setup-and-learning-phase.mdx)
+6. [Stage 0: Nearby Connections feasibility](./implementation-walkthrough/01-stage-0-nearby-feasibility.mdx)
+7. [Stage 0 LLD: native transport layer](./system-design/lld/stage-0-native-transport.mdx)
+8. [Stage 1: Identity, SQLite, and onboarding](./implementation-walkthrough/02-stage-1-identity-sqlite-onboarding.mdx)
+9. [Stage 1 LLD: persistence and identity](./system-design/lld/stage-1-persistence-identity.mdx)
+10. [UI/UX design decisions](./uiux-design-decisions/01-design-language.mdx)
+
+---
+
+## Current status
+
+| Stage | Name | Status |
+| --- | --- | --- |
+| Pre-work | Template cleanup, dev-client setup, learning (Todo) app | ✅ Done |
+| 0 | Nearby Connections native feasibility (Android) | ✅ Done (verified on Vivo V2356 + Motorola Edge 60 Pro) |
+| 1 | SQLite, local identity, onboarding | ✅ Done (verified offline on physical Android device) |
+| 2 | Navigation shell, Radar, Alerts, connected devices | ⏳ Next |
+| 3 | Offline 1-to-1 messaging and sync | Planned |
+| 4 | Resumable file sharing | Planned |
+| 5 | Reliability and hardening | Planned |
+| 6 | Release readiness | Planned |
+
+The detailed checklist is in [`roadmap/todo.mdx`](./roadmap/todo.mdx).
+
+---
+
+## How to maintain these docs
+
+Each time a stage (or a large part of one) ships, update the docs **in the same PR**:
+
+1. **Roadmap:** tick items in `roadmap/todo.mdx` and update the status table above.
+2. **Implementation walkthrough:** add `implementation-walkthrough/NN-stage-N-short-name.mdx`. Cover what was built, file by file, in the order it was built, plus the bugs we hit and how we fixed them.
+3. **System design:** add or update `system-design/lld/stage-N-*.mdx` for new modules or contracts, and update `system-design/03-hld.mdx` if the architecture changed.
+4. **UI/UX:** record any new visual or interaction decision in `uiux-design-decisions/`.
+5. End each walkthrough with an **"Interview talking points"** section.
+
+### Writing conventions
+
+- Use `.mdx` with a `title` and `description` frontmatter block.
+- Put code identifiers, file paths, and error codes in backticks.
+- MDX treats a bare `<` or curly braces in prose as JSX. Keep them inside backticks or fenced code blocks.
+- Diagrams use fenced `mermaid` or `text` blocks.
+- Use relative links (`./`, `../`) so links work on GitHub and in any MDX renderer.
+
+---
+
+## Are these docs shipped in the APK?
+
+**No.** They exist only in the Git repository.
+
+- Metro bundles only the JavaScript reachable from the app entry (`expo-router/entry` → `src/app/`). Nothing imports `docs/`, so it can never reach the JS bundle.
+- Android native assets come only from `assets/` files referenced in `app.json`, or from `require()` calls in app code. `docs/` is neither.
+- As an extra guard, [`metro.config.js`](../metro.config.js) adds `docs/` to Metro's `resolver.blockList`. Metro won't watch or resolve anything in it, even if someone imports a doc by mistake.
