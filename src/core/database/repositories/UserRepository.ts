@@ -126,6 +126,15 @@ export const UserRepository = {
     return rows.map(mapRowToPeerUser);
   },
 
+  async revokePeerTrust(peerId: string): Promise<void> {
+    const db = await DatabaseManager.getDatabase();
+    const now = Date.now();
+    await db.runAsync(
+      "UPDATE users SET is_trusted = 0, updated_at = ? WHERE id = ? AND is_self = 0",
+      [now, peerId]
+    );
+  },
+
   async deletePeer(peerId: string): Promise<void> {
     const db = await DatabaseManager.getDatabase();
     await db.withTransactionAsync(async () => {

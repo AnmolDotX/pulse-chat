@@ -8,6 +8,7 @@ export const MAX_CONTROL_PAYLOAD_BYTES = 32768;
 export type PulseEventType =
   | "HELLO"
   | "HELLO_ACK"
+  | "PEER_UNPAIRED"
   | "PING"
   | "PONG"
   | "ERROR"
@@ -34,6 +35,12 @@ export const helloPayloadSchema = z.object({
 });
 
 export type HelloPayload = z.infer<typeof helloPayloadSchema>;
+
+export const peerUnpairedPayloadSchema = z.object({
+  reason: z.enum(["FORGOT_DEVICE"]).default("FORGOT_DEVICE"),
+});
+
+export type PeerUnpairedPayload = z.infer<typeof peerUnpairedPayloadSchema>;
 
 export const pulseEnvelopeSchema = z.object({
   protocol: z.literal(PULSE_PROTOCOL),

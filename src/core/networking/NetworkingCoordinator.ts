@@ -20,8 +20,10 @@ import {
   helloPayloadSchema,
   MAX_CONTROL_PAYLOAD_BYTES,
   parseEnvelope,
+  peerUnpairedPayloadSchema,
   serializeEnvelope,
   type HelloPayload,
+  type PeerUnpairedPayload,
   type PulseEnvelope,
 } from "./protocol/envelope";
 import { NearbyTransport } from "./transport/NearbyTransport";
@@ -398,6 +400,23 @@ class NetworkingCoordinatorImpl {
   }
 
   async forgetPeer(userId: string): Promise<void> {
+    const profile = this.localProfile ?? useAppStore.getState().profile;
+    const endpointId = useConnectionStore.getState().userIdToEndpoint[userId];
+    const hasActiveSession = Boolean(
+      endpointId && useConnectionStore.getState().activeSessions[endpointId]
+    );
+
+    if (profile && hasActiveSession) {
+      const envelope = createEnvelope<PeerUnpairedPayload>({
+        type: "PEER_UNPAIRED",
+        senderId: profile.id,
+        recipientId: userId,
+        payload: { reason: "FORGOT_DEVICE" },
+      });
+      await this.sendEnvelopeToPeer(userId, envelope);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+
     await this.disconnectPeer(userId);
     await UserRepository.deletePeer(userId);
     useDiscoveryStore.getState().clearPeerInRange(userId);
@@ -578,6 +597,11 @@ class NetworkingCoordinatorImpl {
     }
 
     if (ev.status !== "CONNECTED") {
+      if (ev.status === "REJECTED") {
+        useDiscoveryStore
+          .getState()
+          .setLastError("Connection request was declined.");
+      }
       return;
     }
 
@@ -604,6 +628,30 @@ class NetworkingCoordinatorImpl {
     }
 
     const { envelope } = parsed;
+
+    if (envelope.type === "PEER_UNPAIRED") {
+      const unpairedResult = peerUnpairedPayloadSchema.safeParse(
+        envelope.payload
+      );
+      if (!unpairedResult.success) {
+        return;
+      }
+
+      const connState = useConnectionStore.getState();
+      const sessionName = connState.activeSessions[ev.endpointId]?.displayName;
+      const trustedName = connState.trustedPeers.find(
+        (p) => p.id === envelope.senderId
+      )?.displayName;
+      const peerName = sessionName ?? trustedName ?? "Peer";
+
+      await UserRepository.revokePeerTrust(envelope.senderId);
+      await this.disconnectPeer(envelope.senderId);
+      await this.refreshTrustedPeers();
+      useDiscoveryStore
+        .getState()
+        .setLastError(`${peerName} unpaired from this device.`);
+      return;
+    }
 
     if (envelope.type === "HELLO" || envelope.type === "HELLO_ACK") {
       const helloResult = helloPayloadSchema.safeParse(envelope.payload);
