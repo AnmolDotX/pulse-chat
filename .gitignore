@@ -50,3 +50,6 @@ modules/**/android/.gradle/
 website/node_modules/
 website/dist/
 website/.astro/
+
+# Local AI agent skills (keep locally, do not pollute GitHub language stats)
+.agents/
