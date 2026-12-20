@@ -195,48 +195,59 @@ img {
     );
 }
 
-.hero-pills {
+.hero-device-stage {
   position: absolute;
-  top: 108px;
-  right: 36px;
+  right: 52px;
+  bottom: 36px;
   z-index: 2;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  align-items: flex-end;
-}
-
-.status-pill {
-  display: inline-flex;
   align-items: center;
-  gap: 9px;
-  background: rgba(250, 249, 245, 0.78);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(255, 255, 255, 0.65);
+  width: 248px;
+}
+
+.device-accent-arcs {
+  width: 228px;
+  height: 112px;
+  margin-bottom: -44px;
+  pointer-events: none;
+}
+
+.device-frame {
+  position: relative;
+  width: 236px;
+  background: linear-gradient(155deg, #1b241e 0%, #0b0f0d 100%);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 34px;
+  padding: 9px;
+  box-shadow: 0 28px 64px rgba(8, 18, 12, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.device-speaker {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 38px;
+  height: 4px;
   border-radius: 999px;
-  padding: 7px 14px;
-  font-size: 12.5px;
-  font-weight: 400;
-  color: var(--ink);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+  background: rgba(255, 255, 255, 0.22);
+  z-index: 3;
 }
 
-.pill-dot {
-  width: 6.5px;
-  height: 6.5px;
-  border-radius: 50%;
-  background: var(--accent-dot);
-  flex-shrink: 0;
+.device-screen {
+  border-radius: 26px;
+  overflow: hidden;
+  background: #0b0f0d;
+  aspect-ratio: 9 / 19.2;
 }
 
-.pill-muted {
-  color: var(--muted);
-  font-size: 11.5px;
-}
-
-.pill-name {
-  font-weight: 500;
+.device-screen img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
 }
 
 .hero-content {
@@ -462,10 +473,6 @@ img {
   overflow: hidden;
   box-shadow: var(--shadow-soft);
   aspect-ratio: 1 / 1;
-}
-
-.feature-media.wide {
-  aspect-ratio: 4 / 3;
 }
 
 .feature-media img {
@@ -701,12 +708,6 @@ img {
   transform-origin: center;
 }
 
-.accordion-panel {
-  overflow: hidden;
-  height: 0;
-  opacity: 0;
-}
-
 .accordion-body {
   padding: 0 16px 15px 41px;
   font-size: 13.5px;
@@ -901,13 +902,15 @@ img {
   display: block;
 }
 
-/* ---------- Motion Initial State ---------- */
-[data-reveal] {
-  opacity: 0;
-  transform: translateY(16px);
+/* ---------- Responsive ---------- */
+.pill-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: var(--accent-dot);
+  flex-shrink: 0;
 }
 
-/* ---------- Responsive ---------- */
 @media (max-width: 960px) {
   .nav-links {
     display: none;
@@ -918,7 +921,7 @@ img {
     padding: 96px 28px 34px;
   }
 
-  .hero-pills {
+  .hero-device-stage {
     display: none;
   }
 

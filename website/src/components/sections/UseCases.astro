@@ -1,0 +1,20 @@
+---
+import { USE_CASES } from "../../data/content";
+---
+
+<section class="strip-section" id="offline">
+  <div class="container" data-reveal>
+    <p class="strip-label">Made for places where signal fades</p>
+    <div class="usecase-grid">
+      {USE_CASES.map((item) => (
+        <div class="usecase-card">
+          <span class="usecase-title">{item.title}</span>
+          <span class="live-tag"><span class="pill-dot"></span> {item.tag}</span>
+        </div>
+      ))}
+    </div>
+    <p class="strip-caption">
+      Bluetooth &amp; Wi-Fi Direct on Android · No phone number or router required
+    </p>
+  </div>
+</section>

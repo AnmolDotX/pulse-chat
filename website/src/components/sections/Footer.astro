@@ -1,0 +1,124 @@
+---
+import { FOOTER_COLUMNS, SITE_LINKS } from "../../data/content";
+---
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="#top">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="9" stroke="#fff" stroke-opacity="0.45" stroke-width="2" />
+              <circle cx="12" cy="12" r="5" stroke="#fff" stroke-opacity="0.85" stroke-width="2" />
+              <circle cx="12" cy="12" r="2.2" fill="#4ADE80" />
+            </svg>
+          </span>
+          Pulse
+        </a>
+        <p class="footer-brand-copy">
+          Offline-first Bluetooth and Wi-Fi Direct chat &amp; file sharing for
+          Android. Zero accounts, zero servers.
+        </p>
+        <a class="btn-outline-pill" href={SITE_LINKS.releases} target="_blank" rel="noreferrer">
+          APK Coming Soon ↗
+        </a>
+      </div>
+
+      {FOOTER_COLUMNS.map((col) => (
+        <div class="footer-col">
+          <h4>{col.heading}</h4>
+          <ul>
+            {col.links.map((link) => (
+              <li>
+                <a
+                  href={link.href}
+                  target={link.external ? "_blank" : undefined}
+                  rel={link.external ? "noreferrer" : undefined}
+                >
+                  {link.label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
+
+    <div class="footer-bottom">
+      <span>© 2026 Pulse · Zarasana Labs</span>
+      <span>Built for Android with React Native, Expo &amp; Nearby Connections</span>
+    </div>
+  </div>
+
+  <div class="footer-art-wrap" aria-hidden="true">
+    <svg
+      class="footer-art"
+      viewBox="0 0 1440 180"
+      preserveAspectRatio="xMidYMax slice"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <path d="M-10 180 C20 120 45 92 72 58 C54 106 42 142 36 180 Z" fill="#D5E8D9" />
+      <path d="M68 180 C76 118 96 86 122 54 C106 102 98 140 96 180 Z" fill="#CBE3D1" />
+      <path d="M180 180 C168 122 148 92 128 66 C158 104 176 138 194 180 Z" fill="#DAEBD8" />
+      <path d="M290 180 C306 118 334 78 362 48 C340 98 326 138 322 180 Z" fill="#CFE6D3" />
+      <path d="M448 180 C432 132 414 102 392 74 C424 108 446 142 464 180 Z" fill="#D9ECDC" />
+      <path d="M610 180 C626 122 648 90 676 60 C656 108 644 142 640 180 Z" fill="#CCE4D2" />
+      <path d="M792 180 C774 128 756 96 732 68 C768 102 792 138 808 180 Z" fill="#D8EADB" />
+      <path d="M940 180 C958 118 984 82 1014 52 C992 102 978 138 974 180 Z" fill="#CFE6D3" />
+      <path d="M1110 180 C1094 124 1072 90 1048 64 C1082 102 1106 138 1126 180 Z" fill="#DCECE0" />
+      <path d="M1260 180 C1278 114 1306 74 1338 42 C1314 96 1300 136 1296 180 Z" fill="#CAE2CF" />
+      <path d="M1398 180 C1382 128 1362 96 1340 70 C1374 106 1396 140 1412 180 Z" fill="#D7E9D9" />
+
+      <path d="M24 180 C32 132 18 98 4 68 C26 98 44 132 48 180 Z" fill="#77B887" />
+      <path d="M98 180 C94 118 112 72 136 38 C118 82 114 128 122 180 Z" fill="#4FA066" />
+      <path d="M148 180 C164 134 186 106 210 82 C190 116 176 146 170 180 Z" fill="#63AE77" />
+      <path d="M228 180 C218 124 236 86 260 54 C244 96 242 136 250 180 Z" fill="#3D8A54" />
+      <path d="M356 180 C342 134 322 104 298 78 C330 108 352 140 370 180 Z" fill="#5BA66E" />
+      <path d="M492 180 C486 120 508 76 536 44 C516 88 510 132 516 180 Z" fill="#4B9A61" />
+      <path d="M552 180 C570 132 594 100 622 72 C598 112 582 146 576 180 Z" fill="#7AB88A" />
+      <path d="M688 180 C678 126 694 88 716 56 C700 98 698 138 708 180 Z" fill="#3F8D57" />
+      <path d="M846 180 C834 128 812 96 786 68 C820 102 842 136 860 180 Z" fill="#58A36C" />
+      <path d="M982 180 C976 118 1000 72 1030 40 C1008 86 1000 130 1006 180 Z" fill="#43935B" />
+      <path d="M1076 180 C1094 134 1118 104 1146 78 C1122 114 1106 146 1100 180 Z" fill="#74B585" />
+      <path d="M1198 180 C1188 126 1206 84 1232 50 C1214 96 1212 138 1222 180 Z" fill="#3B8752" />
+      <path d="M1332 180 C1320 132 1296 98 1270 70 C1304 104 1328 138 1348 180 Z" fill="#5DA871" />
+      <path d="M1404 180 C1398 122 1418 82 1442 52 C1424 94 1420 136 1428 180 Z" fill="#49985F" />
+
+      <path d="M192 180 C190 144 184 118 176 92" stroke="#3F8755" stroke-width="2" stroke-linecap="round" />
+      <path d="M432 180 C434 142 444 114 454 88" stroke="#3F8755" stroke-width="2" stroke-linecap="round" />
+      <path d="M748 180 C746 142 738 116 728 90" stroke="#3F8755" stroke-width="2" stroke-linecap="round" />
+      <path d="M908 180 C912 142 920 118 932 94" stroke="#3F8755" stroke-width="2" stroke-linecap="round" />
+      <path d="M1156 180 C1154 140 1146 112 1134 86" stroke="#3F8755" stroke-width="2" stroke-linecap="round" />
+      <path d="M1284 180 C1288 148 1296 124 1308 102" stroke="#3F8755" stroke-width="2" stroke-linecap="round" />
+
+      {[
+        { x: 176, y: 92, r: 6 },
+        { x: 454, y: 88, r: 7 },
+        { x: 728, y: 90, r: 6.5 },
+        { x: 932, y: 94, r: 5.5 },
+        { x: 1134, y: 86, r: 7 },
+        { x: 1308, y: 102, r: 5.5 },
+      ].map((f) => (
+        <g transform={`translate(${f.x}, ${f.y})`}>
+          <ellipse cx="0" cy={-f.r * 1.45} rx={f.r * 0.55} ry={f.r} fill="#FAF9F5" stroke="#E2E0D6" stroke-width="0.6" />
+          <ellipse cx="0" cy={f.r * 1.45} rx={f.r * 0.55} ry={f.r} fill="#FAF9F5" stroke="#E2E0D6" stroke-width="0.6" />
+          <ellipse cx={-f.r * 1.45} cy="0" rx={f.r} ry={f.r * 0.55} fill="#FAF9F5" stroke="#E2E0D6" stroke-width="0.6" />
+          <ellipse cx={f.r * 1.45} cy="0" rx={f.r} ry={f.r * 0.55} fill="#FAF9F5" stroke="#E2E0D6" stroke-width="0.6" />
+          <ellipse cx={-f.r} cy={-f.r} rx={f.r * 0.55} ry={f.r} transform="rotate(-45)" fill="#FAF9F5" stroke="#E2E0D6" stroke-width="0.6" />
+          <ellipse cx={f.r} cy={f.r} rx={f.r * 0.55} ry={f.r} transform="rotate(-45)" fill="#FAF9F5" stroke="#E2E0D6" stroke-width="0.6" />
+          <ellipse cx={f.r} cy={-f.r} rx={f.r * 0.55} ry={f.r} transform="rotate(45)" fill="#FAF9F5" stroke="#E2E0D6" stroke-width="0.6" />
+          <ellipse cx={-f.r} cy={f.r} rx={f.r * 0.55} ry={f.r} transform="rotate(45)" fill="#FAF9F5" stroke="#E2E0D6" stroke-width="0.6" />
+          <circle cx="0" cy="0" r={f.r * 0.68} fill="#E9B949" />
+        </g>
+      ))}
+
+      <circle cx="312" cy="116" r="4" fill="#A5D4B0" />
+      <circle cx="628" cy="112" r="4" fill="#E9B949" opacity="0.8" />
+      <circle cx="868" cy="126" r="3.5" fill="#FAF9F5" stroke="#D8D6CC" stroke-width="0.7" />
+      <circle cx="1056" cy="122" r="4" fill="#9ED1AA" />
+      <rect x="0" y="176" width="1440" height="4" fill="#4B9A61" />
+    </svg>
+  </div>
+</footer>

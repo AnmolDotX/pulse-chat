@@ -1,0 +1,29 @@
+---
+import { METRICS } from "../../data/content";
+---
+
+<section class="statement-section">
+  <div class="container">
+    <div class="statement-grid" data-reveal>
+      <h2 class="editorial-h2">
+        When the signal drops,
+        <br />
+        <span class="muted">conversations shouldn't.</span>
+      </h2>
+      <p class="statement-copy">
+        Pulse connects nearby Android phones directly using local wireless
+        radios. Every chat stays in SQLite on your device — never routed
+        through a cloud server.
+      </p>
+    </div>
+
+    <div class="metrics-row" data-reveal>
+      {METRICS.map((metric) => (
+        <div class="metric-item">
+          <div class="metric-value">{metric.value}</div>
+          <div class="metric-label">{metric.label}</div>
+        </div>
+      ))}
+    </div>
+  </div>
+</section>

@@ -1,0 +1,29 @@
+---
+import { SITE_LINKS } from "../../data/content";
+---
+
+<div class="nav-anchor">
+  <nav class="floating-nav" aria-label="Primary navigation">
+    <a class="brand" href="#top">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+          <circle cx="12" cy="12" r="9" stroke="#fff" stroke-opacity="0.45" stroke-width="2" />
+          <circle cx="12" cy="12" r="5" stroke="#fff" stroke-opacity="0.85" stroke-width="2" />
+          <circle cx="12" cy="12" r="2.2" fill="#4ADE80" />
+        </svg>
+      </span>
+      Pulse
+    </a>
+
+    <div class="nav-links">
+      <a href="#discover">How it works</a>
+      <a href="#private">Privacy</a>
+      <a href="#faq">FAQ</a>
+      <a href={SITE_LINKS.repo} target="_blank" rel="noreferrer">GitHub</a>
+    </div>
+
+    <a class="nav-cta" href={SITE_LINKS.releases} target="_blank" rel="noreferrer">
+      Coming soon →
+    </a>
+  </nav>
+</div>

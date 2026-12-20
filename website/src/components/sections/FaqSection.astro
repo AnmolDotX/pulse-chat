@@ -1,0 +1,18 @@
+---
+import { AccordionGroup } from "../react/AccordionGroup";
+import { FAQ_ITEMS } from "../../data/content";
+---
+
+<section class="faq-section" id="faq">
+  <div class="container faq-wrap" data-reveal>
+    <div class="faq-header">
+      <p class="step-eyebrow">FAQ</p>
+      <h2 class="editorial-h2">
+        Common questions
+        <span class="muted"> answered briefly.</span>
+      </h2>
+    </div>
+
+    <AccordionGroup client:load items={FAQ_ITEMS} defaultOpenIndex={0} />
+  </div>
+</section>

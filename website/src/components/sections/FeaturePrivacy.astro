@@ -1,0 +1,54 @@
+---
+import { AccordionGroup } from "../react/AccordionGroup";
+import { PRIVACY_ITEMS } from "../../data/content";
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+---
+
+<section class="feature-section" id="private">
+  <div class="container">
+    <div class="feature-grid">
+      <div data-reveal>
+        <p class="step-eyebrow">2.0 — Private by design</p>
+        <h2 class="editorial-h2">
+          Built to survive
+          <span class="muted"> dropped links.</span>
+        </h2>
+        <p class="feature-intro">
+          Local-first storage, verified keys, and resumable transfers keep
+          everything steady when connections come and go.
+        </p>
+
+        <AccordionGroup client:load items={PRIVACY_ITEMS} defaultOpenIndex={0} />
+      </div>
+
+      <div class="feature-media" data-reveal>
+        <img
+          src={`${base}/images/cozy-desk.jpg`}
+          alt="Sunlit wooden desk with smartphone representing calm local-first offline messaging"
+          loading="lazy"
+        />
+        <div class="ui-float-card" aria-hidden="true">
+          <div class="ui-float-header">
+            <span class="ui-float-title">
+              <span class="brand-mark" style="width:16px;height:16px;border-radius:4px;">
+                <svg width="9" height="9" viewBox="0 0 24 24" fill="none">
+                  <circle cx="12" cy="12" r="6" fill="#4ADE80" />
+                </svg>
+              </span>
+              Handshake
+            </span>
+            <span class="ui-float-badge">Verified</span>
+          </div>
+          <ul class="ui-float-list">
+            <li><span class="check-dot">✓</span> Keypair in Keystore</li>
+            <li><span class="check-dot">✓</span> Direct link active</li>
+            <li><span class="check-dot">✓</span> Saved to local SQLite</li>
+            <li><span class="check-dot">✓</span> Zero internet used</li>
+          </ul>
+          <span class="ui-float-pill">Connected</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

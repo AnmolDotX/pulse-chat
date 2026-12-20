@@ -1,0 +1,46 @@
+---
+import { AccordionGroup } from "../react/AccordionGroup";
+import { DISCOVER_ITEMS } from "../../data/content";
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+---
+
+<section class="feature-section" id="discover">
+  <div class="container">
+    <div class="feature-grid">
+      <div class="feature-media" data-reveal>
+        <img
+          src={`${base}/images/discover-sky.jpg`}
+          alt="Blue sky with paper airplane symbolizing wireless peer-to-peer discovery"
+          loading="lazy"
+        />
+        <div class="timeline-overlay">
+          <div class="timeline-labels">
+            <div>Bluetooth <span>nearby scan</span></div>
+            <div style="text-align: right;">Wi-Fi Direct <span>fast link</span></div>
+          </div>
+          <div class="timeline-track">
+            <div class="timeline-fill"></div>
+            <span class="timeline-dot-start"></span>
+            <span class="timeline-dot-active"></span>
+            <span class="timeline-dot-end"></span>
+          </div>
+        </div>
+      </div>
+
+      <div data-reveal>
+        <p class="step-eyebrow">1.0 — Discover</p>
+        <h2 class="editorial-h2">
+          Find nearby phones
+          <span class="muted"> in seconds.</span>
+        </h2>
+        <p class="feature-intro">
+          Open Pulse and unconnected devices appear on a calm radar. Tap to
+          request, accept to connect.
+        </p>
+
+        <AccordionGroup client:load items={DISCOVER_ITEMS} defaultOpenIndex={0} />
+      </div>
+    </div>
+  </div>
+</section>
