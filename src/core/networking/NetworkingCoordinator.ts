@@ -280,6 +280,11 @@ class NetworkingCoordinatorImpl {
     }
     this.localProfile = profile;
 
+    if (useConnectionStore.getState().pendingIncoming[endpointId]) {
+      await this.acceptIncoming(endpointId);
+      return;
+    }
+
     useConnectionStore.getState().setOutgoingRequestEndpointId(endpointId);
     useDiscoveryStore.getState().setLastError(null);
 
@@ -342,9 +347,12 @@ class NetworkingCoordinatorImpl {
             encodeEndpointName(profile)
           );
           return;
-        } catch (retryError) {
+        } catch {
           useConnectionStore.getState().setOutgoingRequestEndpointId(null);
-          throw retryError;
+          void this.restartDiscovery();
+          throw new Error(
+            "Connection is resetting. Please tap again in a moment."
+          );
         }
       }
 
