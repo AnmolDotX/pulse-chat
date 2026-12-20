@@ -5,6 +5,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useAppStore } from "@/core/state/appStore";
+import { SyncCoordinator } from "@/core/sync/SyncCoordinator";
 import { useTheme } from "@/theme/useTheme";
 
 SplashScreen.preventAutoHideAsync();
@@ -25,6 +26,12 @@ export default function RootLayout() {
       void SplashScreen.hideAsync();
     }
   }, [isBootstrapped]);
+
+  useEffect(() => {
+    if (onboardingCompleted) {
+      SyncCoordinator.start();
+    }
+  }, [onboardingCompleted]);
 
   if (!isBootstrapped) {
     return null;
@@ -85,6 +92,12 @@ export default function RootLayout() {
             options={{
               presentation: "formSheet",
               sheetAllowedDetents: [0.55, 0.85],
+            }}
+          />
+          <Stack.Screen
+            name="chat/[id]"
+            options={{
+              animation: "slide_from_right",
             }}
           />
         </Stack.Protected>

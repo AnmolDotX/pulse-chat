@@ -1,20 +1,85 @@
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useMemo, useState } from "react";
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useAppStore } from "@/core/state/appStore";
+import { useChatStore } from "@/core/state/chatStore";
 import { useConnectionStore } from "@/core/state/connectionStore";
 import { useDiscoveryStore } from "@/core/state/discoveryStore";
+import type { MessageStatus } from "@/core/types/models";
 import { useTheme } from "@/theme/useTheme";
+
+function formatRelativeTime(timestamp: number | null): string {
+  if (!timestamp) return "";
+  const diffSec = Math.floor((Date.now() - timestamp) / 1000);
+  if (diffSec < 60) return "now";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `${diffDay}d`;
+}
+
+function DeliveryTick({
+  status,
+  mutedColor,
+  readColor,
+}: {
+  status: MessageStatus | null;
+  mutedColor: string;
+  readColor: string;
+}) {
+  if (!status) return null;
+  if (status === "PENDING") {
+    return <Ionicons name="checkmark" size={14} color={mutedColor} />;
+  }
+  if (status === "DELIVERED") {
+    return <Ionicons name="checkmark-done" size={14} color={mutedColor} />;
+  }
+  if (status === "READ") {
+    return <Ionicons name="checkmark-done" size={14} color={readColor} />;
+  }
+  return <Ionicons name="alert-circle-outline" size={14} color="#DC2626" />;
+}
 
 export default function ChatsScreen() {
   const router = useRouter();
   const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
-  const trustedPeers = useConnectionStore((s) => s.trustedPeers);
+  const [search, setSearch] = useState("");
+
+  const selfId = useAppStore((s) => s.profile?.id);
+  const conversations = useChatStore((s) => s.conversations);
+  const refreshConversations = useChatStore((s) => s.refreshConversations);
   const activeSessions = useConnectionStore((s) => s.activeSessions);
   const userIdToEndpoint = useConnectionStore((s) => s.userIdToEndpoint);
   const inRangePeerEndpoints = useDiscoveryStore((s) => s.inRangePeerEndpoints);
+
+  useFocusEffect(
+    useCallback(() => {
+      void refreshConversations();
+    }, [refreshConversations])
+  );
+
+  const filteredConversations = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return conversations;
+    return conversations.filter(
+      (c) =>
+        c.displayName.toLowerCase().includes(q) ||
+        (c.lastMessageContent?.toLowerCase().includes(q) ?? false)
+    );
+  }, [conversations, search]);
 
   const bottomPadding = Math.max(insets.bottom, 12) + 84;
 
@@ -29,12 +94,48 @@ export default function ChatsScreen() {
           styles.scrollContent,
           { paddingBottom: bottomPadding },
         ]}
+        keyboardShouldPersistTaps="handled"
       >
         <Text style={[styles.title, { color: colors.textPrimary }]}>
           Messages
         </Text>
 
-        {trustedPeers.length === 0 ? (
+        {conversations.length > 0 ? (
+          <View
+            style={[
+              styles.searchBar,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Ionicons
+              name="search-outline"
+              size={18}
+              color={colors.textMuted}
+            />
+            <TextInput
+              style={[styles.searchInput, { color: colors.textPrimary }]}
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Search conversations"
+              placeholderTextColor={colors.textMuted}
+              returnKeyType="search"
+            />
+            {search.length > 0 ? (
+              <Pressable onPress={() => setSearch("")} hitSlop={8}>
+                <Ionicons
+                  name="close-circle"
+                  size={17}
+                  color={colors.textMuted}
+                />
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+
+        {filteredConversations.length === 0 ? (
           <View
             style={[
               styles.card,
@@ -42,25 +143,33 @@ export default function ChatsScreen() {
             ]}
           >
             <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
-              No conversations yet
+              {conversations.length === 0
+                ? "No conversations yet"
+                : "No matches found"}
             </Text>
             <Text style={[styles.cardBody, { color: colors.textSecondary }]}>
-              Connect with a nearby Pulse user on the Radar tab. Once connected,
-              they will appear here. Full 1-to-1 messaging arrives in Stage 3.
+              {conversations.length === 0
+                ? "Connect with a nearby Pulse user on the Radar tab. Once connected, you can message offline anytime."
+                : "Try searching by a different name or message."}
             </Text>
           </View>
         ) : (
-          trustedPeers.map((peer) => {
-            const activeEp = userIdToEndpoint[peer.id];
+          filteredConversations.map((conv) => {
+            const activeEp = userIdToEndpoint[conv.peerId];
             const isConnected = Boolean(
               activeEp && activeSessions[activeEp]?.handshakeComplete
             );
-            const isInRange = Boolean(inRangePeerEndpoints[peer.id]);
+            const isInRange = Boolean(inRangePeerEndpoints[conv.peerId]);
+            const isOwnLastMessage =
+              Boolean(selfId) && conv.lastMessageSenderId === selfId;
+            const timeLabel = formatRelativeTime(
+              conv.lastMessageAt ?? conv.lastSeenAt
+            );
 
             return (
               <Pressable
-                key={peer.id}
-                onPress={() => router.push(`/peer/${peer.id}`)}
+                key={conv.peerId}
+                onPress={() => router.push(`/chat/${conv.peerId}`)}
                 style={({ pressed }) => [
                   styles.peerCard,
                   {
@@ -77,7 +186,7 @@ export default function ChatsScreen() {
                   ]}
                 >
                   <Text style={styles.avatarEmoji}>
-                    {peer.avatarValue ?? "🦊"}
+                    {conv.avatarValue ?? "🦊"}
                   </Text>
                   <View
                     style={[
@@ -94,31 +203,69 @@ export default function ChatsScreen() {
                 </View>
 
                 <View style={styles.meta}>
-                  <Text
-                    style={[styles.peerName, { color: colors.textPrimary }]}
-                    numberOfLines={1}
-                  >
-                    {peer.displayName}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.peerPreview,
-                      { color: colors.textSecondary },
-                    ]}
-                  >
-                    {isConnected
-                      ? "Connected · Chat arrives in Stage 3"
-                      : isInRange
-                        ? "In range · Tap to view or reconnect"
-                        : "Offline · Tap to view peer info"}
-                  </Text>
-                </View>
+                  <View style={styles.topRow}>
+                    <Text
+                      style={[styles.peerName, { color: colors.textPrimary }]}
+                      numberOfLines={1}
+                    >
+                      {conv.displayName}
+                    </Text>
+                    {timeLabel ? (
+                      <Text
+                        style={[styles.timeText, { color: colors.textMuted }]}
+                      >
+                        {timeLabel}
+                      </Text>
+                    ) : null}
+                  </View>
 
-                <Ionicons
-                  name="chevron-forward"
-                  size={18}
-                  color={colors.textMuted}
-                />
+                  <View style={styles.previewRow}>
+                    <View style={styles.previewLeft}>
+                      {isOwnLastMessage ? (
+                        <DeliveryTick
+                          status={conv.lastMessageStatus}
+                          mutedColor={colors.textMuted}
+                          readColor={isDark ? "#60A5FA" : "#2563EB"}
+                        />
+                      ) : null}
+                      <Text
+                        style={[
+                          styles.peerPreview,
+                          { color: colors.textSecondary },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {conv.lastMessageContent
+                          ? isOwnLastMessage
+                            ? `You: ${conv.lastMessageContent}`
+                            : conv.lastMessageContent
+                          : isConnected
+                            ? "You're connected! Say hello."
+                            : isInRange
+                              ? "In range · Tap to message"
+                              : "Offline · Messages queue locally"}
+                      </Text>
+                    </View>
+
+                    {conv.unreadCount > 0 ? (
+                      <View
+                        style={[
+                          styles.unreadBadge,
+                          { backgroundColor: colors.accent },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.unreadText,
+                            { color: colors.accentText },
+                          ]}
+                        >
+                          {conv.unreadCount > 99 ? "99+" : conv.unreadCount}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
               </Pressable>
             );
           })
@@ -138,7 +285,22 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 30,
     fontWeight: "800",
-    marginBottom: 4,
+    marginBottom: 2,
+  },
+  searchBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 8,
+    marginBottom: 2,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 15,
+    paddingVertical: 0,
   },
   card: {
     borderRadius: 20,
@@ -152,7 +314,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     borderRadius: 18,
-    padding: 14,
+    padding: 13,
     borderWidth: 1,
     gap: 12,
   },
@@ -174,8 +336,39 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     borderWidth: 2,
   },
-  meta: { flex: 1, gap: 2 },
-  peerName: { fontSize: 16, fontWeight: "700" },
-  peerPreview: { fontSize: 13 },
+  meta: { flex: 1, gap: 4 },
+  topRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  peerName: { flex: 1, fontSize: 16, fontWeight: "700" },
+  timeText: { fontSize: 12, fontVariant: ["tabular-nums"] },
+  previewRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  previewLeft: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  peerPreview: { flex: 1, fontSize: 13 },
+  unreadBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 6,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  unreadText: {
+    fontSize: 11,
+    fontWeight: "800",
+  },
   pressed: { opacity: 0.78 },
 });

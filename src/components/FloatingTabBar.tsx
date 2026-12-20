@@ -3,7 +3,7 @@ import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { Tabs } from "expo-router";
 import { useAppStore } from "@/core/state/appStore";
-import { useConnectionStore } from "@/core/state/connectionStore";
+import { useChatStore } from "@/core/state/chatStore";
 import { useTheme } from "@/theme/useTheme";
 
 type TabBarProps = Parameters<
@@ -20,9 +20,7 @@ export function FloatingTabBar({
 }: TabBarProps) {
   const { colors, isDark } = useTheme();
   const avatarValue = useAppStore((s) => s.profile?.avatarValue ?? "🦊");
-  const pendingCount = useConnectionStore(
-    (s) => Object.keys(s.pendingIncoming).length
-  );
+  const unreadTotal = useChatStore((s) => s.unreadTotal);
 
   const activeRouteName = state.routes[state.index]?.name ?? "index";
   const isOnRadar = activeRouteName === "index";
@@ -116,7 +114,7 @@ export function FloatingTabBar({
                     size={19}
                     color={isFocused ? colors.accent : colors.textSecondary}
                   />
-                  {pendingCount > 0 ? (
+                  {unreadTotal > 0 ? (
                     <View
                       style={[styles.badge, { backgroundColor: colors.accent }]}
                     >
@@ -126,7 +124,7 @@ export function FloatingTabBar({
                           { color: colors.accentText },
                         ]}
                       >
-                        {pendingCount > 9 ? "9+" : pendingCount}
+                        {unreadTotal > 99 ? "99+" : unreadTotal}
                       </Text>
                     </View>
                   ) : null}

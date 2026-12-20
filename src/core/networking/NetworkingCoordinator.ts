@@ -52,8 +52,12 @@ function toFriendlyNetworkError(message: string): string | null {
     message.includes("STATUS_ALREADY_ADVERTISING") ||
     message.includes("8002") ||
     message.includes("STATUS_ALREADY_DISCOVERING") ||
+    message.includes("8003") ||
+    message.includes("STATUS_ALREADY_CONNECTED") ||
     message.includes("8009") ||
-    message.includes("STATUS_OUT_OF_ORDER")
+    message.includes("STATUS_OUT_OF_ORDER") ||
+    message.includes("8011") ||
+    message.includes("STATUS_ENDPOINT_UNKNOWN")
   ) {
     return null;
   }
@@ -71,6 +75,11 @@ export type ApplicationEnvelopeListener = (
   envelope: PulseEnvelope<unknown>
 ) => void;
 
+export type PeerSessionReadyListener = (
+  peerUserId: string,
+  endpointId: string
+) => void;
+
 class NetworkingCoordinatorImpl {
   private transport: P2PTransport = NearbyTransport;
   private initialized = false;
@@ -79,6 +88,7 @@ class NetworkingCoordinatorImpl {
   private pendingTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
   private lastKnownNames = new Map<string, { displayName: string; avatarValue: string }>();
   private appListeners = new Set<ApplicationEnvelopeListener>();
+  private sessionReadyListeners = new Set<PeerSessionReadyListener>();
 
   private clearRequestTimeout(endpointId: string): void {
     const timer = this.pendingTimeouts.get(endpointId);
@@ -191,6 +201,31 @@ class NetworkingCoordinatorImpl {
     discovery.setDiscovering(false);
   }
 
+  private async restartDiscovery(): Promise<void> {
+    try {
+      await this.transport.stopDiscovery();
+    } catch {
+      // Ignore stop errors when already stopped
+    }
+    useDiscoveryStore.getState().setDiscovering(false);
+
+    try {
+      await this.transport.startDiscovery();
+      useDiscoveryStore.getState().setDiscovering(true);
+    } catch (error) {
+      const msg =
+        error instanceof Error ? error.message : "Failed to restart discovery.";
+      if (isAlreadyActiveError(msg, "discovery")) {
+        useDiscoveryStore.getState().setDiscovering(true);
+      } else {
+        const friendly = toFriendlyNetworkError(msg);
+        if (friendly) {
+          useDiscoveryStore.getState().setLastError(friendly);
+        }
+      }
+    }
+  }
+
   async requestConnection(endpointId: string): Promise<void> {
     const profile = this.localProfile ?? useAppStore.getState().profile;
     if (!profile) {
@@ -204,8 +239,45 @@ class NetworkingCoordinatorImpl {
     try {
       await this.transport.requestConnection(endpointId, encodeEndpointName(profile));
     } catch (error) {
-      useConnectionStore.getState().setOutgoingRequestEndpointId(null);
+      const connState = useConnectionStore.getState();
+      connState.setOutgoingRequestEndpointId(null);
       const msg = error instanceof Error ? error.message : "Connection request failed.";
+
+      if (
+        msg.includes("8003") ||
+        msg.includes("STATUS_ALREADY_CONNECTED")
+      ) {
+        if (!connState.activeSessions[endpointId]) {
+          const knownMeta = this.lastKnownNames.get(endpointId);
+          connState.upsertActiveSession({
+            endpointId,
+            userId: null,
+            displayName: knownMeta?.displayName ?? "Pulse Peer",
+            avatarValue: knownMeta?.avatarValue ?? "🦊",
+            handshakeComplete: false,
+            keyMismatchWarning: false,
+            connectedAt: Date.now(),
+          });
+        }
+        void this.sendHello(endpointId, "HELLO");
+        return;
+      }
+
+      if (
+        msg.includes("8011") ||
+        msg.includes("STATUS_ENDPOINT_UNKNOWN") ||
+        msg.includes("8012") ||
+        msg.includes("STATUS_ENDPOINT_IO_ERROR")
+      ) {
+        const discovery = useDiscoveryStore.getState();
+        discovery.removeEndpointFromInRange(endpointId);
+        discovery.removeStranger(endpointId);
+        void this.restartDiscovery();
+        throw new Error(
+          "Peer's address changed. Refreshing nearby scan — tap Connect again in a moment."
+        );
+      }
+
       const friendly = toFriendlyNetworkError(msg);
       if (friendly) {
         useDiscoveryStore.getState().setLastError(friendly);
@@ -267,6 +339,36 @@ class NetworkingCoordinatorImpl {
     return () => {
       this.appListeners.delete(listener);
     };
+  }
+
+  onPeerSessionReady(listener: PeerSessionReadyListener): () => void {
+    this.sessionReadyListeners.add(listener);
+    return () => {
+      this.sessionReadyListeners.delete(listener);
+    };
+  }
+
+  async sendEnvelopeToPeer<T>(
+    peerUserId: string,
+    envelope: PulseEnvelope<T>
+  ): Promise<boolean> {
+    const endpointId = useConnectionStore.getState().userIdToEndpoint[peerUserId];
+    if (!endpointId) return false;
+
+    const session = useConnectionStore.getState().activeSessions[endpointId];
+    if (!session?.handshakeComplete) return false;
+
+    try {
+      await this.transport.sendBytes(endpointId, serializeEnvelope(envelope));
+      return true;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Failed to send envelope.";
+      const friendly = toFriendlyNetworkError(msg);
+      if (friendly) {
+        useDiscoveryStore.getState().setLastError(friendly);
+      }
+      return false;
+    }
   }
 
   private async sendHello(
@@ -358,16 +460,30 @@ class NetworkingCoordinatorImpl {
     }
 
     const matchedPeer = this.findTrustedPeerByHint(decoded.idHint);
+
+    // Already trusted peers reconnect seamlessly; TOFU key verification still runs on HELLO/HELLO_ACK.
+    if (matchedPeer) {
+      this.transport.acceptConnection(ev.endpointId).catch((error: unknown) => {
+        const msg =
+          error instanceof Error ? error.message : "Trusted auto-accept failed.";
+        const friendly = toFriendlyNetworkError(msg);
+        if (friendly) {
+          useDiscoveryStore.getState().setLastError(friendly);
+        }
+      });
+      return;
+    }
+
     Vibration.vibrate(40);
 
     connState.addPendingIncoming({
       endpointId: ev.endpointId,
       endpointName: ev.endpointName,
-      displayName: matchedPeer?.displayName ?? decoded.displayName,
-      avatarValue: matchedPeer?.avatarValue ?? decoded.avatarValue,
+      displayName: decoded.displayName,
+      avatarValue: decoded.avatarValue,
       authenticationDigits: ev.authenticationDigits,
       receivedAt: Date.now(),
-      matchedUserId: matchedPeer?.id ?? null,
+      matchedUserId: null,
     });
 
     this.clearRequestTimeout(ev.endpointId);
@@ -456,14 +572,14 @@ class NetworkingCoordinatorImpl {
         connectedAt: currentSession?.connectedAt ?? now,
       });
 
-      useDiscoveryStore
-        .getState()
-        .setPeerInRange(envelope.senderId, ev.endpointId);
-
       await this.refreshTrustedPeers();
 
       if (envelope.type === "HELLO") {
         await this.sendHello(ev.endpointId, "HELLO_ACK", envelope.senderId);
+      }
+
+      for (const listener of this.sessionReadyListeners) {
+        listener(envelope.senderId, ev.endpointId);
       }
       return;
     }
@@ -481,6 +597,9 @@ class NetworkingCoordinatorImpl {
       connState.setOutgoingRequestEndpointId(null);
     }
     connState.removeActiveSession(ev.endpointId);
+    const discovery = useDiscoveryStore.getState();
+    discovery.removeEndpointFromInRange(ev.endpointId);
+    discovery.removeStranger(ev.endpointId);
   }
 
   private handleNetworkError(ev: NetworkErrorEvent): void {
