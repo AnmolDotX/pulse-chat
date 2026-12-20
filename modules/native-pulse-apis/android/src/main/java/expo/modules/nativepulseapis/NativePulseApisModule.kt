@@ -15,6 +15,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
 
 class NativePulseApisModule : Module() {
     private var connectionManager: NearbyConnectionManager? = null
+    private val identityManager = KeystoreIdentityManager()
 
     private fun getOrCreateManager(): NearbyConnectionManager {
         val existing = connectionManager
@@ -98,6 +99,18 @@ class NativePulseApisModule : Module() {
             val activity = appContext.currentActivity
                 ?: throw IllegalStateException("Current activity is not available")
             activity.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+        }
+
+        AsyncFunction("ensureIdentityKeyPair") {
+            return@AsyncFunction identityManager.ensureIdentityKeyPair()
+        }
+
+        AsyncFunction("hasIdentityKeyPair") {
+            return@AsyncFunction identityManager.hasIdentityKeyPair()
+        }
+
+        AsyncFunction("signData") { data: String ->
+            return@AsyncFunction identityManager.signData(data)
         }
 
         AsyncFunction("initialize") { serviceId: String ->

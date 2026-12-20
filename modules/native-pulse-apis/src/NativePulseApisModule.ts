@@ -11,6 +11,10 @@ declare class NativePulseApisModule extends NativeModule<NativePulseApisModuleEv
   openWifiSettings(): Promise<void>;
   openLocationSettings(): Promise<void>;
 
+  ensureIdentityKeyPair(): Promise<string>;
+  hasIdentityKeyPair(): Promise<boolean>;
+  signData(data: string): Promise<string>;
+
   initialize(serviceId: string): Promise<boolean>;
   startAdvertising(endpointName: string): Promise<void>;
   stopAdvertising(): Promise<void>;
