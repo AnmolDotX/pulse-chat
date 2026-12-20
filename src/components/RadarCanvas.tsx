@@ -29,18 +29,18 @@ function PulsingRing({
   borderColor,
   fillColor,
 }: PulsingRingProps) {
-  const scale = useSharedValue(0.35);
+  const scale = useSharedValue(0.28);
   const opacity = useSharedValue(0);
 
   useEffect(() => {
     if (!active) {
       scale.value = withTiming(0.85, { duration: 400 });
-      opacity.value = withTiming(0.18, { duration: 400 });
+      opacity.value = withTiming(0.14, { duration: 400 });
       return;
     }
 
-    scale.value = 0.35;
-    opacity.value = 0.55;
+    scale.value = 0.28;
+    opacity.value = 0.48;
     scale.value = withDelay(
       delayMs,
       withRepeat(
@@ -190,24 +190,6 @@ export function RadarCanvas({
 }: RadarCanvasProps) {
   const { colors, isDark } = useTheme();
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const rotation = useSharedValue(0);
-
-  useEffect(() => {
-    if (!isDiscovering) {
-      rotation.value = withTiming(0, { duration: 300 });
-      return;
-    }
-    rotation.value = withRepeat(
-      withTiming(360, { duration: 5000, easing: Easing.linear }),
-      -1,
-      false
-    );
-  }, [isDiscovering, rotation]);
-
-  const sweepStyle = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${rotation.value}deg` }],
-    opacity: isDiscovering ? 0.55 : 0,
-  }));
 
   const radarScaleStyle = useAnimatedStyle(() => ({
     transform: [{ scale: interpolate(sheetProgress.value, [0, 1], [1, 0.8]) }],
@@ -223,6 +205,9 @@ export function RadarCanvas({
   const guideRingColor = isDark
     ? "rgba(34, 197, 94, 0.14)"
     : "rgba(11, 93, 59, 0.14)";
+  const spokeColor = isDark
+    ? "rgba(34, 197, 94, 0.11)"
+    : "rgba(11, 93, 59, 0.10)";
   const pulseFillColor = isDark
     ? "rgba(34, 197, 94, 0.05)"
     : "rgba(11, 93, 59, 0.05)";
@@ -245,7 +230,7 @@ export function RadarCanvas({
           <View
             pointerEvents="none"
             style={[
-              styles.guideRing,
+              styles.boundaryCircle,
               {
                 width: diameter,
                 height: diameter,
@@ -253,31 +238,21 @@ export function RadarCanvas({
                 borderColor: guideRingColor,
               },
             ]}
-          />
-          <View
-            pointerEvents="none"
-            style={[
-              styles.guideRing,
-              {
-                width: diameter * 0.66,
-                height: diameter * 0.66,
-                borderRadius: (diameter * 0.66) / 2,
-                borderColor: guideRingColor,
-              },
-            ]}
-          />
-          <View
-            pointerEvents="none"
-            style={[
-              styles.guideRing,
-              {
-                width: diameter * 0.34,
-                height: diameter * 0.34,
-                borderRadius: (diameter * 0.34) / 2,
-                borderColor: guideRingColor,
-              },
-            ]}
-          />
+          >
+            {[0, 45, 90, 135].map((angle) => (
+              <View
+                key={angle}
+                style={[
+                  styles.radialSpoke,
+                  {
+                    width: diameter,
+                    backgroundColor: spokeColor,
+                    transform: [{ rotate: `${angle}deg` }],
+                  },
+                ]}
+              />
+            ))}
+          </View>
 
           <PulsingRing
             size={diameter}
@@ -300,26 +275,6 @@ export function RadarCanvas({
             borderColor={colors.accent}
             fillColor={pulseFillColor}
           />
-
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              styles.sweepContainer,
-              {
-                width: diameter,
-                height: diameter,
-                borderRadius: diameter / 2,
-              },
-              sweepStyle,
-            ]}
-          >
-            <View
-              style={[
-                styles.sweepLine,
-                { height: diameter / 2, backgroundColor: colors.accent },
-              ]}
-            />
-          </Animated.View>
 
           <View
             style={[
@@ -376,23 +331,20 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  guideRing: {
+  boundaryCircle: {
     position: "absolute",
     borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  radialSpoke: {
+    position: "absolute",
+    height: StyleSheet.hairlineWidth,
   },
   pulseRing: {
     position: "absolute",
     borderWidth: 1.5,
-  },
-  sweepContainer: {
-    position: "absolute",
-    alignItems: "center",
-    justifyContent: "flex-start",
-  },
-  sweepLine: {
-    width: 2,
-    opacity: 0.45,
-    borderRadius: 2,
   },
   centerAvatar: {
     width: 72,
