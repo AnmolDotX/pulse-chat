@@ -22,7 +22,7 @@ class NearbyConnectionManager(
     private val onEvent: (name: String, body: Map<String, Any?>) -> Unit
 ) {
     private val connectionsClient: ConnectionsClient = Nearby.getConnectionsClient(context)
-    private val payloadManager = NearbyPayloadManager(onEvent)
+    private val payloadManager = NearbyPayloadManager(context, onEvent)
 
     private var serviceId: String = "com.zarasana.pulsechat"
     private val strategy = Strategy.P2P_CLUSTER
@@ -160,6 +160,14 @@ class NearbyConnectionManager(
 
     fun sendBytes(endpointId: String, payload: String, promise: Promise) {
         payloadManager.sendBytes(connectionsClient, endpointId, payload, promise)
+    }
+
+    fun sendFile(endpointId: String, filePath: String, promise: Promise) {
+        payloadManager.sendFile(connectionsClient, endpointId, filePath, promise)
+    }
+
+    fun cancelPayload(payloadId: Long, promise: Promise) {
+        payloadManager.cancelPayload(connectionsClient, payloadId, promise)
     }
 
     fun disconnect(endpointId: String) {

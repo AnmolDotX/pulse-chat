@@ -56,6 +56,9 @@ export function ConnectedDevicesSheet({
   const trustedPeers = useConnectionStore((s) => s.trustedPeers);
   const activeSessions = useConnectionStore((s) => s.activeSessions);
   const userIdToEndpoint = useConnectionStore((s) => s.userIdToEndpoint);
+  const outgoingRequestEndpointId = useConnectionStore(
+    (s) => s.outgoingRequestEndpointId
+  );
   const inRangePeerEndpoints = useDiscoveryStore((s) => s.inRangePeerEndpoints);
 
   const snapTo = (target: 0 | 1) => {
@@ -215,6 +218,9 @@ export function ConnectedDevicesSheet({
               const isConnected = Boolean(session?.handshakeComplete);
               const inRangeEndpointId = inRangePeerEndpoints[peer.id];
               const isInRange = Boolean(inRangeEndpointId);
+              const isReconnecting =
+                Boolean(inRangeEndpointId) &&
+                outgoingRequestEndpointId === inRangeEndpointId;
 
               return (
                 <Pressable
@@ -282,15 +288,19 @@ export function ConnectedDevicesSheet({
                     <Pressable
                       onPress={(e) => {
                         e.stopPropagation();
-                        onReconnect(inRangeEndpointId);
+                        if (!isReconnecting) {
+                          onReconnect(inRangeEndpointId);
+                        }
                       }}
+                      disabled={isReconnecting}
                       style={({ pressed }) => [
                         styles.connectChip,
                         {
                           backgroundColor: colors.accentSoft,
                           borderColor: chipBorderColor,
                         },
-                        pressed ? styles.pressed : null,
+                        isReconnecting ? styles.pressed : null,
+                        pressed && !isReconnecting ? styles.pressed : null,
                       ]}
                     >
                       <Text
@@ -299,7 +309,7 @@ export function ConnectedDevicesSheet({
                           { color: colors.accent },
                         ]}
                       >
-                        Connect
+                        {isReconnecting ? "Reconnecting…" : "Reconnect"}
                       </Text>
                     </Pressable>
                   ) : (

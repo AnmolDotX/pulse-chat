@@ -15,7 +15,18 @@ import expo.modules.kotlin.modules.ModuleDefinition
 
 class NativePulseApisModule : Module() {
     private var connectionManager: NearbyConnectionManager? = null
+    private var fileStorage: NativeFileStorage? = null
     private val identityManager = KeystoreIdentityManager()
+
+    private fun getOrCreateFileStorage(): NativeFileStorage {
+        val existing = fileStorage
+        if (existing != null) return existing
+        val context = appContext.reactContext
+            ?: throw IllegalStateException("React context is not available")
+        val created = NativeFileStorage(context)
+        fileStorage = created
+        return created
+    }
 
     private fun getOrCreateManager(): NearbyConnectionManager {
         val existing = connectionManager
@@ -40,6 +51,7 @@ class NativePulseApisModule : Module() {
             "onConnectionResult",
             "onDisconnected",
             "onPayloadReceived",
+            "onFilePayloadReceived",
             "onNetworkError"
         )
 
@@ -147,6 +159,56 @@ class NativePulseApisModule : Module() {
 
         AsyncFunction("sendBytes") { endpointId: String, payload: String, promise: Promise ->
             getOrCreateManager().sendBytes(endpointId, payload, promise)
+        }
+
+        AsyncFunction("sendFile") { endpointId: String, filePath: String, promise: Promise ->
+            getOrCreateManager().sendFile(endpointId, filePath, promise)
+        }
+
+        AsyncFunction("cancelPayload") { payloadId: String, promise: Promise ->
+            val numericId = payloadId.toLongOrNull()
+                ?: throw IllegalArgumentException("Invalid payloadId: $payloadId")
+            getOrCreateManager().cancelPayload(numericId, promise)
+        }
+
+        AsyncFunction("prepareOutgoingFile") { sourceUri: String, fileId: String, fileName: String, chunkSize: Int ->
+            return@AsyncFunction getOrCreateFileStorage().prepareOutgoingFile(
+                sourceUri,
+                fileId,
+                fileName,
+                chunkSize
+            )
+        }
+
+        AsyncFunction("extractChunk") { localUri: String, fileId: String, chunkIndex: Int, byteOffset: Double, chunkSize: Int ->
+            return@AsyncFunction getOrCreateFileStorage().extractChunk(
+                localUri,
+                fileId,
+                chunkIndex,
+                byteOffset.toLong(),
+                chunkSize
+            )
+        }
+
+        AsyncFunction("verifyAndWriteIncomingChunk") { fileId: String, tempChunkPath: String, byteOffset: Double, expectedSha256: String ->
+            return@AsyncFunction getOrCreateFileStorage().verifyAndWriteIncomingChunk(
+                fileId,
+                tempChunkPath,
+                byteOffset.toLong(),
+                expectedSha256
+            )
+        }
+
+        AsyncFunction("finalizeReceivedFile") { fileId: String, fileName: String, expectedFullSha256: String ->
+            return@AsyncFunction getOrCreateFileStorage().finalizeReceivedFile(
+                fileId,
+                fileName,
+                expectedFullSha256
+            )
+        }
+
+        AsyncFunction("deleteFileArtifacts") { fileId: String ->
+            getOrCreateFileStorage().deleteFileArtifacts(fileId)
         }
 
         AsyncFunction("disconnect") { endpointId: String ->

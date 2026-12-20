@@ -12,6 +12,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { parseFileMessageContent } from "@/core/networking/protocol/files";
 import { useAppStore } from "@/core/state/appStore";
 import { useChatStore } from "@/core/state/chatStore";
 import { useConnectionStore } from "@/core/state/connectionStore";
@@ -160,6 +161,12 @@ export default function ChatsScreen() {
             const isInRange = Boolean(inRangePeerEndpoints[conv.peerId]);
             const isOwnLastMessage =
               Boolean(selfId) && conv.lastMessageSenderId === selfId;
+            const lastFileMeta = parseFileMessageContent(
+              conv.lastMessageContent
+            );
+            const lastPreviewText = lastFileMeta
+              ? `📎 ${lastFileMeta.fileName}`
+              : conv.lastMessageContent;
             const timeLabel = formatRelativeTime(
               conv.lastMessageAt ?? conv.lastSeenAt
             );
@@ -229,10 +236,10 @@ export default function ChatsScreen() {
                         ]}
                         numberOfLines={1}
                       >
-                        {conv.lastMessageContent
+                        {lastPreviewText
                           ? isOwnLastMessage
-                            ? `You: ${conv.lastMessageContent}`
-                            : conv.lastMessageContent
+                            ? `You: ${lastPreviewText}`
+                            : lastPreviewText
                           : isConnected
                             ? "You're connected! Say hello."
                             : isInRange

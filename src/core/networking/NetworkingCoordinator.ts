@@ -11,6 +11,7 @@ import type {
   DisconnectedEvent,
   EndpointFoundEvent,
   EndpointLostEvent,
+  FilePayloadReceivedEvent,
   NetworkErrorEvent,
   PayloadReceivedEvent,
 } from "../../../modules/native-pulse-apis/src/NativePulseApis.types";
@@ -59,13 +60,12 @@ function toFriendlyNetworkError(message: string): string | null {
     message.includes("STATUS_ALREADY_CONNECTED") ||
     message.includes("8009") ||
     message.includes("STATUS_OUT_OF_ORDER") ||
+    message.includes("8007") ||
+    message.includes("STATUS_RADIO_ERROR") ||
     message.includes("8011") ||
     message.includes("STATUS_ENDPOINT_UNKNOWN")
   ) {
     return null;
-  }
-  if (message.includes("8007") || message.includes("STATUS_RADIO_ERROR")) {
-    return "Bluetooth or Wi-Fi is turned off. Enable both to discover nearby devices.";
   }
   if (message.includes("8034") || message.includes("MISSING_PERMISSION")) {
     return "Nearby permissions are missing. Please grant them in Settings.";
@@ -83,6 +83,8 @@ export type PeerSessionReadyListener = (
   endpointId: string
 ) => void;
 
+export type FilePayloadListener = (event: FilePayloadReceivedEvent) => void;
+
 class NetworkingCoordinatorImpl {
   private transport: P2PTransport = NearbyTransport;
   private initialized = false;
@@ -92,6 +94,7 @@ class NetworkingCoordinatorImpl {
   private lastKnownNames = new Map<string, { displayName: string; avatarValue: string }>();
   private appListeners = new Set<ApplicationEnvelopeListener>();
   private sessionReadyListeners = new Set<PeerSessionReadyListener>();
+  private filePayloadListeners = new Set<FilePayloadListener>();
   private transitionInFlight = false;
   private rediscoverTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -143,6 +146,11 @@ class NetworkingCoordinatorImpl {
       onDisconnected: (ev) => this.handleDisconnected(ev),
       onPayloadReceived: (ev) => {
         void this.handlePayloadReceived(ev);
+      },
+      onFilePayloadReceived: (ev) => {
+        for (const listener of this.filePayloadListeners) {
+          listener(ev);
+        }
       },
       onNetworkError: (ev) => this.handleNetworkError(ev),
     });
@@ -448,6 +456,35 @@ class NetworkingCoordinatorImpl {
     };
   }
 
+  onFilePayloadReceived(listener: FilePayloadListener): () => void {
+    this.filePayloadListeners.add(listener);
+    return () => {
+      this.filePayloadListeners.delete(listener);
+    };
+  }
+
+  async sendFileToPeer(
+    peerUserId: string,
+    filePath: string
+  ): Promise<string | null> {
+    const endpointId = useConnectionStore.getState().userIdToEndpoint[peerUserId];
+    if (!endpointId) return null;
+
+    const session = useConnectionStore.getState().activeSessions[endpointId];
+    if (!session?.handshakeComplete) return null;
+
+    try {
+      return await this.transport.sendFile(endpointId, filePath);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Failed to send file.";
+      const friendly = toFriendlyNetworkError(msg);
+      if (friendly) {
+        useDiscoveryStore.getState().setLastError(friendly);
+      }
+      return null;
+    }
+  }
+
   async sendEnvelopeToPeer<T>(
     peerUserId: string,
     envelope: PulseEnvelope<T>
@@ -740,6 +777,17 @@ class NetworkingCoordinatorImpl {
   }
 
   private handleNetworkError(ev: NetworkErrorEvent): void {
+    if (
+      ev.message.includes("8007") ||
+      ev.message.includes("STATUS_RADIO_ERROR")
+    ) {
+      // Refresh actual hardware radio state instead of showing a false toast on
+      // transient Play Services 8007 glitches; index.tsx shows the yellow banner
+      // if Bluetooth or Wi-Fi is genuinely turned off.
+      void useAppStore.getState().refreshReadiness();
+      return;
+    }
+
     const friendly = toFriendlyNetworkError(ev.message);
     if (friendly) {
       useDiscoveryStore.getState().setLastError(friendly);

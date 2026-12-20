@@ -4,6 +4,7 @@ import type {
   DisconnectedEvent,
   EndpointFoundEvent,
   EndpointLostEvent,
+  FilePayloadReceivedEvent,
   NetworkErrorEvent,
   PayloadReceivedEvent,
 } from "../../../../modules/native-pulse-apis/src/NativePulseApis.types";
@@ -15,6 +16,7 @@ export interface TransportEventHandlers {
   onConnectionResult?: (event: ConnectionResultEvent) => void;
   onDisconnected?: (event: DisconnectedEvent) => void;
   onPayloadReceived?: (event: PayloadReceivedEvent) => void;
+  onFilePayloadReceived?: (event: FilePayloadReceivedEvent) => void;
   onNetworkError?: (event: NetworkErrorEvent) => void;
 }
 
@@ -32,6 +34,8 @@ export interface P2PTransport {
   acceptConnection(endpointId: string): Promise<void>;
   rejectConnection(endpointId: string): Promise<void>;
   sendBytes(endpointId: string, payload: string): Promise<string>;
+  sendFile(endpointId: string, filePath: string): Promise<string>;
+  cancelPayload(payloadId: string): Promise<void>;
   disconnect(endpointId: string): Promise<void>;
   stopAllEndpoints(): Promise<void>;
   subscribe(handlers: TransportEventHandlers): () => void;

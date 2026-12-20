@@ -104,16 +104,15 @@ export default function OnboardingProfileScreen() {
                   ]}
                 />
                 <Text style={[styles.eyebrowText, { color: colors.accent }]}>
-                  OFFLINE · PEER-TO-PEER
+                  STEP 1 OF 2 · OFFLINE
                 </Text>
               </View>
             </View>
             <Text style={[styles.title, { color: colors.textPrimary }]}>
-              Create your{"\n"}local identity.
+              Set up your profile
             </Text>
             <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-              No phone number, no email, no servers. Your profile and
-              cryptographic key stay strictly on this device.
+              Stored locally on this device.
             </Text>
           </View>
 
@@ -137,7 +136,7 @@ export default function OnboardingProfileScreen() {
                 <Text
                   style={[styles.previewHint, { color: colors.textSecondary }]}
                 >
-                  Visible to nearby Pulse peers
+                  Visible nearby
                 </Text>
               </View>
             </View>
@@ -145,7 +144,7 @@ export default function OnboardingProfileScreen() {
             <View style={styles.fieldGroup}>
               <View style={styles.labelRow}>
                 <Text style={[styles.label, { color: colors.textPrimary }]}>
-                  Display name
+                  Name
                 </Text>
                 <Text
                   style={[
@@ -196,7 +195,7 @@ export default function OnboardingProfileScreen() {
 
             <View style={styles.fieldGroup}>
               <Text style={[styles.label, { color: colors.textPrimary }]}>
-                Choose an avatar
+                Avatar
               </Text>
               <View style={styles.avatarGrid}>
                 {CURATED_AVATARS.map((emoji) => {
@@ -251,7 +250,7 @@ export default function OnboardingProfileScreen() {
             )}
           </Pressable>
           <Text style={[styles.footerNote, { color: colors.textMuted }]}>
-            Generates a device UUID + hardware-backed Android Keystore keypair.
+            Private · No account needed
           </Text>
         </View>
       </KeyboardAvoidingView>
@@ -267,56 +266,66 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: 20,
-    paddingTop: 20,
+    paddingHorizontal: 22,
+    paddingTop: 24,
     paddingBottom: 24,
-    gap: 24,
+    gap: 20,
   },
   header: {
-    gap: 12,
+    gap: 8,
   },
   brandRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
+    marginBottom: 4,
   },
   brandLogo: {
-    width: 52,
-    height: 52,
+    width: 48,
+    height: 48,
     borderRadius: 14,
   },
   eyebrowPill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    gap: 7,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
     borderRadius: 999,
   },
   eyebrowDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   eyebrowText: {
     fontSize: 11,
     fontWeight: "700",
-    letterSpacing: 0.9,
+    letterSpacing: 0.8,
   },
   title: {
-    fontSize: 34,
-    lineHeight: 40,
+    fontSize: 30,
+    lineHeight: 36,
     fontWeight: "800",
-    letterSpacing: -0.8,
+    letterSpacing: -0.6,
   },
   subtitle: {
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: 14.5,
+    lineHeight: 20,
   },
   card: {
     borderRadius: 24,
     padding: 20,
-    gap: 20,
+    gap: 18,
+    ...Platform.select({
+      android: { elevation: 2 },
+      ios: {
+        shadowColor: "#000",
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.05,
+        shadowRadius: 8,
+      },
+    }),
   },
   avatarPreviewRow: {
     flexDirection: "row",

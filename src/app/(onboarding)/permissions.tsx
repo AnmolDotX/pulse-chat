@@ -3,6 +3,7 @@ import {
   Alert,
   AppState,
   Image,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -157,28 +158,26 @@ export default function OnboardingPermissionsScreen() {
               ]}
             >
               <Text style={[styles.eyebrowText, { color: colors.accent }]}>
-                STEP 2 OF 2 · NEARBY ACCESS
+                STEP 2 OF 2 · NEARBY
               </Text>
             </View>
           </View>
           <Text style={[styles.title, { color: colors.textPrimary }]}>
-            Enable local{"\n"}discovery.
+            Nearby access
           </Text>
           <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            Pulse connects directly using Bluetooth and Wi-Fi. Android also
-            requires Location permission for nearby scanning — we never read or
-            store your location.
+            Needed to discover and connect with phones around you.
           </Text>
         </View>
 
         <View style={[styles.card, { backgroundColor: colors.surface }]}>
           <ChecklistRow
             icon="shield-checkmark-outline"
-            title="Android Permissions"
+            title="Permissions"
             description={
               deniedList.length > 0 && !permissionsGranted
                 ? `Missing: ${deniedList.join(", ")}`
-                : "Bluetooth, Nearby Wi-Fi, and Location access"
+                : "Bluetooth, Wi-Fi & Location"
             }
             ready={permissionsGranted}
             actionLabel={permanentlyDenied ? "Settings" : "Grant"}
@@ -197,8 +196,8 @@ export default function OnboardingPermissionsScreen() {
 
           <ChecklistRow
             icon="bluetooth-outline"
-            title="Bluetooth Radio"
-            description="Used to discover and advertise to nearby phones"
+            title="Bluetooth"
+            description="Find nearby phones"
             ready={radioStatus.bluetoothEnabled}
             actionLabel="Enable"
             onAction={() => void PermissionManager.requestEnableBluetooth()}
@@ -210,8 +209,8 @@ export default function OnboardingPermissionsScreen() {
 
           <ChecklistRow
             icon="wifi-outline"
-            title="Wi-Fi Radio"
-            description="Used for fast direct peer transfers (no internet required)"
+            title="Wi-Fi"
+            description="Fast direct transfers"
             ready={radioStatus.wifiEnabled}
             actionLabel="Turn On"
             onAction={() => void PermissionManager.openWifiSettings()}
@@ -223,8 +222,8 @@ export default function OnboardingPermissionsScreen() {
 
           <ChecklistRow
             icon="location-outline"
-            title="Location Service"
-            description="Required by Google Nearby Connections across Android devices"
+            title="Location"
+            description="Required for Nearby scan"
             ready={radioStatus.locationEnabled}
             actionLabel="Turn On"
             onAction={() => void PermissionManager.openLocationSettings()}
@@ -249,7 +248,7 @@ export default function OnboardingPermissionsScreen() {
             <Text
               style={[styles.primaryButtonText, { color: colors.accentText }]}
             >
-              {permanentlyDenied ? "Open App Settings" : "Grant All Permissions"}
+              {permanentlyDenied ? "Open Settings" : "Allow Access"}
             </Text>
           </Pressable>
         ) : (
@@ -271,8 +270,8 @@ export default function OnboardingPermissionsScreen() {
 
         <Text style={[styles.footerNote, { color: colors.textMuted }]}>
           {allReady
-            ? "All permissions and radios are active."
-            : "Returning from Android Settings updates this checklist automatically."}
+            ? "Everything is ready."
+            : "GPS location is never tracked or stored."}
         </Text>
       </View>
     </SafeAreaView>
@@ -284,47 +283,57 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: 20,
-    paddingTop: 20,
+    paddingHorizontal: 22,
+    paddingTop: 24,
     paddingBottom: 24,
-    gap: 24,
+    gap: 20,
   },
   header: {
-    gap: 12,
+    gap: 8,
   },
   brandRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
+    marginBottom: 4,
   },
   brandLogo: {
-    width: 52,
-    height: 52,
+    width: 48,
+    height: 48,
     borderRadius: 14,
   },
   eyebrowPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
     borderRadius: 999,
   },
   eyebrowText: {
     fontSize: 11,
     fontWeight: "700",
-    letterSpacing: 0.9,
+    letterSpacing: 0.8,
   },
   title: {
-    fontSize: 34,
-    lineHeight: 40,
+    fontSize: 30,
+    lineHeight: 36,
     fontWeight: "800",
-    letterSpacing: -0.8,
+    letterSpacing: -0.6,
   },
   subtitle: {
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: 14.5,
+    lineHeight: 20,
   },
   card: {
     borderRadius: 24,
     padding: 18,
+    ...Platform.select({
+      android: { elevation: 2 },
+      ios: {
+        shadowColor: "#000",
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.05,
+        shadowRadius: 8,
+      },
+    }),
   },
   checkRow: {
     flexDirection: "row",

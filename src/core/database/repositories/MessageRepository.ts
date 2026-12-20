@@ -101,7 +101,7 @@ export const MessageRepository = {
     senderId: string;
     recipientId: string;
     content: string;
-    messageType?: "text" | "system";
+    messageType?: "text" | "file" | "system";
     createdAt?: number;
   }): Promise<MessageRecord> {
     const now = params.createdAt ?? Date.now();
@@ -163,7 +163,7 @@ export const MessageRepository = {
     senderId: string;
     recipientId: string;
     content: string;
-    messageType?: "text" | "system";
+    messageType?: "text" | "file" | "system";
     senderSequence: number;
     createdAt: number;
   }): Promise<{ inserted: boolean; record: MessageRecord }> {

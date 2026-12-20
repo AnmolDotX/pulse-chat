@@ -10,7 +10,7 @@ type TabBarProps = Parameters<
   NonNullable<ComponentProps<typeof Tabs>["tabBar"]>
 >[0];
 
-const RIGHT_TABS = ["transfers", "chats", "profile"] as const;
+const RIGHT_TABS = ["chats", "profile"] as const;
 
 export function FloatingTabBar({
   state,
@@ -94,13 +94,7 @@ export function FloatingTabBar({
                 pressed ? styles.pressed : null,
               ]}
             >
-              {tabName === "transfers" ? (
-                <Ionicons
-                  name={isFocused ? "swap-vertical" : "swap-vertical-outline"}
-                  size={20}
-                  color={isFocused ? colors.accent : colors.textSecondary}
-                />
-              ) : tabName === "chats" ? (
+              {tabName === "chats" ? (
                 <View style={styles.iconWithBadge}>
                   <Ionicons
                     name={isFocused ? "chatbubble" : "chatbubble-outline"}

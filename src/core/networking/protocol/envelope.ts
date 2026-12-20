@@ -21,9 +21,11 @@ export type PulseEventType =
   | "FILE_ACCEPT"
   | "FILE_REJECT"
   | "FILE_CHUNK"
+  | "FILE_CHUNK_META"
   | "FILE_ACK"
   | "FILE_RESUME"
-  | "FILE_COMPLETE";
+  | "FILE_COMPLETE"
+  | "FILE_CANCEL";
 
 export const helloPayloadSchema = z.object({
   displayName: z.string().min(1).max(30),

@@ -5,6 +5,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useAppStore } from "@/core/state/appStore";
+import { FileTransferService } from "@/core/sync/FileTransferService";
 import { SyncCoordinator } from "@/core/sync/SyncCoordinator";
 import { useTheme } from "@/theme/useTheme";
 
@@ -30,6 +31,7 @@ export default function RootLayout() {
   useEffect(() => {
     if (onboardingCompleted) {
       SyncCoordinator.start();
+      FileTransferService.start();
     }
   }, [onboardingCompleted]);
 

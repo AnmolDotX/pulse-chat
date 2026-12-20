@@ -35,6 +35,31 @@ export type PayloadReceivedEvent = {
   data: string;
 };
 
+export type FilePayloadReceivedEvent = {
+  endpointId: string;
+  payloadId: string;
+  tempPath: string;
+  size: number;
+};
+
+export type PreparedOutgoingFile = {
+  localUri: string;
+  fileSize: number;
+  checksumSha256: string;
+  totalChunks: number;
+};
+
+export type ExtractedChunk = {
+  chunkPath: string;
+  chunkSize: number;
+  checksumSha256: string;
+};
+
+export type FinalizedFileResult = {
+  verified: boolean;
+  localUri: string;
+};
+
 export type NetworkErrorEvent = {
   code: string;
   message: string;
@@ -54,5 +79,6 @@ export type NativePulseApisModuleEvents = {
   onConnectionResult: (params: ConnectionResultEvent) => void;
   onDisconnected: (params: DisconnectedEvent) => void;
   onPayloadReceived: (params: PayloadReceivedEvent) => void;
+  onFilePayloadReceived: (params: FilePayloadReceivedEvent) => void;
   onNetworkError: (params: NetworkErrorEvent) => void;
 };

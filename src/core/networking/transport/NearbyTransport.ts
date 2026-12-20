@@ -42,6 +42,14 @@ export const NearbyTransport: P2PTransport = {
     return NativePulseApisModule.sendBytes(endpointId, payload);
   },
 
+  sendFile(endpointId: string, filePath: string): Promise<string> {
+    return NativePulseApisModule.sendFile(endpointId, filePath);
+  },
+
+  cancelPayload(payloadId: string): Promise<void> {
+    return NativePulseApisModule.cancelPayload(payloadId);
+  },
+
   disconnect(endpointId: string): Promise<void> {
     return NativePulseApisModule.disconnect(endpointId);
   },
@@ -86,6 +94,12 @@ export const NearbyTransport: P2PTransport = {
         ? NativePulseApisModule.addListener(
             "onPayloadReceived",
             handlers.onPayloadReceived
+          )
+        : null,
+      handlers.onFilePayloadReceived
+        ? NativePulseApisModule.addListener(
+            "onFilePayloadReceived",
+            handlers.onFilePayloadReceived
           )
         : null,
       handlers.onNetworkError
