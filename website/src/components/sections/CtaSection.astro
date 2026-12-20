@@ -1,7 +1,7 @@
 ---
+import { Picture } from "astro:assets";
 import { SITE_LINKS } from "../../data/content";
-
-const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+import ctaFlowers from "../../assets/images/cta-flowers.jpg";
 ---
 
 <section class="cta-section">
@@ -29,10 +29,15 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
       </div>
 
       <div class="cta-visual-card">
-        <img
-          src={`${base}/images/cta-flowers.jpg`}
+        <Picture
+          src={ctaFlowers}
+          formats={["avif", "webp"]}
+          widths={[360, 640]}
+          sizes="320px"
+          quality={78}
           alt="Sunlit daisies beneath a clear blue sky"
           loading="lazy"
+          decoding="async"
         />
         <div class="cta-visual-overlay">
           <h3>No internet. Just nearby devices.</h3>

@@ -1,18 +1,23 @@
 ---
+import { Picture } from "astro:assets";
 import { AccordionGroup } from "../react/AccordionGroup";
 import { DISCOVER_ITEMS } from "../../data/content";
-
-const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+import discoverSky from "../../assets/images/discover-sky.jpg";
 ---
 
 <section class="feature-section" id="discover">
   <div class="container">
     <div class="feature-grid">
       <div class="feature-media" data-reveal>
-        <img
-          src={`${base}/images/discover-sky.jpg`}
+        <Picture
+          src={discoverSky}
+          formats={["avif", "webp"]}
+          widths={[480, 768, 1080]}
+          sizes="(max-width: 960px) 100vw, 50vw"
+          quality={78}
           alt="Blue sky with paper airplane symbolizing wireless peer-to-peer discovery"
           loading="lazy"
+          decoding="async"
         />
         <div class="timeline-overlay">
           <div class="timeline-labels">

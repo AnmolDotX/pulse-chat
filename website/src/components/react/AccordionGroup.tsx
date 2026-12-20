@@ -1,13 +1,10 @@
 import { useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
 import type { AccordionEntry } from "../../data/content";
 
 interface AccordionGroupProps {
   items: AccordionEntry[];
   defaultOpenIndex?: number;
 }
-
-const EASE = [0.22, 1, 0.36, 1] as const;
 
 export function AccordionGroup({
   items,
@@ -35,49 +32,38 @@ export function AccordionGroup({
                 <span className="trigger-num">{item.num}</span>
                 {item.title}
               </span>
-              <motion.span
-                className="trigger-icon"
-                initial={false}
-                animate={{ rotate: isOpen ? 45 : 0 }}
-                transition={{ duration: 0.24, ease: EASE }}
-              >
+              <span className="trigger-icon" aria-hidden="true">
                 +
-              </motion.span>
+              </span>
             </button>
 
-            <AnimatePresence initial={false}>
-              {isOpen ? (
-                <motion.div
-                  key="content"
-                  className="accordion-panel-react"
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: "auto", opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: 0.3, ease: EASE }}
-                  style={{ overflow: "hidden" }}
-                >
-                  <div className="accordion-body">
-                    {item.body}
-                    {item.linkLabel && item.linkHref ? (
-                      <>
-                        <a
-                          href={item.linkHref}
-                          target="_blank"
-                          rel="noreferrer"
-                          style={{
-                            textDecoration: "underline",
-                            color: "var(--accent)",
-                          }}
-                        >
-                          {item.linkLabel}
-                        </a>
-                        .
-                      </>
-                    ) : null}
-                  </div>
-                </motion.div>
-              ) : null}
-            </AnimatePresence>
+            <div
+              className="accordion-collapse"
+              data-open={isOpen ? "true" : "false"}
+              aria-hidden={!isOpen}
+            >
+              <div className="accordion-collapse-inner">
+                <div className="accordion-body">
+                  {item.body}
+                  {item.linkLabel && item.linkHref ? (
+                    <>
+                      <a
+                        href={item.linkHref}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{
+                          textDecoration: "underline",
+                          color: "var(--accent)",
+                        }}
+                      >
+                        {item.linkLabel}
+                      </a>
+                      .
+                    </>
+                  ) : null}
+                </div>
+              </div>
+            </div>
           </div>
         );
       })}

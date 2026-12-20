@@ -27,52 +27,58 @@ import Footer from "../components/sections/Footer.astro";
   <Footer />
 
   <script>
-    import { animate, stagger } from "motion";
-
-    const heroItems = document.querySelectorAll("[data-hero-item]");
-    if (heroItems.length > 0) {
-      animate(
-        heroItems,
-        { opacity: [0, 1], y: [14, 0] },
-        {
-          duration: 0.65,
-          delay: stagger(0.08, { startDelay: 0.08 }),
-          ease: [0.22, 1, 0.36, 1],
-        }
-      );
-    }
-
-    const revealItems = Array.from(
-      document.querySelectorAll<HTMLElement>("[data-reveal]")
-    );
     const reducedMotion = window.matchMedia(
       "(prefers-reduced-motion: reduce)"
     ).matches;
+    const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 
-    if (!reducedMotion && "IntersectionObserver" in window && revealItems.length > 0) {
-      const belowFold = revealItems.filter(
-        (el) => el.getBoundingClientRect().top > window.innerHeight * 0.95
+    if (!reducedMotion && "animate" in Element.prototype) {
+      const heroItems = document.querySelectorAll<HTMLElement>("[data-hero-item]");
+      heroItems.forEach((el, index) => {
+        el.animate(
+          [
+            { opacity: 0, transform: "translateY(14px)" },
+            { opacity: 1, transform: "translateY(0)" },
+          ],
+          {
+            duration: 600,
+            delay: 60 + index * 70,
+            easing: EASE,
+            fill: "backwards",
+          }
+        );
+      });
+
+      const revealItems = Array.from(
+        document.querySelectorAll<HTMLElement>("[data-reveal]")
       );
-
-      if (belowFold.length > 0) {
-        const observer = new IntersectionObserver(
-          (entries) => {
-            for (const entry of entries) {
-              if (!entry.isIntersecting) continue;
-              const target = entry.target as HTMLElement;
-              observer.unobserve(target);
-              animate(
-                target,
-                { opacity: [0.35, 1], y: [14, 0] },
-                { duration: 0.5, ease: [0.22, 1, 0.36, 1] }
-              );
-            }
-          },
-          { threshold: 0.05 }
+      if ("IntersectionObserver" in window && revealItems.length > 0) {
+        const belowFold = revealItems.filter(
+          (el) => el.getBoundingClientRect().top > window.innerHeight * 0.95
         );
 
-        for (const el of belowFold) {
-          observer.observe(el);
+        if (belowFold.length > 0) {
+          const observer = new IntersectionObserver(
+            (entries) => {
+              for (const entry of entries) {
+                if (!entry.isIntersecting) continue;
+                const target = entry.target as HTMLElement;
+                observer.unobserve(target);
+                target.animate(
+                  [
+                    { opacity: 0.35, transform: "translateY(14px)" },
+                    { opacity: 1, transform: "translateY(0)" },
+                  ],
+                  { duration: 500, easing: EASE }
+                );
+              }
+            },
+            { threshold: 0.05 }
+          );
+
+          for (const el of belowFold) {
+            observer.observe(el);
+          }
         }
       }
     }

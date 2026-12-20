@@ -1,17 +1,23 @@
 ---
+import { Picture } from "astro:assets";
 import { SITE_LINKS } from "../../data/content";
-
-const base = import.meta.env.BASE_URL.replace(/\/$/, "");
-const img = (name: string) => `${base}/images/${name}`;
+import heroLandscape from "../../assets/images/hero-landscape.jpg";
+import appRadarPreview from "../../assets/images/app-radar-preview.png";
 ---
 
 <section class="hero-shell">
   <div class="hero-card">
-    <img
-      src={img("hero-landscape.jpg")}
+    <Picture
+      src={heroLandscape}
+      formats={["avif", "webp"]}
+      widths={[640, 1024, 1440, 1920]}
+      sizes="100vw"
+      quality={78}
       alt="Sunlit green valley and sky representing direct offline communication with Pulse"
       class="hero-bg"
+      loading="eager"
       fetchpriority="high"
+      decoding="sync"
     />
     <div class="hero-scrim" aria-hidden="true"></div>
 
@@ -53,10 +59,15 @@ const img = (name: string) => `${base}/images/${name}`;
       <div class="device-frame">
         <div class="device-speaker" aria-hidden="true"></div>
         <div class="device-screen">
-          <img
-            src={img("app-radar-preview.png")}
+          <Picture
+            src={appRadarPreview}
+            formats={["avif", "webp"]}
+            widths={[240, 480]}
+            sizes="240px"
+            quality={82}
             alt="Pulse Android app Radar discovery screen showing active scanning and Connected devices sheet"
-            fetchpriority="high"
+            loading="eager"
+            decoding="async"
           />
         </div>
       </div>

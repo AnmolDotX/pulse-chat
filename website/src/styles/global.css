@@ -58,6 +58,13 @@ img {
   display: block;
 }
 
+.hero-card > picture,
+.feature-media > picture,
+.cta-visual-card > picture,
+.device-screen > picture {
+  display: contents;
+}
+
 .container {
   width: 100%;
   max-width: var(--max-width);
@@ -706,6 +713,29 @@ img {
   line-height: 1;
   display: inline-block;
   transform-origin: center;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.accordion-item[data-open="true"] .trigger-icon {
+  transform: rotate(45deg);
+}
+
+.accordion-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.24s ease;
+}
+
+.accordion-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.accordion-collapse-inner {
+  overflow: hidden;
 }
 
 .accordion-body {
