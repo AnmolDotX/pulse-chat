@@ -45,3 +45,8 @@ example
 # Local native module build & Gradle caches
 modules/**/android/build/
 modules/**/android/.gradle/
+
+# Website generated caches & build output
+website/node_modules/
+website/dist/
+website/.astro/

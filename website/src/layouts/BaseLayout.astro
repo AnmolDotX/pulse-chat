@@ -1,0 +1,123 @@
+---
+import "../styles/global.css";
+
+interface Props {
+  title?: string;
+  description?: string;
+}
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const siteUrl = "https://anmoldotx.github.io/pulse-chat";
+
+const {
+  title = "Pulse — Offline Bluetooth Chat & File Sharing App Without Internet (Android)",
+  description = "Pulse is a free, offline-first Bluetooth chat app and messaging app without internet, SIM cards, accounts, or servers. Chat and share files directly between nearby Android devices.",
+} = Astro.props;
+
+const canonicalUrl = `${siteUrl}/`;
+const ogImageUrl = `${siteUrl}/images/hero-landscape.jpg`;
+
+const softwareJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: "Pulse",
+  applicationCategory: "CommunicationApplication",
+  operatingSystem: "Android",
+  description,
+  url: canonicalUrl,
+  downloadUrl: "https://github.com/AnmolDotX/pulse-chat/releases",
+  offers: {
+    "@type": "Offer",
+    price: "0",
+    priceCurrency: "USD",
+  },
+  keywords:
+    "bluetooth chat app, offline chat app, chat app without internet, messaging app without internet, offline messaging app, peer-to-peer file sharing android, no internet chat",
+};
+
+const faqJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: [
+    {
+      "@type": "Question",
+      name: "How does a Bluetooth chat app work without internet?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Pulse uses Google Nearby Connections over Bluetooth, BLE, and Wi-Fi Direct to discover nearby Android phones and open an encrypted direct link with no router, cellular signal, or cloud server.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "Does Pulse need a SIM card, phone number, or account?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "No. Pulse generates a local UUID and EC P-256 identity keypair inside Android Keystore. No phone number, email, or OTP is ever asked.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "Where do I download the Pulse Android APK?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "The first public Android APK is coming soon and will be published directly on the Pulse GitHub Releases tab.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "Is offline peer-to-peer messaging private?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Yes. Both devices explicitly accept before connecting, traffic is encrypted on the wire, and messages stay in local SQLite on your phone with zero servers.",
+      },
+    },
+  ],
+};
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta
+      name="keywords"
+      content="bluetooth chat app, offline chat app, chat app without internet, messaging app without internet, offline messaging app, peer to peer chat android, offline file sharing app, no internet messenger, nearby connections chat"
+    />
+    <meta name="robots" content="index, follow" />
+    <meta name="theme-color" content="#FAF9F5" />
+    <link rel="canonical" href={canonicalUrl} />
+    <link rel="icon" type="image/svg+xml" href={`${base}/favicon.svg`} />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Pulse" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonicalUrl} />
+    <meta property="og:image" content={ogImageUrl} />
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={ogImageUrl} />
+
+    <!-- Typography: Instrument Serif (400) + DM Sans (400, 500 only) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Structured Data -->
+    <script type="application/ld+json" set:html={JSON.stringify(softwareJsonLd)} />
+    <script type="application/ld+json" set:html={JSON.stringify(faqJsonLd)} />
+  </head>
+  <body>
+    <slot />
+  </body>
+</html>

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://anmoldotx.github.io/pulse-chat/sitemap-index.xml
