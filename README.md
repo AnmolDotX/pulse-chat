@@ -1,113 +1,157 @@
-# Pulse 📡
+<div align="center">
+  <img src="./assets/logo/pulse-logo-clean.png" alt="Pulse logo" width="84" height="84" />
+  <h1>Pulse</h1>
+  <p>
+    <strong>Offline-First Peer-to-Peer Messaging &amp; Resumable File Sharing for Android</strong><br />
+    <em>No internet. No SIM card. No accounts. No servers. Just nearby devices communicating directly.</em>
+  </p>
+  <p>
+    <a href="https://pulse.zarasana.com"><strong>🌐 Website (pulse.zarasana.com)</strong></a>
+    &nbsp;·&nbsp;
+    <a href="./docs/README.mdx"><strong>📚 Architecture &amp; Docs</strong></a>
+    &nbsp;·&nbsp;
+    <a href="./docs/roadmap/todo.mdx"><strong>🗺 Roadmap</strong></a>
+    &nbsp;·&nbsp;
+    <a href="https://github.com/AnmolDotX/pulse-chat/releases"><strong>📦 Releases</strong></a>
+  </p>
+</div>
 
-> **Offline-First Peer-to-Peer Messaging & File Sharing**  
-> *No internet. No accounts. No servers. Just nearby devices communicating directly.*  
-> 🌐 **Website:** [https://pulse.zarasana.com](https://pulse.zarasana.com)
+<p align="center">
+  <img src="./website/public/images/og-cover.jpg" alt="Pulse hero showcase with Android Radar discovery preview" width="100%" />
+</p>
 
 ---
 
 ## 🌟 Overview
 
-**Pulse** is a decentralized, offline-first mobile application designed to enable nearby devices to discover each other, establish secure direct connections, exchange messages, and transfer files without relying on internet connectivity, cellular networks, SIM cards, or centralized cloud servers.
+**Pulse** enables nearby Android phones to discover each other, establish encrypted direct peer-to-peer links over **Bluetooth, BLE, and Wi-Fi Direct** (via Google Nearby Connections), exchange 1-to-1 messages, and transfer files in resumable **256 KB SHA-256 verified chunks** — with zero internet connectivity, cellular signal, phone numbers, or cloud infrastructure.
 
-Whether you're in a remote outdoor area, a crowded conference hall, a campus with spotty Wi-Fi, or an emergency scenario with compromised infrastructure, Pulse creates an ad-hoc local network right from your pocket.
+---
+
+## 🧠 Engineering Highlights (For Tech Leads & Reviewers)
+
+- **Custom Expo Kotlin Native Module (`modules/native-pulse-apis/`):** Built an Expo Modules API bridge in Kotlin wrapping `play-services-nearby:19.3.0`, hardware-backed **Android Keystore EC P-256** (`KeystoreIdentityManager.kt`), OS radio/permission probes (`getRadioStatus`, Bluetooth/Wi-Fi/Location prompts), and streaming chunk I/O (`NativeFileStorage.kt`).
+- **Zero-OOM Streaming File Transfers:** Instead of loading multi-megabyte files as JS base64 strings, `NativeFileStorage.kt` slices 256 KB chunks via `RandomAccessFile`, verifies per-chunk + full-file **SHA-256** checksums, streams over Nearby `Payload.fromFile`, and persists per-chunk checkpoints in SQLite (`file_chunks`) for automatic resume across disconnects.
+- **Local-First SQLite + Serialized Transaction Queue:** SQLite (`expo-sqlite` in `WAL` mode with `foreign_keys = ON`) is the single source of truth. `DatabaseManager.runInTransaction()` serializes async writes so concurrent network ACKs, read receipts, and file-chunk updates never collide.
+- **Serverless Sync & Idempotency:** Deterministic `conversation_id` (`[a, b].sort().join("::")`), monotonic per-sender `sender_sequence`, `INSERT OR IGNORE` deduplication, and `SYNC_REQUEST` / chunked `SYNC_RESPONSE` catch-up under the 32 KB control payload limit.
+- **TOFU Security & Unpair Protocol:** Every peer pins its public key on first handshake (Trust-On-First-Use) with mismatch warnings. `Forget Device` sends `PEER_UNPAIRED` to revoke trust (`is_trusted = 0`) cleanly on both sides without wiping the remote user's own history.
+- **60–120fps Borderless Tonal UI:** Warm cream (light) and deep forest green (dark) tonal surfaces with subtle elevation, Reanimated UI-thread radar rings, draggable `Gesture.Pan` Connected Devices sheet, and `FlashList` message threads.
 
 ---
 
 ## ✨ Key Features
 
-- 📴 **100% Offline & Accountless:** No phone numbers, emails, or OTPs. Cryptographic local identity generated and stored directly on your device.
-- 🎯 **Radar Discovery:** Visual, animated radar interface using Bluetooth and Wi-Fi to scan and detect nearby peers.
-- 💬 **Reliable 1-on-1 Messaging:** Full offline message queue, delivery acknowledgments (Pending, Delivered, Read), sequence ordering, and automatic sync upon reconnection.
-- 📁 **Resumable File Sharing:** High-speed peer-to-peer file transfer with SHA-256 chunk validation and automatic pause/resume on connection drop.
-- 🔒 **Local-First & Secure:** SQLite database as the single source of truth, cryptographic public-key peer verification (TOFU), and secure key storage.
+- 📴 **100% Offline & Accountless:** Generates a local UUID + Android Keystore EC P-256 keypair offline — no phone number, email, or OTP.
+- 🎯 **Radar Discovery & Alerts:** Real-time animated radar for unconnected nearby phones, explicit top-right **Alerts** consent with verification digits, and a **Connected devices** drawer with live in-range status and one-tap **Reconnect**.
+- 💬 **Reliable 1-to-1 Messaging:** Offline outbox, 3-state delivery ticks (`PENDING` / `DELIVERED` / `READ`), search, and automatic delta sync on reconnect.
+- 📎 **WhatsApp-Style In-Chat Media & Files:**
+  - **Gallery & Camera** (`expo-image-picker`, compressed `0.72` by default) with inline chat thumbnails and a fullscreen lightbox.
+  - **File** (`expo-document-picker`, full original quality) + **Contact** card sharing.
+  - **Explicit Accept / Decline**, live `%` + `KB/s` / `MB/s` speed, and **Pause / Resume / Cancel** directly inside chat bubbles.
 
 ---
 
 ## 🛠 Tech Stack
 
 | Layer | Technology |
-|---|---|
-| **Framework** | [React Native](https://reactnative.dev/) + [Expo](https://expo.dev/) (TypeScript) |
-| **P2P Networking** | [Google Nearby Connections API](https://developers.google.com/nearby/connections/overview) (Android) |
-| **Native Integration** | Turbo Native Modules (Kotlin / New Architecture) |
-| **Local Database** | SQLite (Local-first persistence) |
-| **State Management** | [Zustand](https://github.com/pmndrs/zustand) (Transient UI & session state) |
-| **Animations & UI** | [Reanimated](https://docs.swmansion.com/react-native-reanimated/) + [Gesture Handler](https://docs.swmansion.com/react-native-gesture-handler/) |
+| --- | --- |
+| **Mobile App** | React Native `0.88.1` · Expo SDK `58` · Expo Router `~58.0` · TypeScript |
+| **Native Android** | Kotlin Expo Module · Google Nearby Connections (`19.3.0`) · Android Keystore |
+| **Persistence** | `expo-sqlite` (WAL + FK + migrations) · Zod v4 schema validation |
+| **State & Lists** | Zustand `5` · `@shopify/flash-list` v2 · Reanimated `4.7` · Gesture Handler `3.3` |
+| **Companion Site** | Astro `5` + React `19` SSG · Sharp AVIF/WebP pipeline · Vercel (`pulse.zarasana.com`) |
 
 ---
 
-## 🏗 Architecture at a Glance
-
-Pulse follows a layered, local-first architecture ensuring the UI stays fast and responsive:
+## 🏗 Architecture & Documentation
 
 ```text
-┌──────────────────────────────────────────────┐
-│              PRESENTATION LAYER              │
-│       Radar • Chats • Transfers • Profile    │
-│            React Native + Reanimated         │
-└──────────────────────┬───────────────────────┘
-                       │
-┌──────────────────────▼───────────────────────┐
-│              APPLICATION LAYER               │
-│  Discovery • Connection • Messaging • Sync   │
-└──────────────┬───────────────────────────────┘
-               │
-       ┌───────┴───────────────┐
-       ▼                       ▼
-┌───────────────┐     ┌────────────────────────┐
-│  PERSISTENCE  │     │   NETWORK ABSTRACTION  │
-│    SQLite     │     │ P2P Transport Protocol │
-└───────────────┘     └───────────┬────────────┘
-                                  │
-                                  ▼
-                      ┌────────────────────────┐
-                      │     NATIVE LAYER       │
-                      │ Nearby Connections SDK │
-                      │  (Turbo Native Module) │
-                      └────────────────────────┘
+┌──────────────────────────────────────────────────────────┐
+│                   PRESENTATION LAYER                     │
+│        Radar • Chats • In-Chat Media • Profile           │
+│     Expo Router · Reanimated · Gesture Handler · FlashList│
+└────────────────────────────┬─────────────────────────────┘
+                             │
+┌────────────────────────────▼─────────────────────────────┐
+│                   APPLICATION LAYER                      │
+│  NetworkingCoordinator · SyncCoordinator · FileTransfer  │
+└──────────────┬───────────────────────────┬───────────────┘
+               │                           │
+┌──────────────▼──────────────┐ ┌──────────▼───────────────┐
+│     SQLITE PERSISTENCE      │ │   P2P TRANSPORT BRIDGE   │
+│  users · messages · files   │ │  P2PTransport Interface  │
+│  Serialized txQueue (WAL)   │ └──────────┬───────────────┘
+└─────────────────────────────┘            │
+                                ┌──────────▼───────────────┐
+                                │   KOTLIN NATIVE MODULE   │
+                                │ Nearby Connections SDK   │
+                                │ Keystore · FileStorage   │
+                                └──────────────────────────┘
 ```
+
+### Deep-dive docs (`docs/`)
+
+| Document | What's inside |
+| --- | --- |
+| [Transport Research](./docs/system-design/01-transport-research.mdx) | Why Google Nearby Connections beat raw BLE and Wi-Fi Direct |
+| [Native Module Strategy](./docs/system-design/02-native-module-strategy.mdx) | Why a local Kotlin Expo Module instead of third-party wrappers |
+| [High-Level Design (HLD)](./docs/system-design/03-hld.mdx) | End-to-end system boundaries, storage, and security model |
+| [Stage 0–4 LLDs](./docs/system-design/lld/stage-4-file-sharing.mdx) | Transport, SQLite/Keystore, Radar/Handshake, Messaging/Sync, and File Sharing specs |
+| [Implementation Walkthroughs](./docs/implementation-walkthrough/05-stage-4-in-chat-file-sharing.mdx) | File-by-file build notes, real device bugs fixed, and interview talking points |
+| [UI/UX Design Decisions](./docs/uiux-design-decisions/01-design-language.mdx) | Borderless tonal palette, split floating nav, and peer lifecycle UX |
 
 ---
 
 ## 🗺 Development Roadmap
 
-Track live stage-by-stage progress in [`docs/roadmap/todo.mdx`](./docs/roadmap/todo.mdx) and browse the full architecture, UI/UX decisions, and implementation walkthroughs in [`docs/README.mdx`](./docs/README.mdx).
+- [x] **Pre-work:** Template cleanup, `expo-dev-client` setup, RN learning app.
+- [x] **Stage 0:** Nearby Connections P2P feasibility & radio readiness (verified on Vivo V2356 + Motorola Edge 60 Pro).
+- [x] **Stage 1:** SQLite WAL schema, Android Keystore EC P-256 identity, `PermissionManager`, onboarding.
+- [x] **Stage 2:** Floating nav, Radar discovery, Alerts modal, `HELLO`/`HELLO_ACK` TOFU handshake, theme switcher.
+- [x] **Stage 3:** Offline 1-to-1 messaging, monotonic `sender_sequence`, delta sync, `PEER_UNPAIRED` trust revocation.
+- [x] **Stage 4:** Resumable 256 KB SHA-256 chunked file & image sharing inside chat with live speed & lightbox.
+- [ ] **Stage 5 (Next):** Smooth 60–120fps tab transitions, post-accept chat redirect, quick chat from Connected sheet, foreground service, and backoff hardening.
+- [ ] **Stage 6:** Signed release APK, Play Store data safety declarations, and public v1.0 release.
 
-- [x] **Phase 0: Technical Feasibility** — Validate Nearby Connections P2P transport and payload exchange on physical devices.
-- [x] **Phase 1: Foundation & Identity** — Offline profile creation, SQLite schemas, migrations, and permission management.
-- [x] **Phase 2: Discovery & Handshake** — Animated radar interface, advertising/discovery lifecycle, and connection negotiation.
-- [ ] **Phase 3: Offline Messaging & Sync** — P2P envelope protocol, persistent outbox, delivery receipts, and reconnect sync.
-- [ ] **Phase 4: Resumable File Transfers** — Chunk-based binary transfers, SHA-256 checksums, and interrupt recovery.
-- [ ] **Phase 5: Hardening & Security** — Retry policies, battery optimization, and peer trust verification.
+Full checklist: [`docs/roadmap/todo.mdx`](./docs/roadmap/todo.mdx)
 
 ---
 
 ## 🚀 Getting Started
 
 ### Prerequisites
+- Node.js `v20+` and `pnpm`
+- Android SDK & **two physical Android devices** (Nearby Connections requires real Bluetooth + Wi-Fi hardware)
 
-- Node.js (v18+)
-- Android SDK & configured emulator or physical Android devices (Recommended for testing Nearby Connections)
-
-### Installation
+### Run locally (Dev Client + Metro)
 
 ```bash
-# Clone the repository
-git clone https://github.com/zarasana-labs/pulse-chat.git
+git clone https://github.com/AnmolDotX/pulse-chat.git
 cd pulse-chat
+pnpm install
 
-# Install dependencies
-npm install
-
-# Start the Expo development server
-npx expo start
+# Regenerate Android native project & build onto connected device
+pnpm exec expo prebuild --platform android --clean
+pnpm run android:device
 ```
 
-> **Note:** Testing peer-to-peer discovery and data transfer requires testing on **physical Android devices** with Bluetooth and Wi-Fi enabled.
+### Build a lightweight standalone APK (`arm64-v8a`, no Metro required)
+
+```bash
+cd android
+./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+### Run the companion website (`website/`)
+
+```bash
+pnpm --dir website install --ignore-workspace
+pnpm --dir website run dev
+```
 
 ---
 
 ## 📄 License
 
-Private repository — © [Zarasana Labs](https://github.com/zarasana-labs). All rights reserved.
+MIT License — see [`LICENSE`](./LICENSE) for details. Built by [Anmol Kumar](https://github.com/AnmolDotX) · Zarasana Labs.
