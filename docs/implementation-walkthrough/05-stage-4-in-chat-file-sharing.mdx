@@ -1,0 +1,54 @@
+---
+title: "Stage 4: In-Chat File Sharing, WhatsApp-Style Media & Stability Hardening"
+description: Walkthrough of Stage 4 chunked file sharing, inline chat attachments, SQLite transaction serialization, and reconnect/radio UX polish.
+---
+
+# Stage 4: In-Chat File Sharing & UX Hardening
+
+Stage 4 added **resumable 256 KB chunked file and image transfers** directly inside 1-to-1 chat threads, while hardening SQLite concurrency, trust revocation, and Nearby status feedback.
+
+---
+
+## 1. What we built
+
+### Native streaming & TS bridge
+1. **`NativeFileStorage.kt`** — Streaming SHA-256 hashing, `RandomAccessFile` 256 KB slicing, staging writes, and full-file verification.
+2. **`NearbyPayloadManager.kt`, `NearbyConnectionManager.kt`, `NativePulseApisModule.kt`** — Added `Payload.Type.FILE` send/receive, `onFilePayloadReceived` event, `cancelPayload`, and storage bridge methods.
+3. **`NativePulseApis.types.ts`, `NativePulseApisModule.ts`, `P2PTransport.ts`, `NearbyTransport.ts`** — Typed and wired file payload APIs cleanly behind `P2PTransport`.
+
+### Protocol, repository & service
+4. **`src/core/networking/protocol/files.ts`** — Zod v4 schemas for `FILE_OFFER` through `FILE_CANCEL`, `formatBytes`, `formatSpeed`, and `isImageFile`.
+5. **`src/core/database/repositories/FileRepository.ts`** — Transactional creation of `files` + `file_chunks` rows, `markChunkCompleted`, `resetChunksFrom`, `getFirstIncompleteChunkIndex`, and `getResumableFilesForPeer`.
+6. **`src/core/state/transferStore.ts` & `src/core/sync/FileTransferService.ts`** — Coordinates offer/accept/decline, 1-chunk-at-a-time backpressure pump, `payloadId` arrival-order buffering, smoothed `KB/s` / `MB/s` speed tracking, and automatic resume on `onPeerSessionReady`.
+
+### In-chat media & navigation simplification
+7. **Removed the `Transfers` tab:** Deleted `src/app/(tabs)/transfers.tsx` and updated `(tabs)/_layout.tsx` and `FloatingTabBar.tsx` so navigation stays focused on **Radar**, **Chats**, and **Profile**.
+8. **WhatsApp-style `src/app/chat/[id].tsx`:**
+   - **Inline Attachment Tray** (`+` button below composer, dismisses keyboard, safe-area aware):
+     - **Gallery** (`expo-image-picker`, compressed `quality: 0.72` by default)
+     - **Camera** (`expo-image-picker`, compressed `quality: 0.72` by default)
+     - **File** (`expo-document-picker`, full original quality)
+     - **Contact** (shares your Pulse card or trusted Pulse contacts)
+   - **Explicit Accept / Decline inside chat bubbles:** Incoming file offers render **Accept / Decline** right inside the bubble; outgoing image bubbles show `"Waiting for accept…"` until accepted.
+   - **Inline image preview & fullscreen lightbox:** Tap any completed image to view fullscreen or share/save via `expo-sharing`.
+   - **Live progress bar & speed:** Shows `%`, `KB/s` / `MB/s`, and **Pause / Resume / Cancel** controls inside the bubble.
+
+---
+
+## 2. Reliability & UX fixes shipped alongside Stage 4
+
+- **Serialized SQLite transactions (`DatabaseManager.runInTransaction`):** Fixed `cannot start a transaction within a transaction` when concurrent async writes (ACKs, read receipts, file chunks, peer delete) collided on `expo-sqlite`'s shared connection.
+- **`PEER_UNPAIRED` trust revocation:** Forgetting a connected device now notifies the peer (`is_trusted = 0`), drops the session, and preserves the remote device's local history while requiring explicit Alerts consent to re-pair.
+- **`Reconnect` / `Reconnecting…` wording:** Updated `ConnectedDevicesSheet.tsx` and `chat/[id].tsx` to label trusted peers **Reconnect** (with in-flight state) rather than **Connect**.
+- **False `8007` toast elimination:** `NetworkingCoordinator.handleNetworkError` now calls `refreshReadiness()` on `8007` instead of blindly showing `"Bluetooth or Wi-Fi is turned off"` when both radios are actually on.
+- **Native branding via `prebuild --clean`:** Regenerated `android/` so `app.json` (`Pulse`, halftone launcher/adaptive icon, `#E9EAE4` splash) compiled into the APK.
+- **Cleaner onboarding:** Simplified `(onboarding)/index.tsx` and `(onboarding)/permissions.tsx` copy and spacing.
+- **GitHub Languages cleanup:** Untracked `.agents/` (`3,852` local skill files) and added `.gitattributes` (`docs/** linguist-documentation`).
+
+---
+
+## 3. Interview talking points
+
+- **Why slice files in Kotlin with `RandomAccessFile` instead of JS?** Reading a 50 MB file into JS base64 strings duplicates memory across the bridge and triggers OOM on mid-range Android phones. Kotlin streams 64 KB buffers directly between disk and Nearby's `ParcelFileDescriptor` with flat memory usage.
+- **Why pair `Payload.fromFile` with a separate `FILE_CHUNK_META` envelope?** Nearby's `Payload.fromFile` doesn't carry custom app metadata like `fileId`, `chunkIndex`, or SHA-256. Sending a small `FILE_CHUNK_META` JSON frame and buffering both by `payloadId` handles out-of-order arrival cleanly.
+- **How do you prevent SQLite transaction collisions in React Native?** `expo-sqlite` runs on one connection per DB. Wrapping `withTransactionAsync` inside a promise-chain mutex (`DatabaseManager.runInTransaction`) guarantees sequential commits even when network events fire concurrently.

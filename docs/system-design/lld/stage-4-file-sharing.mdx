@@ -1,0 +1,67 @@
+---
+title: "Stage 4 LLD: Resumable Chunked File Sharing"
+description: Streaming native 256 KB chunk I/O, Nearby Payload.fromFile transport, SHA-256 verification, SQLite checkpointing, and in-chat transfer UX.
+---
+
+# Stage 4 LLD: Resumable Chunked File Sharing
+
+Stage 4 adds **resumable, SHA-256 verified file and image sharing** directly inside 1-to-1 chats. Large files never enter JavaScript memory as base64 strings; all file slicing, hashing, and staging happen in streaming Kotlin I/O.
+
+---
+
+## 1. Native Android streaming layer (`modules/native-pulse-apis/`)
+
+### `NativeFileStorage.kt`
+- **`prepareOutgoingFile(sourceUri, fileId, fileName, chunkSize)`:** Streams `content://` or `file://` into `filesDir/pulse_outgoing/` while computing the full-file SHA-256 and `totalChunks` (`ceil(fileSize / 262144)`).
+- **`extractChunk(localUri, fileId, chunkIndex, byteOffset, chunkSize)`:** Uses `RandomAccessFile` to slice `[byteOffset, byteOffset + chunkSize)` into `cacheDir/pulse_chunks/` and returns the chunk's SHA-256.
+- **`verifyAndWriteIncomingChunk(fileId, tempChunkPath, byteOffset, expectedSha256)`:** Verifies the received temp chunk's SHA-256, writes bytes at `byteOffset` into `filesDir/pulse_staging/<fileId>.tmp`, and deletes the temp chunk.
+- **`finalizeReceivedFile(fileId, fileName, expectedFullSha256)`:** Streams SHA-256 over the staged `.tmp` file; if valid, moves it to `filesDir/pulse_received/` and returns `file://...`.
+- **`deleteFileArtifacts(fileId)`:** Removes staging, outgoing, and chunk temp files on cancel.
+
+### `NearbyPayloadManager.kt`
+- Handles `Payload.Type.FILE` in `onPayloadReceived` and `onPayloadTransferUpdate` (`STATUS_SUCCESS`), copies the `ParcelFileDescriptor` stream to `cacheDir/pulse_incoming/<payloadId>.part`, closes the PFD, and emits `onFilePayloadReceived` to JS.
+- Exposes `sendFile(endpointId, filePath)` (via `Payload.fromFile`) and `cancelPayload(payloadId)`.
+
+---
+
+## 2. File protocol (`src/core/networking/protocol/files.ts`)
+
+| Envelope Type | Direction | Purpose |
+| --- | --- | --- |
+| `FILE_OFFER` | Sender → Receiver | Sends `fileId`, metadata, SHA-256, chunk size (`262144`), `totalChunks`, `messageId`, `senderSequence` |
+| `FILE_ACCEPT` | Receiver → Sender | Explicit user consent (`nextChunkIndex: 0`) |
+| `FILE_REJECT` | Receiver → Sender | Explicit decline (`reason: "DECLINED"`) |
+| `FILE_CHUNK_META` | Sender → Receiver | Binds Nearby `payloadId` to `(fileId, chunkIndex, byteOffset, checksumSha256)` |
+| `FILE_ACK` | Receiver → Sender | Confirms chunk SHA-256 passed and SQLite checkpoint updated |
+| `FILE_RESUME` | Receiver → Sender | Requests resume from `firstIncompleteChunkIndex` on reconnect |
+| `FILE_COMPLETE` | Receiver → Sender | Confirms full-file SHA-256 verification passed |
+| `FILE_CANCEL` | Either → Peer | Cancels active transfer and cleans up temp artifacts |
+
+---
+
+## 3. Out-of-order buffering & resume state (`FileTransferService.ts`)
+
+```mermaid
+sequenceDiagram
+    participant S as Sender (FileTransferService)
+    participant N as Nearby Connections
+    participant R as Receiver (FileTransferService)
+
+    S->>R: FILE_OFFER (persisted as QUEUED in both chats)
+    Note over R: Receiver sees Accept / Decline inside chat bubble
+    R->>S: FILE_ACCEPT (nextChunkIndex = 0)
+    loop For each PENDING chunk (256 KB)
+        S->>N: sendFile(chunkPath) -> payloadId
+        S->>R: FILE_CHUNK_META(payloadId, chunkIndex, sha256)
+        N-->>R: onFilePayloadReceived(payloadId, tempPath)
+        Note over R: Buffer matches payloadId regardless of arrival order
+        R->>R: verifyAndWriteIncomingChunk + SQLite markChunkCompleted
+        R->>S: FILE_ACK(chunkIndex, ok=true)
+    end
+    R->>R: finalizeReceivedFile(fullSha256)
+    R->>S: FILE_COMPLETE(verified=true)
+```
+
+- **Pause / Resume:** `pauseTransfer` sets `PAUSED` and stops pumping; `resumeTransfer` sets `TRANSFERRING` and emits `FILE_RESUME` with `getFirstIncompleteChunkIndex(fileId)` from SQLite.
+- **Reconnect auto-resume:** On `onPeerSessionReady`, `FileTransferService` re-offers `QUEUED` outgoing files and sends `FILE_RESUME` for `TRANSFERRING` incoming files.
+- **Live speed:** `FileTransferService` tracks an exponential moving average of `chunkSize / elapsedSeconds` in `useTransferStore.speedBytesPerSec`.

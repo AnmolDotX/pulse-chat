@@ -114,21 +114,26 @@ Walkthrough: [04-stage-3-messaging-sync](../implementation-walkthrough/04-stage-
 
 ---
 
-## Stage 4: Resumable file sharing
+## Stage 4: Resumable file sharing ✅
 
-- [ ] Re-evaluate the Nearby strategy for transfers (`P2P_POINT_TO_POINT` vs `P2P_CLUSTER`)
-- [ ] `NativeFileStorage.kt` + file/stream payload methods (`sendFile`, `cancelTransfer`, `onTransferProgress`, `onTransferCompleted`)
-- [ ] `FileTransferService` (`FILE_OFFER`, `FILE_ACCEPT`, `FILE_REJECT`, `FILE_CHUNK`, `FILE_ACK`, `FILE_RESUME`, `FILE_COMPLETE`) with 256 KB chunks + SHA-256
-- [ ] **Transfers screen** (`src/app/(tabs)/transfers.tsx`): progress, pause/resume, cancel, history
-- [ ] Docs: Stage 4 walkthrough + LLD
+- [x] `NativeFileStorage.kt` + `Payload.Type.FILE` methods (`sendFile`, `cancelPayload`, `onFilePayloadReceived`)
+- [x] `FileTransferService` + `FileRepository` (`FILE_OFFER`, `FILE_ACCEPT`, `FILE_REJECT`, `FILE_CHUNK_META`, `FILE_ACK`, `FILE_RESUME`, `FILE_COMPLETE`, `FILE_CANCEL`) with 256 KB chunks + SHA-256
+- [x] In-chat WhatsApp-style file & image sharing (removed separate Transfers tab; inline `+` tray for compressed Gallery/Camera, full-quality File, Contact; inline Accept/Decline, progress bar + `KB/s`/`MB/s` speed, Pause/Resume/Cancel, fullscreen image preview)
+- [x] Docs: Stage 4 walkthrough + LLD
+
+Walkthrough: [05-stage-4-in-chat-file-sharing](../implementation-walkthrough/05-stage-4-in-chat-file-sharing.mdx) · LLD: [stage-4-file-sharing](../system-design/lld/stage-4-file-sharing.mdx)
 
 ---
 
-## Stage 5: Android reliability and hardening
+## Stage 5: Android reliability, UX polish & performance
 
+- [ ] Smooth 60–120fps tab transitions (eliminate screen flickering when switching tabs)
+- [ ] Post-accept navigation flow (from Alerts, offer a direct **Open Chat** / auto-redirect into the new peer's chat thread instead of staying stranded)
+- [ ] Quick **Message** / **Open Chat** action from the Radar `Connected devices` sheet (tapping a connected peer should jump to chat or offer both Chat + Manage/Forget instead of only opening the Forget/Disconnect sheet)
 - [ ] Lifecycle-aware discovery/advertising (`AppState`) + foreground service for active transfers
 - [ ] Bounded exponential backoff retries + connection throttling
 - [ ] Storage quota checks, memory/battery profiling on physical devices
+- [ ] Side-by-side `applicationIdSuffix ".dev"` so Debug (Metro) and Release (standalone) builds coexist on one phone
 - [ ] Docs: Stage 5 walkthrough
 
 ---

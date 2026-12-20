@@ -13,11 +13,10 @@ description: Every Pulse screen, how the screens map to Expo Router files, and w
 | 2 | Permissions and radios | `src/app/(onboarding)/permissions.tsx` | Stack | 1 |
 | 3 | **Radar** (nearby + connected sheet) | `src/app/(tabs)/index.tsx` | Tab (left pill) | 2 |
 | 4 | Chats list | `src/app/(tabs)/chats.tsx` | Tab | 3 |
-| 5 | Transfers | `src/app/(tabs)/transfers.tsx` | Tab | 4 |
-| 6 | Profile / Settings | `src/app/(tabs)/profile.tsx` | Tab | 1 → 2 |
-| 7 | Chat thread | `src/app/chat/[id].tsx` | Stack push | 3 |
-| 8 | **Alerts** (connection requests) | `src/app/alerts.tsx` | Modal / sheet from the top-right bell | 2 |
-| 9 | Peer details (trust, forget) | `src/app/peer/[id].tsx` | Modal / sheet | 2 |
+| 5 | Profile / Settings | `src/app/(tabs)/profile.tsx` | Tab | 1 → 2 |
+| 6 | Chat thread (text + inline media/file transfers) | `src/app/chat/[id].tsx` | Stack push | 3 → 4 |
+| 7 | **Alerts** (connection requests) | `src/app/alerts.tsx` | Modal / sheet from the top-right bell | 2 |
+| 8 | Peer details (trust, forget) | `src/app/peer/[id].tsx` | Modal / sheet | 2 |
 
 ---
 
@@ -32,7 +31,6 @@ flowchart TD
     O2 --> TABS
     BOOT -- Yes --> TABS["(tabs) with FloatingTabBar"]
     TABS --> RADAR["Radar"]
-    TABS --> TRANSFERS["Transfers"]
     TABS --> CHATS["Chats"]
     TABS --> PROFILE["Profile"]
     RADAR -- bell --> ALERTS["alerts (modal)"]
@@ -48,7 +46,7 @@ flowchart TD
 | Need | Navigator | Reason |
 | --- | --- | --- |
 | Onboarding as a linear flow | Stack inside the `(onboarding)` group | Back works naturally. The group keeps it out of the main URLs. |
-| Four primary destinations | `Tabs` with a **custom `tabBar`** | Lets us build the split floating bar while keeping tab state (each tab stays mounted). |
+| Three primary destinations | `Tabs` with a **custom `tabBar`** | Split floating bar: **Radar** (left pill) + **Chats / Profile** (right pill). File transfers live directly inside **Chat** threads like WhatsApp. |
 | Conversation | Stack push `chat/[id]` | A deep, focused context with a back gesture. |
 | Requests | Modal / form sheet `alerts` | A temporary task launched from any screen's bell. Dismissing returns you to where you were. |
 | Peer details | Sheet `peer/[id]` | A quick look and action (Forget) without losing context. |
@@ -77,6 +75,6 @@ flowchart TD
 │  ● Rahul   in range        ›         │
 │  ○ Priya   last seen 2h    ›         │
 │                                      │
-│  [◎ Radar]   [ ⇅   💬   🙂 ]          │  ← floating nav
+│  [◎ Radar]   [    💬     🙂   ]      │  ← floating nav
 └──────────────────────────────────────┘
 ```

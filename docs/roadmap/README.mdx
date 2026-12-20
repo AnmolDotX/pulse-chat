@@ -20,8 +20,8 @@ flowchart LR
     S0 --> S1["Stage 1 ✅ Identity + DB + onboarding"]
     S1 --> S2["Stage 2 ✅ Radar + Alerts + connections"]
     S2 --> S3["Stage 3 ✅ Messaging + sync"]
-    S3 --> S4["Stage 4 ⏳ File sharing"]
-    S4 --> S5["Stage 5 Hardening"]
+    S3 --> S4["Stage 4 ✅ File sharing"]
+    S4 --> S5["Stage 5 ⏳ Hardening"]
     S5 --> S6["Stage 6 Release"]
 ```
 
@@ -32,8 +32,8 @@ flowchart LR
 | 1 | Accountless identity, local persistence, permissions | Profile created offline and kept across restarts. Permissions and radios ready. Bootstrap routes correctly. | ✅ |
 | 2 | Real discovery UX and session handshake | Radar shows strangers. Alerts accept/decline works. Known peers show as in range. `HELLO` identity persisted. | ✅ |
 | 3 | Reliable offline 1-to-1 chat | Messages persist and are never duplicated. Outbox syncs on reconnect. Delivery and read ticks are correct. | ✅ |
-| 4 | Large file transfer with resume | Transfers survive disconnects and resume from checkpoints. SHA-256 verified. | ⏳ Next |
-| 5 | Real-world robustness | No message loss across the PRD 20.2 test matrix. Acceptable battery and memory use. | Planned |
+| 4 | Large file transfer with resume | Transfers survive disconnects and resume from checkpoints. SHA-256 verified. | ✅ |
+| 5 | Real-world robustness | No message loss across the PRD 20.2 test matrix. Acceptable battery and memory use. | ⏳ Next |
 | 6 | Shippable Android release | Signed release build, Play Store declarations accurate | Planned |
 
 ---
