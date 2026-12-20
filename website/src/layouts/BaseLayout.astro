@@ -10,12 +10,12 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 const siteUrl = "https://pulse.zarasana.com";
 
 const {
-  title = "Pulse — Offline Bluetooth Chat & File Sharing App Without Internet (Android)",
-  description = "Pulse is a free, offline-first Bluetooth chat app and messaging app without internet, SIM cards, accounts, or servers. Chat and share files directly between nearby Android devices.",
+  title = "Pulse — Offline Bluetooth Chat App Without Internet",
+  description = "Chat and share files directly between nearby Android phones over Bluetooth & Wi-Fi. Zero internet, accounts, or servers.",
 } = Astro.props;
 
 const canonicalUrl = `${siteUrl}/`;
-const ogImageUrl = `${siteUrl}/images/hero-landscape.jpg`;
+const ogImageUrl = `${siteUrl}/images/og-cover.jpg`;
 
 const softwareJsonLd = {
   "@context": "https://schema.org",
@@ -98,6 +98,12 @@ const faqJsonLd = {
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonicalUrl} />
     <meta property="og:image" content={ogImageUrl} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Pulse offline Bluetooth and Wi-Fi chat app for Android showing the Radar discovery screen"
+    />
 
     <!-- Twitter Card -->
     <meta name="twitter:card" content="summary_large_image" />
