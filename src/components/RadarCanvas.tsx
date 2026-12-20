@@ -376,7 +376,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,
-    maxWidth: 96,
+    maxWidth: 110,
   },
   bubbleName: {
     fontSize: 11,

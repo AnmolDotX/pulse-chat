@@ -491,7 +491,10 @@ class NetworkingCoordinatorImpl {
       await this.transport.sendBytes(endpointId, serializeEnvelope(envelope));
     } catch (error) {
       const msg = error instanceof Error ? error.message : `Failed to send ${type}.`;
-      useDiscoveryStore.getState().setLastError(msg);
+      const friendly = toFriendlyNetworkError(msg);
+      if (friendly) {
+        useDiscoveryStore.getState().setLastError(friendly);
+      }
     }
   }
 
@@ -541,7 +544,10 @@ class NetworkingCoordinatorImpl {
       this.transport.acceptConnection(ev.endpointId).catch((error: unknown) => {
         const msg =
           error instanceof Error ? error.message : "Auto-accept failed.";
-        useDiscoveryStore.getState().setLastError(msg);
+        const friendly = toFriendlyNetworkError(msg);
+        if (friendly) {
+          useDiscoveryStore.getState().setLastError(friendly);
+        }
       });
       return;
     }
@@ -590,14 +596,15 @@ class NetworkingCoordinatorImpl {
   private handleConnectionResult(ev: ConnectionResultEvent): void {
     this.clearRequestTimeout(ev.endpointId);
     const connState = useConnectionStore.getState();
+    const wasOutgoing = connState.outgoingRequestEndpointId === ev.endpointId;
     connState.removePendingIncoming(ev.endpointId);
 
-    if (connState.outgoingRequestEndpointId === ev.endpointId) {
+    if (wasOutgoing) {
       connState.setOutgoingRequestEndpointId(null);
     }
 
     if (ev.status !== "CONNECTED") {
-      if (ev.status === "REJECTED") {
+      if (ev.status === "REJECTED" && wasOutgoing) {
         useDiscoveryStore
           .getState()
           .setLastError("Connection request was declined.");

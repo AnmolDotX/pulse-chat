@@ -136,8 +136,7 @@ export const UserRepository = {
   },
 
   async deletePeer(peerId: string): Promise<void> {
-    const db = await DatabaseManager.getDatabase();
-    await db.withTransactionAsync(async () => {
+    await DatabaseManager.runInTransaction(async (db) => {
       // Delete dependent records first to satisfy foreign_keys = ON.
       // file_chunks rows cascade automatically when their parent file is deleted.
       await db.runAsync(

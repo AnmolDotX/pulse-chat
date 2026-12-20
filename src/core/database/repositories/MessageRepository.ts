@@ -104,13 +104,12 @@ export const MessageRepository = {
     messageType?: "text" | "system";
     createdAt?: number;
   }): Promise<MessageRecord> {
-    const db = await DatabaseManager.getDatabase();
     const now = params.createdAt ?? Date.now();
     const messageType = params.messageType ?? "text";
 
     let insertedRecord: MessageRecord | null = null;
 
-    await db.withTransactionAsync(async () => {
+    await DatabaseManager.runInTransaction(async (db) => {
       const seqRow = await db.getFirstAsync<{ max_seq: number | null }>(
         "SELECT MAX(sender_sequence) as max_seq FROM messages WHERE conversation_id = ? AND sender_id = ?",
         [params.conversationId, params.senderId]
@@ -168,13 +167,12 @@ export const MessageRepository = {
     senderSequence: number;
     createdAt: number;
   }): Promise<{ inserted: boolean; record: MessageRecord }> {
-    const db = await DatabaseManager.getDatabase();
     const messageType = params.messageType ?? "text";
     const deliveredAt = Date.now();
 
     let result: { inserted: boolean; record: MessageRecord } | null = null;
 
-    await db.withTransactionAsync(async () => {
+    await DatabaseManager.runInTransaction(async (db) => {
       const existing = await db.getFirstAsync<MessageRow>(
         "SELECT * FROM messages WHERE id = ? LIMIT 1",
         [params.id]
@@ -267,10 +265,9 @@ export const MessageRepository = {
     selfId: string,
     readAt: number
   ): Promise<string[]> {
-    const db = await DatabaseManager.getDatabase();
     let messageIds: string[] = [];
 
-    await db.withTransactionAsync(async () => {
+    await DatabaseManager.runInTransaction(async (db) => {
       const rows = await db.getAllAsync<{ id: string }>(
         "SELECT id FROM messages WHERE conversation_id = ? AND recipient_id = ? AND status != 'READ'",
         [conversationId, selfId]
