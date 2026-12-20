@@ -99,14 +99,18 @@ Walkthrough: [03-stage-2-radar-alerts-handshake](../implementation-walkthrough/0
 
 ---
 
-## Stage 3: Offline 1-to-1 messaging and sync
+## Stage 3: Offline 1-to-1 messaging and sync ✅
 
-- [ ] `PulseEnvelope` schemas + Zod validation (`MESSAGE`, `MESSAGE_ACK`, `READ_RECEIPT`, `SYNC_REQUEST`, `SYNC_RESPONSE`)
-- [ ] `MessagingService` + `SyncCoordinator` (`OutboxProcessor`, `InboxProcessor`, `AcknowledgementHandler`)
-- [ ] Monotonic `sender_sequence` + transactional SQLite deduplication
-- [ ] **Chats list** (`src/app/(tabs)/chats.tsx`) with search, unread badges, and in-range dot
-- [ ] **Chat thread** (`src/app/chat/[id].tsx`) with `FlashList`, delivery ticks (`PENDING` / `DELIVERED` / `READ` / `FAILED`), and reconnect sync
-- [ ] Docs: Stage 3 walkthrough + LLD
+- [x] `PulseEnvelope` schemas + Zod validation (`MESSAGE`, `MESSAGE_ACK`, `READ_RECEIPT`, `SYNC_REQUEST`, `SYNC_RESPONSE`)
+- [x] `MessagingService` + `SyncCoordinator` (outbox flush, delta sync, commit-before-ACK, chunked responses under 32 KB)
+- [x] Monotonic `sender_sequence` + transactional SQLite deduplication (`INSERT OR IGNORE`)
+- [x] **Chats list** (`src/app/(tabs)/chats.tsx`) with search, unread badges, delivery ticks, and in-range dot
+- [x] **Chat thread** (`src/app/chat/[id].tsx`) with `FlashList`, delivery ticks (`PENDING` / `DELIVERED` / `READ` / `FAILED`), offline banner, long-press delete, and reconnect sync
+- [x] Resilient reconnect recovery (`8011`/`8012` stale-endpoint purge + `restartDiscovery()`, `8003` re-HELLO, trusted-peer auto-accept)
+- [x] Parallel polish: Pulse halftone logo, borderless tonal UI (light & dark), floating nav bottom spacing, radial-spoke Radar, and live Astro website (`https://pulse.zarasana.com`)
+- [x] Docs: Stage 3 walkthrough + LLD
+
+Walkthrough: [04-stage-3-messaging-sync](../implementation-walkthrough/04-stage-3-messaging-sync.mdx) · LLD: [stage-3-messaging-sync](../system-design/lld/stage-3-messaging-sync.mdx)
 
 ---
 
@@ -131,5 +135,6 @@ Walkthrough: [03-stage-2-radar-alerts-handshake](../implementation-walkthrough/0
 
 ## Stage 6: Release readiness
 
-- [ ] App icon, splash screen, crash handling, release signing, Play Store data safety declarations
+- [x] App icon, adaptive icon, and splash screen (`assets/logo/pulse-chat-logo-tech.webp` → `app.json`)
+- [ ] Crash handling, release signing, Play Store data safety declarations
 - [ ] Docs: release checklist

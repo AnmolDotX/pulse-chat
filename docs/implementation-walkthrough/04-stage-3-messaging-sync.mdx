@@ -1,0 +1,60 @@
+---
+title: "Stage 3: Offline 1-to-1 Messaging, Sync & Brand Polish"
+description: File-by-file walkthrough of Stage 3 offline chat, reconnect recovery, borderless tonal UI, Pulse branding, and the live Astro website.
+---
+
+# Stage 3: Offline 1-to-1 Messaging, Sync & Brand Polish
+
+Stage 3 turned Pulse's verified Nearby link into a durable, **local-first offline messaging app**. In parallel, we locked in the **Pulse halftone logo**, adopted a **borderless tonal design philosophy**, refined the **Radar animation**, and launched the standalone companion website at `https://pulse.zarasana.com`.
+
+---
+
+## 1. What we built (file by file)
+
+### Protocol, persistence & sync
+1. **`src/core/networking/protocol/messages.ts`** — Added Zod v4 schemas for `MESSAGE`, `MESSAGE_ACK`, `READ_RECEIPT`, `SYNC_REQUEST`, and `SYNC_RESPONSE`, kept under the 32 KB UTF-8 Nearby control ceiling.
+2. **`src/core/database/repositories/MessageRepository.ts`** — Implemented the full transactional repository: deterministic `conversation_id`, monotonic per-sender `sender_sequence`, idempotent `INSERT OR IGNORE` inbox writes, delivery/read updates, outbox/delta queries, conversation summaries, and single-message delete.
+3. **`src/core/state/chatStore.ts`** — Lightweight Zustand projection (`conversations`, `messagesByPeer`, `activePeerId`, `unreadTotal`) hydrated strictly from SQLite.
+4. **`src/core/sync/SyncCoordinator.ts`** — Listens to `NetworkingCoordinator.onPeerSessionReady` and `onApplicationEnvelope`. Flushes pending outbox rows, requests missed deltas (`SYNC_REQUEST`), responds with chunked `SYNC_RESPONSE` batches under 32 KB, sends `MESSAGE_ACK` only after SQLite commit, and updates `READ` receipts.
+5. **`src/core/sync/MessagingService.ts`** — High-level UI entry point (`sendTextMessage`, `markConversationRead`, `deleteMessage`) keeping SQLite as the single source of truth before transmitting.
+6. **`src/core/networking/NetworkingCoordinator.ts`** — Added `sendEnvelopeToPeer`, `onPeerSessionReady`, `restartDiscovery()`, `8003`/`8011`/`8012` recovery, stale `endpointId` cleanup on disconnect, and seamless auto-accept for already-trusted peers.
+
+### Messaging UI
+7. **`src/app/(tabs)/chats.tsx`** — Searchable conversation list with latest-message preview, relative timestamp, delivery ticks (`PENDING` / `DELIVERED` / `READ` / `FAILED`), live green in-range dot, and unread badge.
+8. **`src/app/chat/[id].tsx`** — `FlashList` message thread with outgoing/incoming tonal bubbles, three-state delivery ticks, offline queue banner + inline **Connect** button, long-press delete, and automatic mark-read on focus.
+9. **`src/components/FloatingTabBar.tsx`** — Wired live `unreadTotal` badge onto the Chats icon.
+10. **`src/app/_layout.tsx`** — Starts `SyncCoordinator.start()` at bootstrap and registers the `chat/[id]` route.
+
+---
+
+## 2. Bugs hit on physical devices & how we fixed them
+
+### Bug A: `Maximum update depth exceeded` opening a chat thread
+- **Symptom:** Opening a new chat crashed inside `FlashList` v2 (`ViewHolderCollection.commitLayout` → `setRenderId`).
+- **Root cause:** The Zustand selector in `src/app/chat/[id].tsx` wrote `s.messagesByPeer[id] ?? []`. Every render returned a brand-new `[]` reference, causing `useSyncExternalStore` to treat the snapshot as changed and loop `FlashList` infinitely.
+- **Fix:** Extracted module-level stable constants `EMPTY_MESSAGES: MessageRecord[] = []` and `keyExtractor = (item: MessageRecord) => item.id`.
+
+### Bug B: `Reconnect Failed` after closing & reopening the app
+- **Symptom:** After chatting successfully, force-closing and reopening both phones showed the peer as **"In range"**, yet tapping **Connect** threw **Reconnect Failed**.
+- **Root cause:** Google Nearby Connections invalidates ephemeral `endpointId` strings on restart. Previously, `handlePayloadReceived` populated `inRangePeerEndpoints`, and `handleDisconnected` never cleared it — leaving stale addresses that failed with `8011` (`STATUS_ENDPOINT_UNKNOWN`).
+- **Fix:** Only `onEndpointFound` writes to `inRangePeerEndpoints`; `handleDisconnected` purges dead endpoints; `requestConnection` recovers from `8003` (re-sends `HELLO`) and `8011`/`8012` (purges stale endpoint and restarts discovery); already-trusted peers auto-accept seamlessly while TOFU verification remains active; `chat/[id].tsx` displays the real error message.
+
+---
+
+## 3. Brand, UI/UX & website milestones shipped alongside Stage 3
+
+- **Pulse halftone logo everywhere:** Generated clean, centered assets from `assets/logo/pulse-chat-logo-tech.webp` (cropping centered 86% to preserve the full outer dot ring). Updated `app.json` (`name: "Pulse"`, `#E9EAE4` adaptive icon & splash screen), added the logo to both onboarding screens (`(onboarding)/index.tsx` and `(onboarding)/permissions.tsx` — also upgraded to `useTheme()`), and applied it to the website navbar, footer, favicon, and OG preview card.
+- **Borderless tonal design system:** Removed **all** UI borders across every screen and component (retaining only the radar geometry rings in `RadarCanvas.tsx`). Refined cream/green surface steps in `src/theme/colors.ts` for both light (`#F4F2EC` / `#FCFBF8` / `#EAE6DC`) and dark (`#0B100D` / `#141D18` / `#1D2922`) modes.
+- **Floating nav bar spacing:** Raised `FloatingTabBar.tsx` to `bottom: Math.max(insets.bottom + 8, 16)` and re-tuned bottom clearances on `ConnectedDevicesSheet.tsx`, `chats.tsx`, `transfers.tsx`, and `profile.tsx`.
+- **Radar visual polish:** Replaced inner static rings and the rotating sweep line with 4 subtle radial diameter spokes inside the outer boundary circle so the outward-expanding pulse rings are the sole moving element.
+- **Companion website (`https://pulse.zarasana.com`):** Refactored into modular Astro 5 + React 19 SSG on Vercel with folder-only redeploys (`website/vercel.json` `ignoreCommand`), Sharp AVIF/WebP responsive `<Picture>` pipeline, zero-`motion` CSS grid accordions (`1.77 kB` / `0.88 kB` gzip), non-render-blocking Google Fonts, a `1200×630` branded OG card with the real Android Radar preview, and verified Google Rich Results (`SoftwareApplication`).
+
+---
+
+## 4. Interview talking points
+
+- **Why write to SQLite before sending?** Local-first guarantees zero data loss on sudden drops. If the radio fails mid-send, the message stays durably queued as `PENDING` and drains automatically when `onPeerSessionReady` fires.
+- **How do you prevent duplicate messages without a central server?** Deterministic `conversation_id` (`[a, b].sort().join("::")`), client-generated UUID primary keys with `INSERT OR IGNORE`, and per-sender monotonic `sender_sequence` numbers for delta sync.
+- **Why was `?? []` inside a Zustand selector fatal with FlashList v2?** `useSyncExternalStore` compares selector results with `Object.is`. Returning a fresh array literal every render always fails equality, triggering an infinite render/layout loop.
+- **How do you handle ephemeral transport IDs in P2P apps?** Never persist or trust `endpointId` across restarts. Store durable peer identity by UUID + pinned public key (TOFU), treat `endpointId` as volatile discovery state, purge it on disconnect, and auto-recover from `8011`/`8003` errors.
+- **Why remove UI borders in favor of tonal surfaces?** Layered luminance shifts (warm cream in light mode, deep forest green in dark mode) establish clearer visual hierarchy with less visual noise across both themes and eliminate hairline aliasing on varied Android DPIs.

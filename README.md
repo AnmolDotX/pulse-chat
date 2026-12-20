@@ -1,7 +1,8 @@
 # Pulse 📡
 
 > **Offline-First Peer-to-Peer Messaging & File Sharing**  
-> *No internet. No accounts. No servers. Just nearby devices communicating directly.*
+> *No internet. No accounts. No servers. Just nearby devices communicating directly.*  
+> 🌐 **Website:** [https://pulse.zarasana.com](https://pulse.zarasana.com)
 
 ---
 

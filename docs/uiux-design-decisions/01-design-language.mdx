@@ -46,30 +46,41 @@ The defining element is a **split, floating bottom bar**:
 
 ---
 
-## 3. Color
+## 3. Color & borderless tonal surfaces
+
+Pulse uses a **zero-border tonal design philosophy** across both light and dark modes. Rather than wrapping cards, inputs, pills, and avatars in hairlines, hierarchy is expressed purely through subtle luminance shifts of warm cream (light) and deep forest green (dark), paired with soft elevation on floating elements.
+
+*(The only stroked lines in the app are the geometric radar boundary circle and outward pulse rings in `RadarCanvas.tsx`.)*
 
 | Token | Light | Dark | Usage |
 | --- | --- | --- | --- |
-| `accent` | Deep green (around `#0B5D3B`) | Brighter green (around `#22C55E`) | Active Radar pill, primary buttons, "connected" text |
-| `background` | Warm off-white (around `#F7F6F2`) | Near-black (around `#0B0F0D`) | Screen background |
-| `surface` | `#FFFFFF` | around `#141A17` | Cards, pills, sheets |
-| `border` | around `#E7E5DF` | around `#232B27` | Hairlines |
-| `textPrimary` | around `#111111` | around `#F5F5F4` | Titles |
-| `textSecondary` | around `#6B6B6B` | around `#A3A3A3` | Previews, timestamps |
-| `success` / `inRange` | Green dot | Green dot | Peer currently in range |
-| `danger` | Red | Red | Decline, Forget, Disconnect |
+| `background` | `#F4F2EC` | `#0B100D` | Screen canvas |
+| `surface` | `#FCFBF8` | `#141D18` | Cards, pills, sheets, peer chat bubbles |
+| `surfaceMuted` | `#EAE6DC` | `#1D2922` | Inputs, search bars, recessed chips, dividers |
+| `accent` | `#0E5A3A` | `#22C55E` | Active Radar pill, primary buttons, own bubbles |
+| `accentSoft` | `#DFECE4` | `#152E1F` | Selected tabs, avatars, active badges, reconnect chips |
+| `accentText` | `#FFFFFF` | `#062111` | Text/icons on `accent` |
+| `textPrimary` | `#111613` | `#F5F7F5` | Titles and body copy |
+| `textSecondary` | `#5E6862` | `#A3B0A8` | Previews, timestamps, subtitles |
+| `textMuted` | `#8B948E` | `#6F7D75` | Captions, placeholders, offline dots |
+| `success` / `inRange` | `#16A34A` | `#22C55E` | Connected / in-range status dot |
+| `warning` | `#D97706` | `#F59E0B` | Radio-off banners |
+| `danger` | `#DC2626` | `#EF4444` | Decline, Forget, Disconnect, key mismatch |
 
-The **Radar screen is dark** in both themes (PRD 7.2: "full-screen dark interface"), so the pulsing rings read clearly.
+Exact values live in `src/theme/colors.ts` and switch live via `useTheme()` (`System / Light / Dark` in Profile).
 
-Exact values will be finalized in `src/theme/` during Stage 2. This table records the **intent**.
+### Branding & Radar visual cues
+- **Logo:** Halftone dot chat-pulse mark (`assets/logo/pulse-chat-logo-tech.webp` → `assets/logo/pulse-logo-clean.png`) used for the Android launcher/adaptive icon, splash screen (`#E9EAE4`), onboarding headers, and the companion website (`https://pulse.zarasana.com`).
+- **Radar:** Outer boundary circle with 4 subtle radial diameter spokes (`0°`, `45°`, `90°`, `135°`); outward-expanding `PulsingRing` circles are the sole moving element (no inner static rings or rotating sweep line).
+- **Floating nav clearance:** `FloatingTabBar` sits at `bottom: Math.max(insets.bottom + 8, 16)` with matching bottom padding on `ConnectedDevicesSheet` (`+72`) and scrollable tabs (`+78`).
 
 ---
 
 ## 4. Typography and shape
 
 - Large bold screen titles ("Messages", "Profile", "Alerts"), with compact secondary text.
-- Rounded everywhere: pills fully rounded, cards around 16–20 dp radius, avatars circular.
-- Soft elevation (subtle shadow on Android), no hard borders.
+- Rounded everywhere: pills fully rounded, cards around 16–24 dp radius, avatars circular.
+- **Borderless by default:** soft tonal elevation and surface contrast, zero UI hairlines.
 
 ---
 
@@ -77,7 +88,7 @@ Exact values will be finalized in `src/theme/` during Stage 2. This table record
 
 | Element | Motion |
 | --- | --- |
-| Radar rings | Continuous slow pulse and rotation (Reanimated worklets, never JS intervals) |
+| Radar rings | Outward-expanding concentric pulse over subtle static radial spokes (Reanimated worklets, never JS intervals) |
 | Peer bubbles | Spring in on discover, fade and shrink on lost |
 | Connection request | Haptic feedback + badge bump on the bell |
 | Tab switch | Capsule slides to the active item |

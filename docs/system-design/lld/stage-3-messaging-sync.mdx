@@ -1,0 +1,108 @@
+---
+title: "Stage 3 LLD: Offline Messaging, Sync & Resilient Reconnect"
+description: Protocol envelopes, deterministic conversation IDs, transactional SQLite outbox/inbox, delta sync, and stale-endpoint reconnect recovery.
+---
+
+# Stage 3 LLD: Offline Messaging, Sync & Resilient Reconnect
+
+Stage 3 implements reliable **1-to-1 offline messaging** using zero native Kotlin changes. All durable state lives in SQLite, while `SyncCoordinator` and `NetworkingCoordinator` handle store-and-forward delivery, idempotency, read receipts, and reconnect catch-up over the Stage 2 transport layer.
+
+---
+
+## 1. Protocol envelopes (`src/core/networking/protocol/messages.ts`)
+
+Every messaging control frame wraps inside the versioned `PulseEnvelope` (v1) validated by Zod v4 and constrained to the 32 KB UTF-8 Nearby control ceiling (`MAX_CONTROL_PAYLOAD_BYTES`).
+
+| Message Type | Direction | Key Fields | Purpose |
+| --- | --- | --- | --- |
+| `MESSAGE` | Sender → Receiver | `id`, `conversationId`, `senderSequence`, `content`, `createdAt` | Delivers a single text message |
+| `MESSAGE_ACK` | Receiver → Sender | `messageId`, `conversationId`, `deliveredAt` | Confirms **SQLite commit** on receiver |
+| `READ_RECEIPT` | Receiver → Sender | `conversationId`, `messageIds` | Marks messages `READ` on sender |
+| `SYNC_REQUEST` | Peer A → Peer B | `conversationId`, `lastKnownSequence` | Requests missed messages after a disconnect |
+| `SYNC_RESPONSE` | Peer B → Peer A | `conversationId`, `messages` | Sends missed messages chunked under 32 KB |
+
+---
+
+## 2. Deterministic ordering & idempotency (`MessageRepository.ts`)
+
+### Conversation ID
+Both devices independently compute the exact same conversation key regardless of who initiated the chat:
+
+```ts
+getConversationId(userA: string, userB: string): string {
+  return [userA, userB].sort().join("::");
+}
+```
+
+### Monotonic `sender_sequence`
+- Every outgoing message allocates `max(sender_sequence) + 1` for that `(conversation_id, sender_id)` pair inside SQLite.
+- On reconnect, each peer exchanges `lastKnownSequence` (the highest `sender_sequence` it has committed from the other peer).
+- The responder queries `getMessagesAfterSequence(conversationId, selfId, lastKnownSequence)` and returns only the missing delta.
+
+### Idempotent inbox writes
+`insertIncomingMessageIdempotent(...)` uses `INSERT OR IGNORE` keyed on the message UUID `id`. Duplicate deliveries (from outbox retry racing with `SYNC_RESPONSE`) are safely ignored while still returning an ACK so the sender clears `PENDING`.
+
+### Core repository methods
+- `getConversationId`, `getMaxSequenceForSender`
+- `insertOutgoingMessage`, `insertIncomingMessageIdempotent`
+- `markDelivered`, `markRead`, `markIncomingConversationRead`
+- `getConversationMessages`, `getPendingOutboxForRecipient`, `getMessagesAfterSequence`
+- `getConversationSummaries`, `deleteMessage`
+
+---
+
+## 3. Sync & delivery state machine
+
+```mermaid
+sequenceDiagram
+    participant UI as ChatThreadScreen
+    participant MS as MessagingService
+    participant DB as SQLite
+    participant SC as SyncCoordinator
+    participant NC as NetworkingCoordinator
+    participant Peer as Remote Peer
+
+    UI->>MS: sendTextMessage(peerId, text)
+    MS->>DB: insertOutgoingMessage (status = PENDING)
+    DB-->>MS: committed row (seq = N)
+    MS->>SC: trySendImmediate(peerId, msg)
+    alt Peer session ready
+        SC->>NC: sendEnvelopeToPeer(MESSAGE)
+        NC->>Peer: bytes payload
+        Peer->>Peer: SQLite INSERT OR IGNORE (commit first)
+        Peer-->>NC: MESSAGE_ACK
+        NC-->>SC: onApplicationEnvelope(MESSAGE_ACK)
+        SC->>DB: markDelivered(messageId)
+    else Peer offline
+        Note over DB: Remains PENDING in outbox
+    end
+
+    Note over NC,Peer: Later — peers come back in range & complete HELLO
+    NC-->>SC: onPeerSessionReady(peerId)
+    SC->>DB: getPendingOutboxForRecipient(peerId)
+    SC->>Peer: flush PENDING messages
+    SC->>Peer: SYNC_REQUEST (lastKnownSequence)
+    Peer-->>SC: SYNC_RESPONSE (chunked under 32 KB)
+    SC->>DB: insertIncomingMessageIdempotent
+    Peer-->>SC: READ_RECEIPT (when thread focused)
+    SC->>DB: markRead(messageIds)
+```
+
+### Delivery state invariants
+1. **Commit before transmit:** Outgoing messages are always written to SQLite as `PENDING` before touching the network.
+2. **ACK after commit:** `MESSAGE_ACK` is emitted strictly *after* the receiver commits the row to SQLite.
+3. **Chunked catch-up:** `SYNC_RESPONSE` splits missed messages into batches that stay safely below the 32 KB control payload limit.
+4. **Single source of truth:** `useChatStore` is a thin reactive projection hydrated strictly from `MessageRepository`.
+
+---
+
+## 4. Resilient reconnect (`NetworkingCoordinator.ts`)
+
+Google Nearby Connections assigns ephemeral `endpointId` values that invalidate when an app restarts or drops out of range. Stage 3 hardens reconnects with four rules:
+
+1. **Discovery owns `inRangePeerEndpoints`:** Removed `setPeerInRange` from `handlePayloadReceived` (`HELLO`/`HELLO_ACK`) so only active `onEndpointFound` events mark a peer as connectable.
+2. **Cleanup on disconnect:** `handleDisconnected` deletes the dropped `endpointId` from both `inRangePeerEndpoints` and `nearbyStrangers`, preventing stale **"In range"** chips.
+3. **Targeted error recovery:**
+   - `8003` (`STATUS_ALREADY_CONNECTED`): re-attaches the active session and re-sends `HELLO` instead of throwing.
+   - `8011` / `8012` (`STATUS_ENDPOINT_UNKNOWN` / `IO_ERROR`): purges the stale endpoint, restarts discovery via `restartDiscovery()`, and surfaces a clear retry message.
+4. **Seamless trusted-peer auto-accept:** When `onConnectionInitiated` fires for an already-trusted peer matched from SQLite, the receiver auto-accepts without prompting in Alerts. TOFU public-key verification still runs during `HELLO`/`HELLO_ACK`. Unconnected strangers continue to go to the Alerts panel with the 45s timeout.
