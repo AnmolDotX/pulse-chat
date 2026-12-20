@@ -6,7 +6,7 @@ import { useTheme } from "@/theme/useTheme";
 export default function TransfersPlaceholderScreen() {
   const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
-  const bottomPadding = Math.max(insets.bottom, 12) + 84;
+  const bottomPadding = Math.max(insets.bottom + 8, 16) + 78;
 
   return (
     <SafeAreaView
@@ -19,10 +19,7 @@ export default function TransfersPlaceholderScreen() {
           Transfers
         </Text>
         <View
-          style={[
-            styles.card,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
+          style={[styles.card, { backgroundColor: colors.surface }]}
         >
           <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
             No file transfers yet
@@ -44,7 +41,6 @@ const styles = StyleSheet.create({
   card: {
     borderRadius: 20,
     padding: 20,
-    borderWidth: 1,
     gap: 6,
   },
   cardTitle: { fontSize: 16, fontWeight: "700" },

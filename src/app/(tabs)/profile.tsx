@@ -91,7 +91,7 @@ export default function ProfileScreen() {
   const fingerprint = IdentityService.formatPublicKeyFingerprint(
     profile?.publicKey ?? ""
   );
-  const bottomPadding = Math.max(insets.bottom, 12) + 84;
+  const bottomPadding = Math.max(insets.bottom + 8, 16) + 78;
 
   return (
     <SafeAreaView
@@ -108,19 +108,13 @@ export default function ProfileScreen() {
         <Text style={[styles.title, { color: colors.textPrimary }]}>Profile</Text>
 
         <View
-          style={[
-            styles.heroCard,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
+          style={[styles.heroCard, { backgroundColor: colors.surface }]}
         >
           <View style={styles.heroTop}>
             <View
               style={[
                 styles.avatarCircle,
-                {
-                  backgroundColor: colors.accentSoft,
-                  borderColor: colors.accent,
-                },
+                { backgroundColor: colors.accentSoft },
               ]}
             >
               <Text style={styles.avatarEmoji}>
@@ -159,8 +153,7 @@ export default function ProfileScreen() {
                 style={[
                   styles.input,
                   {
-                    backgroundColor: colors.background,
-                    borderColor: colors.border,
+                    backgroundColor: colors.surfaceMuted,
                     color: colors.textPrimary,
                   },
                 ]}
@@ -191,8 +184,7 @@ export default function ProfileScreen() {
                         {
                           backgroundColor: selected
                             ? colors.accentSoft
-                            : colors.background,
-                          borderColor: selected ? colors.accent : "transparent",
+                            : colors.surfaceMuted,
                         },
                       ]}
                     >
@@ -242,10 +234,7 @@ export default function ProfileScreen() {
 
         {/* Appearance / Theme Switcher */}
         <View
-          style={[
-            styles.card,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
+          style={[styles.card, { backgroundColor: colors.surface }]}
         >
           <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
             Appearance
@@ -253,10 +242,7 @@ export default function ProfileScreen() {
           <View
             style={[
               styles.segmentedTrack,
-              {
-                backgroundColor: colors.surfaceMuted,
-                borderColor: colors.border,
-              },
+              { backgroundColor: colors.surfaceMuted },
             ]}
           >
             {THEME_OPTIONS.map((option) => {
@@ -289,10 +275,7 @@ export default function ProfileScreen() {
         </View>
 
         <View
-          style={[
-            styles.card,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
+          style={[styles.card, { backgroundColor: colors.surface }]}
         >
           <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
             Cryptographic Identity
@@ -308,7 +291,9 @@ export default function ProfileScreen() {
               {profile?.id ?? "—"}
             </Text>
           </View>
-          <View style={[styles.divider, { backgroundColor: colors.border }]} />
+          <View
+            style={[styles.divider, { backgroundColor: colors.surfaceMuted }]}
+          />
           <View style={styles.kvRow}>
             <Text style={[styles.kvLabel, { color: colors.textMuted }]}>
               Public Key Fingerprint (EC P-256)
@@ -327,10 +312,7 @@ export default function ProfileScreen() {
         </View>
 
         <View
-          style={[
-            styles.card,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
+          style={[styles.card, { backgroundColor: colors.surface }]}
         >
           <View style={styles.sectionHeader}>
             <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
@@ -383,7 +365,6 @@ const styles = StyleSheet.create({
   heroCard: {
     borderRadius: 24,
     padding: 18,
-    borderWidth: 1,
     gap: 16,
   },
   heroTop: { flexDirection: "row", alignItems: "center", gap: 14 },
@@ -393,7 +374,6 @@ const styles = StyleSheet.create({
     borderRadius: 30,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 2,
   },
   avatarEmoji: { fontSize: 28 },
   heroMeta: { flex: 1, gap: 2 },
@@ -408,7 +388,6 @@ const styles = StyleSheet.create({
   editSection: { gap: 12 },
   input: {
     borderRadius: 12,
-    borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 11,
     fontSize: 15,
@@ -421,7 +400,6 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 1.5,
   },
   avatarOptionEmoji: { fontSize: 20 },
   editActions: { flexDirection: "row", gap: 10 },
@@ -448,7 +426,6 @@ const styles = StyleSheet.create({
   segmentedTrack: {
     flexDirection: "row",
     borderRadius: 999,
-    borderWidth: 1,
     padding: 4,
     gap: 4,
   },
@@ -465,7 +442,6 @@ const styles = StyleSheet.create({
   card: {
     borderRadius: 20,
     padding: 18,
-    borderWidth: 1,
     gap: 10,
   },
   sectionHeader: {

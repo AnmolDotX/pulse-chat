@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -11,6 +12,7 @@ import {
   View,
 } from "react-native";
 import { Redirect, useRouter } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
   CURATED_AVATARS,
@@ -18,12 +20,13 @@ import {
   IdentityService,
 } from "@/core/security/IdentityService";
 import { useAppStore } from "@/core/state/appStore";
-import { Colors } from "@/theme/colors";
+import { useTheme } from "@/theme/useTheme";
 
-const theme = Colors.light;
+const PULSE_LOGO = require("../../../assets/logo/pulse-logo-clean.png");
 
 export default function OnboardingProfileScreen() {
   const router = useRouter();
+  const { colors, isDark } = useTheme();
   const existingProfile = useAppStore((s) => s.profile);
   const setProfile = useAppStore((s) => s.setProfile);
 
@@ -38,7 +41,8 @@ export default function OnboardingProfileScreen() {
   }
 
   const trimmedLength = displayName.trim().length;
-  const canContinue = trimmedLength >= 1 && trimmedLength <= DISPLAY_NAME_MAX_LENGTH && !isSaving;
+  const canContinue =
+    trimmedLength >= 1 && trimmedLength <= DISPLAY_NAME_MAX_LENGTH && !isSaving;
 
   const handleCreateProfile = async () => {
     const validation = IdentityService.validateProfileInput({
@@ -72,7 +76,10 @@ export default function OnboardingProfileScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView
+      style={[styles.safeArea, { backgroundColor: colors.background }]}
+    >
+      <StatusBar style={isDark ? "light" : "dark"} />
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -82,62 +89,115 @@ export default function OnboardingProfileScreen() {
           keyboardShouldPersistTaps="handled"
         >
           <View style={styles.header}>
-            <View style={styles.eyebrowPill}>
-              <View style={styles.eyebrowDot} />
-              <Text style={styles.eyebrowText}>OFFLINE · PEER-TO-PEER</Text>
+            <View style={styles.brandRow}>
+              <Image source={PULSE_LOGO} style={styles.brandLogo} />
+              <View
+                style={[
+                  styles.eyebrowPill,
+                  { backgroundColor: colors.accentSoft },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.eyebrowDot,
+                    { backgroundColor: colors.accent },
+                  ]}
+                />
+                <Text style={[styles.eyebrowText, { color: colors.accent }]}>
+                  OFFLINE · PEER-TO-PEER
+                </Text>
+              </View>
             </View>
-            <Text style={styles.title}>Create your{"\n"}local identity.</Text>
-            <Text style={styles.subtitle}>
-              No phone number, no email, no servers. Your profile and cryptographic
-              key stay strictly on this device.
+            <Text style={[styles.title, { color: colors.textPrimary }]}>
+              Create your{"\n"}local identity.
+            </Text>
+            <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+              No phone number, no email, no servers. Your profile and
+              cryptographic key stay strictly on this device.
             </Text>
           </View>
 
-          <View style={styles.card}>
+          <View style={[styles.card, { backgroundColor: colors.surface }]}>
             <View style={styles.avatarPreviewRow}>
-              <View style={styles.avatarCircle}>
+              <View
+                style={[
+                  styles.avatarCircle,
+                  { backgroundColor: colors.accentSoft },
+                ]}
+              >
                 <Text style={styles.avatarCircleEmoji}>{selectedAvatar}</Text>
               </View>
               <View style={styles.avatarPreviewMeta}>
-                <Text style={styles.previewName} numberOfLines={1}>
+                <Text
+                  style={[styles.previewName, { color: colors.textPrimary }]}
+                  numberOfLines={1}
+                >
                   {displayName.trim() ? displayName.trim() : "Your name"}
                 </Text>
-                <Text style={styles.previewHint}>Visible to nearby Pulse peers</Text>
+                <Text
+                  style={[styles.previewHint, { color: colors.textSecondary }]}
+                >
+                  Visible to nearby Pulse peers
+                </Text>
               </View>
             </View>
 
             <View style={styles.fieldGroup}>
               <View style={styles.labelRow}>
-                <Text style={styles.label}>Display name</Text>
+                <Text style={[styles.label, { color: colors.textPrimary }]}>
+                  Display name
+                </Text>
                 <Text
                   style={[
                     styles.charCount,
-                    trimmedLength > DISPLAY_NAME_MAX_LENGTH ? styles.charCountOver : null,
+                    {
+                      color:
+                        trimmedLength > DISPLAY_NAME_MAX_LENGTH
+                          ? colors.danger
+                          : colors.textMuted,
+                    },
+                    trimmedLength > DISPLAY_NAME_MAX_LENGTH
+                      ? styles.charCountOver
+                      : null,
                   ]}
                 >
                   {trimmedLength}/{DISPLAY_NAME_MAX_LENGTH}
                 </Text>
               </View>
               <TextInput
-                style={[styles.input, error ? styles.inputError : null]}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: error
+                      ? colors.dangerSoft
+                      : colors.surfaceMuted,
+                    color: colors.textPrimary,
+                  },
+                ]}
                 value={displayName}
                 onChangeText={(text) => {
                   setDisplayName(text);
                   if (error) setError(null);
                 }}
                 placeholder="e.g. Anmol"
-                placeholderTextColor={theme.textMuted}
+                placeholderTextColor={colors.textMuted}
                 maxLength={DISPLAY_NAME_MAX_LENGTH + 5}
                 autoCapitalize="words"
                 autoCorrect={false}
                 returnKeyType="done"
                 onSubmitEditing={() => void handleCreateProfile()}
               />
-              {error ? <Text style={styles.errorText}>{error}</Text> : null}
+              {error ? (
+                <Text style={[styles.errorText, { color: colors.danger }]}>
+                  {error}
+                </Text>
+              ) : null}
             </View>
 
             <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Choose an avatar</Text>
+              <Text style={[styles.label, { color: colors.textPrimary }]}>
+                Choose an avatar
+              </Text>
               <View style={styles.avatarGrid}>
                 {CURATED_AVATARS.map((emoji) => {
                   const isSelected = emoji === selectedAvatar;
@@ -147,7 +207,11 @@ export default function OnboardingProfileScreen() {
                       onPress={() => setSelectedAvatar(emoji)}
                       style={({ pressed }) => [
                         styles.avatarOption,
-                        isSelected ? styles.avatarOptionSelected : null,
+                        {
+                          backgroundColor: isSelected
+                            ? colors.accentSoft
+                            : colors.surfaceMuted,
+                        },
                         pressed ? styles.pressed : null,
                       ]}
                     >
@@ -160,23 +224,33 @@ export default function OnboardingProfileScreen() {
           </View>
         </ScrollView>
 
-        <View style={styles.footer}>
+        <View
+          style={[styles.footer, { backgroundColor: colors.background }]}
+        >
           <Pressable
             onPress={() => void handleCreateProfile()}
             disabled={!canContinue}
             style={({ pressed }) => [
               styles.primaryButton,
+              { backgroundColor: colors.accent },
               !canContinue ? styles.primaryButtonDisabled : null,
               pressed && canContinue ? styles.pressed : null,
             ]}
           >
             {isSaving ? (
-              <ActivityIndicator color={theme.accentText} />
+              <ActivityIndicator color={colors.accentText} />
             ) : (
-              <Text style={styles.primaryButtonText}>Continue</Text>
+              <Text
+                style={[
+                  styles.primaryButtonText,
+                  { color: colors.accentText },
+                ]}
+              >
+                Continue
+              </Text>
             )}
           </Pressable>
-          <Text style={styles.footerNote}>
+          <Text style={[styles.footerNote, { color: colors.textMuted }]}>
             Generates a device UUID + hardware-backed Android Keystore keypair.
           </Text>
         </View>
@@ -188,7 +262,6 @@ export default function OnboardingProfileScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: theme.background,
   },
   flex: {
     flex: 1,
@@ -202,12 +275,20 @@ const styles = StyleSheet.create({
   header: {
     gap: 12,
   },
+  brandRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  brandLogo: {
+    width: 52,
+    height: 52,
+    borderRadius: 14,
+  },
   eyebrowPill: {
-    alignSelf: "flex-start",
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    backgroundColor: theme.accentSoft,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,
@@ -216,33 +297,26 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: theme.accent,
   },
   eyebrowText: {
     fontSize: 11,
     fontWeight: "700",
     letterSpacing: 0.9,
-    color: theme.accent,
   },
   title: {
     fontSize: 34,
     lineHeight: 40,
     fontWeight: "800",
     letterSpacing: -0.8,
-    color: theme.textPrimary,
   },
   subtitle: {
     fontSize: 15,
     lineHeight: 22,
-    color: theme.textSecondary,
   },
   card: {
-    backgroundColor: theme.surface,
     borderRadius: 24,
     padding: 20,
     gap: 20,
-    borderWidth: 1,
-    borderColor: theme.border,
   },
   avatarPreviewRow: {
     flexDirection: "row",
@@ -253,11 +327,8 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: theme.accentSoft,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 2,
-    borderColor: theme.accent,
   },
   avatarCircleEmoji: {
     fontSize: 30,
@@ -269,11 +340,9 @@ const styles = StyleSheet.create({
   previewName: {
     fontSize: 19,
     fontWeight: "700",
-    color: theme.textPrimary,
   },
   previewHint: {
     fontSize: 13,
-    color: theme.textSecondary,
   },
   fieldGroup: {
     gap: 8,
@@ -286,33 +355,22 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 13,
     fontWeight: "600",
-    color: theme.textPrimary,
   },
   charCount: {
     fontSize: 12,
-    color: theme.textMuted,
     fontVariant: ["tabular-nums"],
   },
   charCountOver: {
-    color: theme.danger,
     fontWeight: "700",
   },
   input: {
-    backgroundColor: theme.background,
     borderRadius: 14,
-    borderWidth: 1,
-    borderColor: theme.border,
     paddingHorizontal: 14,
     paddingVertical: 13,
     fontSize: 16,
-    color: theme.textPrimary,
-  },
-  inputError: {
-    borderColor: theme.danger,
   },
   errorText: {
     fontSize: 13,
-    color: theme.danger,
   },
   avatarGrid: {
     flexDirection: "row",
@@ -323,15 +381,8 @@ const styles = StyleSheet.create({
     width: "22%",
     aspectRatio: 1,
     borderRadius: 16,
-    backgroundColor: theme.background,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 1.5,
-    borderColor: "transparent",
-  },
-  avatarOptionSelected: {
-    backgroundColor: theme.accentSoft,
-    borderColor: theme.accent,
   },
   avatarOptionEmoji: {
     fontSize: 26,
@@ -341,10 +392,8 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     paddingBottom: 16,
     gap: 10,
-    backgroundColor: theme.background,
   },
   primaryButton: {
-    backgroundColor: theme.accent,
     paddingVertical: 16,
     borderRadius: 999,
     alignItems: "center",
@@ -354,14 +403,12 @@ const styles = StyleSheet.create({
     opacity: 0.45,
   },
   primaryButtonText: {
-    color: theme.accentText,
     fontSize: 16,
     fontWeight: "700",
   },
   footerNote: {
     textAlign: "center",
     fontSize: 12,
-    color: theme.textMuted,
   },
   pressed: {
     opacity: 0.78,

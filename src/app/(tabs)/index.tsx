@@ -149,7 +149,7 @@ export default function RadarScreen() {
           onPress={handleToggleDiscovery}
           style={({ pressed }) => [
             styles.statusPill,
-            { backgroundColor: colors.surface, borderColor: colors.border },
+            { backgroundColor: colors.surface },
             pressed ? styles.pressed : null,
           ]}
         >
@@ -180,7 +180,6 @@ export default function RadarScreen() {
             {
               backgroundColor:
                 pendingCount > 0 ? colors.accentSoft : colors.surface,
-              borderColor: pendingCount > 0 ? colors.accent : colors.border,
             },
             pressed ? styles.pressed : null,
           ]}
@@ -206,10 +205,7 @@ export default function RadarScreen() {
         <View
           style={[
             styles.banner,
-            {
-              backgroundColor: colors.warningSoft,
-              borderColor: colors.warning,
-            },
+            { backgroundColor: colors.warningSoft },
           ]}
         >
           <Ionicons name="warning-outline" size={16} color={colors.warning} />
@@ -287,7 +283,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 9,
     borderRadius: 999,
@@ -306,7 +301,6 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -331,7 +325,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    borderWidth: 1,
     borderRadius: 14,
     paddingHorizontal: 12,
     paddingVertical: 9,

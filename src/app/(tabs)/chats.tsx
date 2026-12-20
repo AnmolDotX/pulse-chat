@@ -81,7 +81,7 @@ export default function ChatsScreen() {
     );
   }, [conversations, search]);
 
-  const bottomPadding = Math.max(insets.bottom, 12) + 84;
+  const bottomPadding = Math.max(insets.bottom + 8, 16) + 78;
 
   return (
     <SafeAreaView
@@ -104,10 +104,7 @@ export default function ChatsScreen() {
           <View
             style={[
               styles.searchBar,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.border,
-              },
+              { backgroundColor: colors.surfaceMuted },
             ]}
           >
             <Ionicons
@@ -139,7 +136,7 @@ export default function ChatsScreen() {
           <View
             style={[
               styles.card,
-              { backgroundColor: colors.surface, borderColor: colors.border },
+              { backgroundColor: colors.surface },
             ]}
           >
             <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
@@ -172,10 +169,7 @@ export default function ChatsScreen() {
                 onPress={() => router.push(`/chat/${conv.peerId}`)}
                 style={({ pressed }) => [
                   styles.peerCard,
-                  {
-                    backgroundColor: colors.surface,
-                    borderColor: colors.border,
-                  },
+                  { backgroundColor: colors.surface },
                   pressed ? styles.pressed : null,
                 ]}
               >
@@ -192,7 +186,6 @@ export default function ChatsScreen() {
                     style={[
                       styles.statusDot,
                       {
-                        borderColor: colors.surface,
                         backgroundColor:
                           isConnected || isInRange
                             ? colors.success
@@ -291,7 +284,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     borderRadius: 999,
-    borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 10,
     gap: 8,
@@ -305,7 +297,6 @@ const styles = StyleSheet.create({
   card: {
     borderRadius: 20,
     padding: 20,
-    borderWidth: 1,
     gap: 6,
   },
   cardTitle: { fontSize: 16, fontWeight: "700" },
@@ -315,7 +306,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderRadius: 18,
     padding: 13,
-    borderWidth: 1,
     gap: 12,
   },
   avatar: {
@@ -331,10 +321,9 @@ const styles = StyleSheet.create({
     position: "absolute",
     bottom: 0,
     right: 0,
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    borderWidth: 2,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
   },
   meta: { flex: 1, gap: 4 },
   topRow: {

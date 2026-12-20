@@ -144,7 +144,6 @@ function PeerBubble({
             styles.bubbleAvatar,
             {
               backgroundColor: isRequested ? colors.accentSoft : colors.surface,
-              borderColor: isRequested ? colors.accent : colors.border,
             },
           ]}
         >
@@ -155,7 +154,6 @@ function PeerBubble({
             styles.bubbleLabelPill,
             {
               backgroundColor: isRequested ? colors.accentSoft : colors.surface,
-              borderColor: isRequested ? colors.accent : colors.border,
             },
           ]}
         >
@@ -281,7 +279,6 @@ export function RadarCanvas({
               styles.centerAvatar,
               {
                 backgroundColor: colors.surface,
-                borderColor: colors.accent,
               },
             ]}
           >
@@ -350,7 +347,6 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: 36,
-    borderWidth: 2,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -370,7 +366,6 @@ const styles = StyleSheet.create({
     width: 54,
     height: 54,
     borderRadius: 27,
-    borderWidth: 2,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -378,7 +373,6 @@ const styles = StyleSheet.create({
     fontSize: 24,
   },
   bubbleLabelPill: {
-    borderWidth: 1,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,

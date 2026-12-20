@@ -88,13 +88,7 @@ export default function PeerDetailSheet() {
       <StatusBar style={isDark ? "light" : "dark"} />
       <View style={styles.hero}>
         <View
-          style={[
-            styles.avatar,
-            {
-              backgroundColor: colors.accentSoft,
-              borderColor: colors.accent,
-            },
-          ]}
+          style={[styles.avatar, { backgroundColor: colors.accentSoft }]}
         >
           <Text style={styles.avatarEmoji}>{peer.avatarValue ?? "🦊"}</Text>
         </View>
@@ -149,12 +143,7 @@ export default function PeerDetailSheet() {
         </View>
       ) : null}
 
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: colors.surface, borderColor: colors.border },
-        ]}
-      >
+      <View style={[styles.card, { backgroundColor: colors.surface }]}>
         <Text style={[styles.label, { color: colors.textMuted }]}>
           Peer UUID
         </Text>
@@ -164,7 +153,9 @@ export default function PeerDetailSheet() {
         >
           {peer.id}
         </Text>
-        <View style={[styles.divider, { backgroundColor: colors.border }]} />
+        <View
+          style={[styles.divider, { backgroundColor: colors.surfaceMuted }]}
+        />
         <Text style={[styles.label, { color: colors.textMuted }]}>
           Public Key Fingerprint (TOFU)
         </Text>
@@ -265,7 +256,6 @@ const styles = StyleSheet.create({
     width: 76,
     height: 76,
     borderRadius: 38,
-    borderWidth: 2,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -308,7 +298,6 @@ const styles = StyleSheet.create({
   },
   card: {
     borderRadius: 20,
-    borderWidth: 1,
     padding: 16,
     gap: 8,
   },

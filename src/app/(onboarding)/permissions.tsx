@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   Alert,
   AppState,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,12 +10,13 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { PermissionManager } from "@/core/permissions/PermissionManager";
 import { useAppStore } from "@/core/state/appStore";
-import { Colors } from "@/theme/colors";
+import { useTheme } from "@/theme/useTheme";
 
-const theme = Colors.light;
+const PULSE_LOGO = require("../../../assets/logo/pulse-logo-clean.png");
 
 interface ChecklistRowProps {
   icon: keyof typeof Ionicons.glyphMap;
@@ -33,39 +35,56 @@ function ChecklistRow({
   actionLabel,
   onAction,
 }: ChecklistRowProps) {
+  const { colors } = useTheme();
+
   return (
     <View style={styles.checkRow}>
       <View
         style={[
           styles.iconBadge,
-          ready ? styles.iconBadgeReady : styles.iconBadgePending,
+          {
+            backgroundColor: ready ? colors.successSoft : colors.accentSoft,
+          },
         ]}
       >
         <Ionicons
           name={ready ? "checkmark" : icon}
           size={18}
-          color={ready ? theme.success : theme.accent}
+          color={ready ? colors.success : colors.accent}
         />
       </View>
 
       <View style={styles.checkContent}>
-        <Text style={styles.checkTitle}>{title}</Text>
-        <Text style={styles.checkDescription}>{description}</Text>
+        <Text style={[styles.checkTitle, { color: colors.textPrimary }]}>
+          {title}
+        </Text>
+        <Text
+          style={[styles.checkDescription, { color: colors.textSecondary }]}
+        >
+          {description}
+        </Text>
       </View>
 
       {ready ? (
-        <View style={styles.readyPill}>
-          <Text style={styles.readyPillText}>Ready</Text>
+        <View
+          style={[styles.readyPill, { backgroundColor: colors.successSoft }]}
+        >
+          <Text style={[styles.readyPillText, { color: colors.success }]}>
+            Ready
+          </Text>
         </View>
       ) : actionLabel && onAction ? (
         <Pressable
           onPress={onAction}
           style={({ pressed }) => [
             styles.actionChip,
+            { backgroundColor: colors.accent },
             pressed ? styles.pressed : null,
           ]}
         >
-          <Text style={styles.actionChipText}>{actionLabel}</Text>
+          <Text style={[styles.actionChipText, { color: colors.accentText }]}>
+            {actionLabel}
+          </Text>
         </Pressable>
       ) : null}
     </View>
@@ -73,6 +92,7 @@ function ChecklistRow({
 }
 
 export default function OnboardingPermissionsScreen() {
+  const { colors, isDark } = useTheme();
   const permissionsGranted = useAppStore((s) => s.permissionsGranted);
   const radioStatus = useAppStore((s) => s.radioStatus);
   const radiosReady = useAppStore((s) => s.radiosReady);
@@ -122,21 +142,36 @@ export default function OnboardingPermissionsScreen() {
   const allReady = permissionsGranted && radiosReady;
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView
+      style={[styles.safeArea, { backgroundColor: colors.background }]}
+    >
+      <StatusBar style={isDark ? "light" : "dark"} />
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <View style={styles.header}>
-          <View style={styles.eyebrowPill}>
-            <Text style={styles.eyebrowText}>STEP 2 OF 2 · NEARBY ACCESS</Text>
+          <View style={styles.brandRow}>
+            <Image source={PULSE_LOGO} style={styles.brandLogo} />
+            <View
+              style={[
+                styles.eyebrowPill,
+                { backgroundColor: colors.accentSoft },
+              ]}
+            >
+              <Text style={[styles.eyebrowText, { color: colors.accent }]}>
+                STEP 2 OF 2 · NEARBY ACCESS
+              </Text>
+            </View>
           </View>
-          <Text style={styles.title}>Enable local{"\n"}discovery.</Text>
-          <Text style={styles.subtitle}>
+          <Text style={[styles.title, { color: colors.textPrimary }]}>
+            Enable local{"\n"}discovery.
+          </Text>
+          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
             Pulse connects directly using Bluetooth and Wi-Fi. Android also
             requires Location permission for nearby scanning — we never read or
             store your location.
           </Text>
         </View>
 
-        <View style={styles.card}>
+        <View style={[styles.card, { backgroundColor: colors.surface }]}>
           <ChecklistRow
             icon="shield-checkmark-outline"
             title="Android Permissions"
@@ -156,7 +191,9 @@ export default function OnboardingPermissionsScreen() {
             }}
           />
 
-          <View style={styles.divider} />
+          <View
+            style={[styles.divider, { backgroundColor: colors.surfaceMuted }]}
+          />
 
           <ChecklistRow
             icon="bluetooth-outline"
@@ -167,7 +204,9 @@ export default function OnboardingPermissionsScreen() {
             onAction={() => void PermissionManager.requestEnableBluetooth()}
           />
 
-          <View style={styles.divider} />
+          <View
+            style={[styles.divider, { backgroundColor: colors.surfaceMuted }]}
+          />
 
           <ChecklistRow
             icon="wifi-outline"
@@ -178,7 +217,9 @@ export default function OnboardingPermissionsScreen() {
             onAction={() => void PermissionManager.openWifiSettings()}
           />
 
-          <View style={styles.divider} />
+          <View
+            style={[styles.divider, { backgroundColor: colors.surfaceMuted }]}
+          />
 
           <ChecklistRow
             icon="location-outline"
@@ -191,7 +232,7 @@ export default function OnboardingPermissionsScreen() {
         </View>
       </ScrollView>
 
-      <View style={styles.footer}>
+      <View style={[styles.footer, { backgroundColor: colors.background }]}>
         {!permissionsGranted ? (
           <Pressable
             onPress={() =>
@@ -201,10 +242,13 @@ export default function OnboardingPermissionsScreen() {
             }
             style={({ pressed }) => [
               styles.primaryButton,
+              { backgroundColor: colors.accent },
               pressed ? styles.pressed : null,
             ]}
           >
-            <Text style={styles.primaryButtonText}>
+            <Text
+              style={[styles.primaryButtonText, { color: colors.accentText }]}
+            >
               {permanentlyDenied ? "Open App Settings" : "Grant All Permissions"}
             </Text>
           </Pressable>
@@ -213,16 +257,19 @@ export default function OnboardingPermissionsScreen() {
             onPress={completeOnboarding}
             style={({ pressed }) => [
               styles.primaryButton,
+              { backgroundColor: colors.accent },
               pressed ? styles.pressed : null,
             ]}
           >
-            <Text style={styles.primaryButtonText}>
+            <Text
+              style={[styles.primaryButtonText, { color: colors.accentText }]}
+            >
               {allReady ? "Enter Pulse" : "Continue Anyway"}
             </Text>
           </Pressable>
         )}
 
-        <Text style={styles.footerNote}>
+        <Text style={[styles.footerNote, { color: colors.textMuted }]}>
           {allReady
             ? "All permissions and radios are active."
             : "Returning from Android Settings updates this checklist automatically."}
@@ -235,7 +282,6 @@ export default function OnboardingPermissionsScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: theme.background,
   },
   scrollContent: {
     paddingHorizontal: 20,
@@ -246,9 +292,17 @@ const styles = StyleSheet.create({
   header: {
     gap: 12,
   },
+  brandRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  brandLogo: {
+    width: 52,
+    height: 52,
+    borderRadius: 14,
+  },
   eyebrowPill: {
-    alignSelf: "flex-start",
-    backgroundColor: theme.accentSoft,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,
@@ -257,26 +311,20 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700",
     letterSpacing: 0.9,
-    color: theme.accent,
   },
   title: {
     fontSize: 34,
     lineHeight: 40,
     fontWeight: "800",
     letterSpacing: -0.8,
-    color: theme.textPrimary,
   },
   subtitle: {
     fontSize: 15,
     lineHeight: 22,
-    color: theme.textSecondary,
   },
   card: {
-    backgroundColor: theme.surface,
     borderRadius: 24,
     padding: 18,
-    borderWidth: 1,
-    borderColor: theme.border,
   },
   checkRow: {
     flexDirection: "row",
@@ -291,12 +339,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  iconBadgeReady: {
-    backgroundColor: theme.successSoft,
-  },
-  iconBadgePending: {
-    backgroundColor: theme.accentSoft,
-  },
   checkContent: {
     flex: 1,
     gap: 2,
@@ -304,15 +346,12 @@ const styles = StyleSheet.create({
   checkTitle: {
     fontSize: 15,
     fontWeight: "700",
-    color: theme.textPrimary,
   },
   checkDescription: {
     fontSize: 13,
     lineHeight: 18,
-    color: theme.textSecondary,
   },
   readyPill: {
-    backgroundColor: theme.successSoft,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
@@ -320,10 +359,8 @@ const styles = StyleSheet.create({
   readyPillText: {
     fontSize: 12,
     fontWeight: "700",
-    color: theme.success,
   },
   actionChip: {
-    backgroundColor: theme.accent,
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 999,
@@ -331,11 +368,9 @@ const styles = StyleSheet.create({
   actionChipText: {
     fontSize: 12,
     fontWeight: "700",
-    color: theme.accentText,
   },
   divider: {
     height: 1,
-    backgroundColor: theme.border,
     marginVertical: 10,
   },
   footer: {
@@ -343,24 +378,20 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     paddingBottom: 16,
     gap: 10,
-    backgroundColor: theme.background,
   },
   primaryButton: {
-    backgroundColor: theme.accent,
     paddingVertical: 16,
     borderRadius: 999,
     alignItems: "center",
     justifyContent: "center",
   },
   primaryButtonText: {
-    color: theme.accentText,
     fontSize: 16,
     fontWeight: "700",
   },
   footerNote: {
     textAlign: "center",
     fontSize: 12,
-    color: theme.textMuted,
   },
   pressed: {
     opacity: 0.78,

@@ -36,7 +36,7 @@ export default function AlertsScreen() {
           onPress={() => router.back()}
           style={({ pressed }) => [
             styles.closeButton,
-            { backgroundColor: colors.surface, borderColor: colors.border },
+            { backgroundColor: colors.surface },
             pressed ? styles.pressed : null,
           ]}
         >
@@ -55,10 +55,7 @@ export default function AlertsScreen() {
       <ScrollView contentContainerStyle={styles.content}>
         {requests.length === 0 ? (
           <View
-            style={[
-              styles.emptyCard,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}
+            style={[styles.emptyCard, { backgroundColor: colors.surface }]}
           >
             <View
               style={[
@@ -86,10 +83,7 @@ export default function AlertsScreen() {
           requests.map((req) => (
             <View
               key={req.endpointId}
-              style={[
-                styles.requestCard,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}
+              style={[styles.requestCard, { backgroundColor: colors.surface }]}
             >
               <View
                 style={[styles.avatar, { backgroundColor: colors.accentSoft }]}
@@ -119,10 +113,7 @@ export default function AlertsScreen() {
                   }
                   style={({ pressed }) => [
                     styles.circleBtn,
-                    {
-                      backgroundColor: colors.surface,
-                      borderColor: colors.border,
-                    },
+                    { backgroundColor: colors.surfaceMuted },
                     pressed ? styles.pressed : null,
                   ]}
                 >
@@ -139,10 +130,7 @@ export default function AlertsScreen() {
                   }
                   style={({ pressed }) => [
                     styles.circleBtn,
-                    {
-                      backgroundColor: colors.accentSoft,
-                      borderColor: colors.accent,
-                    },
+                    { backgroundColor: colors.accentSoft },
                     pressed ? styles.pressed : null,
                   ]}
                 >
@@ -173,7 +161,6 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -200,7 +187,6 @@ const styles = StyleSheet.create({
   emptyCard: {
     marginTop: 48,
     borderRadius: 24,
-    borderWidth: 1,
     padding: 28,
     alignItems: "center",
     gap: 10,
@@ -226,7 +212,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     borderRadius: 20,
-    borderWidth: 1,
     padding: 14,
     gap: 12,
   },
@@ -260,7 +245,6 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    borderWidth: 1.5,
     alignItems: "center",
     justifyContent: "center",
   },

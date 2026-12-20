@@ -124,12 +124,7 @@ export default function ChatThreadScreen() {
       <StatusBar style={isDark ? "light" : "dark"} />
 
       {/* Header */}
-      <View
-        style={[
-          styles.header,
-          { backgroundColor: colors.surface, borderBottomColor: colors.border },
-        ]}
-      >
+      <View style={[styles.header, { backgroundColor: colors.surface }]}>
         <Pressable
           onPress={() => router.back()}
           hitSlop={10}
@@ -196,7 +191,7 @@ export default function ChatThreadScreen() {
             }}
             style={[
               styles.reconnectChip,
-              { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+              { backgroundColor: colors.accentSoft },
             ]}
           >
             <Text style={[styles.reconnectText, { color: colors.accent }]}>
@@ -266,10 +261,7 @@ export default function ChatThreadScreen() {
                           ]
                         : [
                             styles.bubblePeer,
-                            {
-                              backgroundColor: colors.surface,
-                              borderColor: colors.border,
-                            },
+                            { backgroundColor: colors.surface },
                           ],
                     ]}
                   >
@@ -344,21 +336,12 @@ export default function ChatThreadScreen() {
         </View>
 
         {/* Composer */}
-        <View
-          style={[
-            styles.composer,
-            {
-              backgroundColor: colors.surface,
-              borderTopColor: colors.border,
-            },
-          ]}
-        >
+        <View style={[styles.composer, { backgroundColor: colors.surface }]}>
           <TextInput
             style={[
               styles.input,
               {
-                backgroundColor: colors.background,
-                borderColor: colors.border,
+                backgroundColor: colors.surfaceMuted,
                 color: colors.textPrimary,
               },
             ]}
@@ -400,7 +383,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingHorizontal: 12,
     paddingVertical: 10,
-    borderBottomWidth: 1,
     gap: 8,
   },
   backBtn: {
@@ -428,7 +410,6 @@ const styles = StyleSheet.create({
   headerName: { fontSize: 16, fontWeight: "700" },
   headerStatus: { fontSize: 12, fontWeight: "600" },
   reconnectChip: {
-    borderWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,
@@ -473,7 +454,6 @@ const styles = StyleSheet.create({
   },
   bubbleOwn: { borderBottomRightRadius: 5 },
   bubblePeer: {
-    borderWidth: 1,
     borderBottomLeftRadius: 5,
   },
   bubbleText: { fontSize: 15, lineHeight: 20 },
@@ -489,7 +469,6 @@ const styles = StyleSheet.create({
     alignItems: "flex-end",
     paddingHorizontal: 12,
     paddingVertical: 10,
-    borderTopWidth: 1,
     gap: 8,
   },
   input: {
@@ -497,7 +476,6 @@ const styles = StyleSheet.create({
     minHeight: 42,
     maxHeight: 120,
     borderRadius: 22,
-    borderWidth: 1,
     paddingHorizontal: 16,
     paddingVertical: 10,
     fontSize: 15,

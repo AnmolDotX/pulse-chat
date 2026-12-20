@@ -93,8 +93,8 @@ export function ConnectedDevicesSheet({
     ],
   }));
 
-  // FloatingTabBar sits at bottom: max(insets.bottom, 12) with height 54 -> reserve 78dp above it.
-  const bottomClearance = Math.max(insets.bottom, 12) + 78;
+  // FloatingTabBar sits at bottom: max(insets.bottom + 8, 16) with height 54 -> reserve 72dp above it.
+  const bottomClearance = Math.max(insets.bottom + 8, 16) + 72;
 
   return (
     <View
@@ -102,7 +102,6 @@ export function ConnectedDevicesSheet({
         styles.sheet,
         {
           backgroundColor: colors.surface,
-          borderColor: colors.border,
           paddingBottom: bottomClearance,
         },
       ]}
@@ -230,7 +229,6 @@ export function ConnectedDevicesSheet({
                       style={[
                         styles.statusDot,
                         {
-                          borderColor: colors.surfaceMuted,
                           backgroundColor: isConnected
                             ? colors.success
                             : isInRange
@@ -278,10 +276,7 @@ export function ConnectedDevicesSheet({
                       }}
                       style={({ pressed }) => [
                         styles.connectChip,
-                        {
-                          backgroundColor: colors.accentSoft,
-                          borderColor: colors.accent,
-                        },
+                        { backgroundColor: colors.accentSoft },
                         pressed ? styles.pressed : null,
                       ]}
                     >
@@ -315,8 +310,6 @@ const styles = StyleSheet.create({
   sheet: {
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    borderWidth: 1,
-    borderBottomWidth: 0,
     paddingHorizontal: 18,
     paddingTop: 10,
   },
@@ -430,10 +423,9 @@ const styles = StyleSheet.create({
     position: "absolute",
     bottom: 0,
     right: 0,
-    width: 11,
-    height: 11,
-    borderRadius: 6,
-    borderWidth: 2,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
   },
   peerMeta: {
     flex: 1,
@@ -450,7 +442,6 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   connectChip: {
-    borderWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,

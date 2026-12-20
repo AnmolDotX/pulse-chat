@@ -42,7 +42,7 @@ export function FloatingTabBar({
   return (
     <View
       pointerEvents="box-none"
-      style={[styles.wrapper, { bottom: Math.max(insets.bottom, 12) }]}
+      style={[styles.wrapper, { bottom: Math.max(insets.bottom + 8, 16) }]}
     >
       {/* Left floating pill: Radar */}
       <Pressable
@@ -50,14 +50,8 @@ export function FloatingTabBar({
         style={({ pressed }) => [
           styles.radarPill,
           isOnRadar
-            ? {
-                backgroundColor: colors.accent,
-                borderColor: colors.accent,
-              }
-            : {
-                backgroundColor: colors.surface,
-                borderColor: colors.border,
-              },
+            ? { backgroundColor: colors.accent }
+            : { backgroundColor: colors.surface },
           pressed ? styles.pressed : null,
         ]}
       >
@@ -83,8 +77,7 @@ export function FloatingTabBar({
         style={[
           styles.groupPill,
           {
-            backgroundColor: isDark ? "rgba(20, 27, 23, 0.96)" : colors.surface,
-            borderColor: colors.border,
+            backgroundColor: isDark ? "rgba(20, 29, 24, 0.96)" : colors.surface,
           },
         ]}
       >
@@ -134,8 +127,9 @@ export function FloatingTabBar({
                   style={[
                     styles.avatarBadge,
                     {
-                      borderColor: isFocused ? colors.accent : colors.border,
-                      backgroundColor: colors.surfaceMuted,
+                      backgroundColor: isFocused
+                        ? colors.accentSoft
+                        : colors.surfaceMuted,
                     },
                   ]}
                 >
@@ -167,7 +161,6 @@ const styles = StyleSheet.create({
     height: 54,
     paddingHorizontal: 20,
     borderRadius: 999,
-    borderWidth: 1,
     ...Platform.select({
       android: { elevation: 6 },
       ios: {
@@ -189,7 +182,6 @@ const styles = StyleSheet.create({
     height: 54,
     paddingHorizontal: 6,
     borderRadius: 999,
-    borderWidth: 1,
     gap: 4,
     ...Platform.select({
       android: { elevation: 6 },
@@ -232,7 +224,6 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    borderWidth: 1.5,
     alignItems: "center",
     justifyContent: "center",
   },
