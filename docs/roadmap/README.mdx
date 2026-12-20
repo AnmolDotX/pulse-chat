@@ -18,7 +18,7 @@ Pulse is built in **independently testable stages**. Each stage has a clear exit
 flowchart LR
     P["Pre-work ✅"] --> S0["Stage 0 ✅ Nearby feasibility"]
     S0 --> S1["Stage 1 ✅ Identity + DB + onboarding"]
-    S1 --> S2["Stage 2 Radar + Alerts + connections"]
+    S1 --> S2["Stage 2 ✅ Radar + Alerts + connections"]
     S2 --> S3["Stage 3 Messaging + sync"]
     S3 --> S4["Stage 4 File sharing"]
     S4 --> S5["Stage 5 Hardening"]
@@ -30,8 +30,8 @@ flowchart LR
 | Pre-work | A clean template, a dev-build workflow, and React Native fluency | App runs from a dev build on a physical device. Todo app built and deleted. | ✅ |
 | 0 | Prove offline P2P on real Android hardware | 2 phones discover, connect, exchange bytes, and disconnect with internet off | ✅ |
 | 1 | Accountless identity, local persistence, permissions | Profile created offline and kept across restarts. Permissions and radios ready. Bootstrap routes correctly. | ✅ |
-| 2 | Real discovery UX and session handshake | Radar shows strangers. Alerts accept/decline works. Known peers show as in range. `HELLO` identity persisted. | ⏳ Next |
-| 3 | Reliable offline 1-to-1 chat | Messages persist and are never duplicated. Outbox syncs on reconnect. Delivery and read ticks are correct. | Planned |
+| 2 | Real discovery UX and session handshake | Radar shows strangers. Alerts accept/decline works. Known peers show as in range. `HELLO` identity persisted. | ✅ |
+| 3 | Reliable offline 1-to-1 chat | Messages persist and are never duplicated. Outbox syncs on reconnect. Delivery and read ticks are correct. | ⏳ Next |
 | 4 | Large file transfer with resume | Transfers survive disconnects and resume from checkpoints. SHA-256 verified. | Planned |
 | 5 | Real-world robustness | No message loss across the PRD 20.2 test matrix. Acceptable battery and memory use. | Planned |
 | 6 | Shippable Android release | Signed release build, Play Store declarations accurate | Planned |

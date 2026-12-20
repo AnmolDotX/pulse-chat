@@ -1,0 +1,133 @@
+---
+title: LLD — Stage 2 Radar, Alerts, Handshake, and Navigation Shell
+description: Low-level design of the floating tab bar, Reanimated radar + draggable ConnectedDevicesSheet, unified theming, endpoint codec, PulseEnvelope v1, and NetworkingCoordinator.
+---
+
+# LLD: Stage 2 Radar, Alerts, Handshake, and Navigation Shell
+
+> **Stage:** 2 (Navigation Shell, Animated Radar, Top-Right Alerts, `HELLO` Handshake & Connected Devices)
+> **Status:** ✅ Implemented (zero native Kotlin changes required beyond Stage 0–1)
+> **Chronological walkthrough:** [Stage 2 walkthrough](../../implementation-walkthrough/03-stage-2-radar-alerts-handshake.mdx)
+
+---
+
+## 1. Component architecture
+
+```text
+┌──────────────────────────────────────────────────────────────────────┐
+│                   PRESENTATION (Expo Router + RNGH)                  │
+│  _layout.tsx (GestureHandlerRootView + Stack.Protected + Modals)     │
+│  ├── (tabs)/_layout.tsx → FloatingTabBar (lazy: false, fade)         │
+│  │   ├── index.tsx      → RadarCanvas ↔ sheetProgress ↔ Sheet        │
+│  │   ├── transfers.tsx  → Stage 4 shell                              │
+│  │   ├── chats.tsx      → Trusted peers list (Stage 3 entry)         │
+│  │   └── profile.tsx    → Identity, Appearance switcher, radios      │
+│  ├── alerts.tsx         → Modal: pending incoming requests           │
+│  └── peer/[id].tsx      → FormSheet: UUID, TOFU fingerprint, Forget  │
+└───────────────────┬──────────────────────────┬───────────────────────┘
+                    │                          │
+                    ▼                          ▼
+┌─────────────────────────────────┐  ┌─────────────────────────────────┐
+│    ZUSTAND TRANSIENT STORES     │  │      THEME & ORCHESTRATION      │
+│  appStore.ts (+ themeMode)      │  │  useTheme.ts (system/light/dark)│
+│  discoveryStore.ts              │  │  NetworkingCoordinator.ts       │
+│  connectionStore.ts             │  │  ├── endpointCodec.ts           │
+└───────────────────┬─────────────┘  │  ├── protocol/envelope.ts (Zod) │
+                    │                │  └── transport/P2PTransport.ts  │
+                    ▼                └────────────────┬────────────────┘
+┌─────────────────────────────────┐                   ▼
+│       SQLITE REPOSITORY         │  ┌─────────────────────────────────┐
+│     UserRepository (peers)      │  │    NearbyTransport.ts           │
+└─────────────────────────────────┘  │    → NativePulseApisModule      │
+                                     └─────────────────────────────────┘
+```
+
+---
+
+## 2. Endpoint metadata codec (`src/core/networking/endpointCodec.ts`)
+
+Google Nearby `endpointId` values are temporary per-session strings, so Pulse cannot identify a previously connected peer by `endpointId` alone. Before a connection exists, Pulse encodes a compact hint inside the advertised `endpointName`:
+
+```text
+p1|<idHint>|<avatar>|<displayName>
+```
+
+| Field | Format | Purpose |
+| --- | --- | --- |
+| `p1` | Literal version prefix | Safely distinguishes Pulse advertisements from unrelated endpoints |
+| `idHint` | First 8 lowercase hex chars of `userId` (dashes stripped) | Allows discovering peers to match against SQLite `users` and surface them in **Connected devices** as `In range` instead of as strangers on Radar |
+| `avatar` | Emoji string (pipes stripped) | Renders peer bubbles and incoming request cards immediately |
+| `displayName` | Trimmed, pipes replaced, max 30 chars | Human-readable label |
+
+`decodeEndpointName(raw)` falls back safely to `{ idHint: null, avatarValue: "📡", displayName: raw }` for non-Pulse endpoints.
+
+---
+
+## 3. Protocol envelope v1 (`src/core/networking/protocol/envelope.ts`)
+
+All control traffic above Nearby uses a transport-independent `PulseEnvelope`:
+
+- **Constants:** `PULSE_PROTOCOL = "pulse"`, `PULSE_PROTOCOL_VERSION = 1`, `MAX_CONTROL_PAYLOAD_BYTES = 32768`.
+- **Zod v4 validation:** `pulseEnvelopeSchema` verifies envelope structure; `helloPayloadSchema` validates `displayName`, `avatarType`, `avatarValue`, `publicKey`, `supportedFeatures`, and `maxPayloadSize`.
+- **UTF-8 byte guard:** `serializeEnvelope()` and `parseEnvelope()` measure UTF-8 byte length (not JS UTF-16 `.length`) and reject oversized or malformed payloads without crashing.
+- **Reserved types:** Stage 3 (`MESSAGE`, `MESSAGE_ACK`, `READ_RECEIPT`, `SYNC_REQUEST`, `SYNC_RESPONSE`) and Stage 4 (`FILE_*`) event names are already part of `PulseEventType`.
+
+---
+
+## 4. Transport abstraction (`src/core/networking/transport/`)
+
+- `P2PTransport.ts`: Defines the pure TypeScript contract (`initialize`, `startAdvertising`, `stopAdvertising`, `startDiscovery`, `stopDiscovery`, `requestConnection`, `acceptConnection`, `rejectConnection`, `sendBytes`, `disconnect`, `stopAllEndpoints`, `subscribe`).
+- `NearbyTransport.ts`: Implements `P2PTransport` over `NativePulseApisModule`. Zero imports from React or Zustand.
+
+---
+
+## 5. Transient stores (`src/core/state/`)
+
+| Store | Owns | Why transient |
+| --- | --- | --- |
+| `discoveryStore.ts` | `isAdvertising`, `isDiscovering`, `lastError`, `nearbyStrangers`, `inRangePeerEndpoints` | Only valid during live radio scanning. `computeStableRadarPosition()` hashes `endpointId` into deterministic `(angle, radiusFactor)` and nudges overlaps by `0.55 rad`. |
+| `connectionStore.ts` | `trustedPeers` (in-memory mirror of SQLite), `pendingIncoming`, `outgoingRequestEndpointId`, `activeSessions`, `endpointToUserId`, `userIdToEndpoint` | Session state resets on disconnect; durable peer trust lives in SQLite `users`. |
+| `appStore.ts` | Adds `themeMode` (`"system" \| "light" \| "dark"`), `systemTheme` (seeded from native `getSystemTheme()`), `setThemeMode` | Keeps theme consistent across tabs, modals, and sheets. |
+
+---
+
+## 6. `NetworkingCoordinator.ts`
+
+Singleton coordinating `NearbyTransport`, `UserRepository`, `discoveryStore`, and `connectionStore`:
+
+### Handshake & TOFU flow
+
+1. **Incoming request (`onConnectionInitiated`):**
+   - If `!ev.isIncomingConnection` (sender/initiator): auto-calls `transport.acceptConnection(ev.endpointId)` with no UI prompt.
+   - If `ev.isIncomingConnection` (receiver): deduplicates by `endpointId`, vibrates (`Vibration.vibrate(40)`), adds to `pendingIncoming`, and starts a **45s auto-decline timer**.
+2. **Double-tap protection:** `acceptIncoming` and `declineIncoming` clear the timer and remove `endpointId` from `pendingIncoming` **before** calling the native transport (prevents `8009: STATUS_OUT_OF_ORDER_API_CALL`).
+3. **Session establishment (`onConnectionResult` with `CONNECTED`):**
+   - Creates a provisional `activeSessions[endpointId]` (`handshakeComplete: false`) and sends `HELLO`.
+4. **Identity verification (`onPayloadReceived`):**
+   - Validates `HELLO` / `HELLO_ACK` with `helloPayloadSchema`.
+   - Compares incoming `publicKey` against stored `users.public_key` (**Trust On First Use**). Sets `keyMismatchWarning = true` if a known peer presents a different key.
+   - Persists peer via `UserRepository.upsertPeer`, marks `handshakeComplete: true`, removes from `nearbyStrangers`, records `inRangePeerEndpoints[userId] = endpointId`, and replies `HELLO_ACK` when receiving `HELLO`.
+   - Forwards all non-handshake envelopes to registered `onApplicationEnvelope` listeners (Stage 3 entry point).
+5. **Friendly error normalization:**
+   - `8001` (`STATUS_ALREADY_ADVERTISING`) and `8002` (`STATUS_ALREADY_DISCOVERING`) are treated as **already active** (`setAdvertising(true)` / `setDiscovering(true)`) with no error banner.
+   - `8009` is ignored silently.
+   - `8007` and `8034` map to plain-language guidance without raw SDK numeric codes.
+
+---
+
+## 7. Coordinated Reanimated Gesture UI
+
+`src/app/(tabs)/index.tsx` lifts a single shared value `sheetProgress = useSharedValue(0)`:
+
+- **`ConnectedDevicesSheet.tsx`:** Uses `Gesture.Pan()` (`react-native-gesture-handler`) on the sheet header/handle to drag `sheetProgress` between `0` and `1` and snap with `withSpring(target, { damping: 22, stiffness: 260, mass: 0.8 })` based on vertical velocity (`±400`) or `0.4` threshold.
+  - Content height interpolates `[0, 1] → [0, 240]`.
+  - Top-right chevron rotates `[0, 1] → [0deg, 180deg]` and toggles on tap.
+  - Empty state displays `"No device connected"` with a **"Find peers"** button that snaps `sheetProgress` back to `0`.
+  - Uses `paddingBottom: Math.max(insets.bottom, 12) + 78` to clear both the 54dp `FloatingTabBar` and Android 3-button / gesture nav bars.
+- **`RadarCanvas.tsx`:** Reads the same `sheetProgress` shared value and scales the radar group via `transform: [{ scale: interpolate(sheetProgress.value, [0, 1], [1, 0.8]) }]` (20% shrink on UI thread as the flex container lifts the radar upward).
+
+---
+
+## 8. Unified theming (`src/theme/useTheme.ts`)
+
+`useTheme()` resolves `themeMode` (`"system" | "light" | "dark"`) against React Native's `useColorScheme()` and the native `systemTheme` value from `appStore`, returning `{ colors, isDark, mode, setThemeMode }`. Every screen, `FloatingTabBar`, `RadarCanvas`, `ConnectedDevicesSheet`, `StatusBar`, and Tabs `sceneStyle` consumes `useTheme()`.

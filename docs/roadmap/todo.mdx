@@ -71,27 +71,31 @@ Walkthrough: [02-stage-1-identity-sqlite-onboarding](../implementation-walkthrou
 
 ---
 
-## Stage 2: Navigation shell, Radar discovery, Alerts, and connected devices
+## Stage 2: Navigation shell, Radar discovery, Alerts, and connected devices ✅
 
-- [ ] Custom floating bottom navigation bar (`src/components/FloatingTabBar.tsx`):
-  - [ ] Left pill: **Radar** button (accent state when active)
-  - [ ] Right grouped pill: **Transfers**, **Chats** (unread badge), **Profile** (user avatar)
-- [ ] Theme tokens (`src/theme/`) per [design language](../uiux-design-decisions/01-design-language.mdx)
-- [ ] Zustand transient stores (`src/core/state/`): `appStore`, `discoveryStore`, `connectionStore`
-- [ ] JS `P2PTransport` interface + Nearby implementation wrapping the native module
-- [ ] `DiscoveryService` and `ConnectionService` (`src/core/networking/`):
-  - [ ] `HELLO` / `HELLO_ACK` handshake (protocol version, UUID, public key, TOFU)
-  - [ ] Identity hint in the advertised endpoint name, so known peers are recognized before connecting
-  - [ ] Keep connected/known peers off the Radar and mark them **in range** in Connected devices
-  - [ ] **Disconnect / Forget** actions
-- [ ] **Radar screen** (`src/app/(tabs)/index.tsx`):
-  - [ ] Concentric animated rings (Reanimated UI thread)
-  - [ ] Nearby **unconnected** peer bubbles + tap-to-connect
-  - [ ] Top-right **bell / Alerts** button with pending badge
-  - [ ] Drag-up **Connected devices** sheet (in-range indicator + Forget)
-- [ ] **Alerts screen** (`src/app/alerts.tsx`): requests with optional note, ✕ Decline / ✓ Accept, timeout, dedupe
-- [ ] Delete the Stage 0 test harness
-- [ ] Docs: Stage 2 walkthrough + LLD
+- [x] Custom floating bottom navigation bar (`src/components/FloatingTabBar.tsx`):
+  - [x] Left pill: **Radar** button (accent state when active)
+  - [x] Right grouped pill: **Transfers**, **Chats** (unread badge), **Profile** (user avatar)
+- [x] Unified theme tokens & switcher (`src/theme/useTheme.ts`, `System / Light / Dark` in Profile) per [design language](../uiux-design-decisions/01-design-language.mdx)
+- [x] Zustand transient stores (`src/core/state/`): `appStore`, `discoveryStore`, `connectionStore`
+- [x] JS `P2PTransport` interface + `NearbyTransport` wrapping the native module
+- [x] `NetworkingCoordinator` (`src/core/networking/`):
+  - [x] `HELLO` / `HELLO_ACK` handshake (protocol version, UUID, public key, TOFU key-mismatch check)
+  - [x] Identity hint (`p1|<idHint>|...`) in the advertised endpoint name, so known peers are recognized before connecting
+  - [x] Keep connected/known peers off the Radar and mark them **in range** in Connected devices
+  - [x] **Disconnect / Forget** actions
+  - [x] Friendly error mapping (`8001` / `8002` treated as active, `8009` suppressed)
+- [x] **Radar screen** (`src/app/(tabs)/index.tsx`):
+  - [x] Concentric animated rings (Reanimated UI thread) + 20% shrink on sheet expand
+  - [x] Nearby **unconnected** peer bubbles + tap-to-connect
+  - [x] Top-right **bell / Alerts** button with pending badge
+  - [x] Draggable **Connected devices** sheet (`Gesture.Pan`, chevron toggle, `"Find peers"` empty state, safe-area inset clearance)
+- [x] **Alerts screen** (`src/app/alerts.tsx`): requests with auth code, ✕ Decline / ✓ Accept, 45s timeout, dedupe
+- [x] **Peer details sheet** (`src/app/peer/[id].tsx`): UUID, TOFU fingerprint, key mismatch warning, Reconnect, Disconnect, Forget
+- [x] Delete the Stage 0 test harness (`src/app/dev-nearby.tsx`)
+- [x] Docs: Stage 2 walkthrough + LLD
+
+Walkthrough: [03-stage-2-radar-alerts-handshake](../implementation-walkthrough/03-stage-2-radar-alerts-handshake.mdx) · LLD: [stage-2-radar-handshake-navigation](../system-design/lld/stage-2-radar-handshake-navigation.mdx)
 
 ---
 

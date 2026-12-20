@@ -1,0 +1,76 @@
+---
+title: Stage 2 — Floating Navigation, Animated Radar, Alerts, and Handshake (Walkthrough)
+description: Chronological walkthrough of Stage 2 including the HELLO handshake, custom floating tab bar, real-device polish fixes, unified theming, and draggable bottom sheet.
+---
+
+# Stage 2: Radar, Alerts, Handshake, and Navigation Shell
+
+> **Goal (PRD section 21, Phase 2):** Replace the Stage 0 test harness with the real Pulse discovery experience: floating bottom navigation, animated Radar, top-right Alerts panel, `HELLO` / `HELLO_ACK` identity handshake, TOFU peer persistence, and Connected Devices with `In range` indicator and `Forget`.
+>
+> **Result:** ✅ Implemented and visually verified on physical Android device (zero native Kotlin edits required).
+>
+> **Structural reference:** [Stage 2 LLD](../system-design/lld/stage-2-radar-handshake-navigation.mdx)
+
+---
+
+## 1. Build order
+
+1. **Networking & protocol foundation (`src/core/networking/`):**
+   - `endpointCodec.ts`: `p1|<idHint>|<avatar>|<displayName>` metadata codec.
+   - `protocol/envelope.ts`: `PulseEnvelope` v1, Zod v4 schemas, UTF-8 byte-size validation.
+   - `transport/P2PTransport.ts` & `NearbyTransport.ts`: clean transport boundary wrapping `NativePulseApisModule`.
+2. **Zustand transient stores (`src/core/state/`):**
+   - `discoveryStore.ts`: strangers (with deterministic non-overlapping radar angles) and known peers currently in range.
+   - `connectionStore.ts`: trusted peers, incoming requests, outgoing request indicator, active sessions, and bidirectional `endpointId ↔ userId` maps.
+3. **`NetworkingCoordinator.ts`:**
+   - Orchestrates advertising/discovery, symmetric handshake (`!isIncomingConnection` auto-accept, receiver-only 45s prompt + vibration), `HELLO` / `HELLO_ACK`, TOFU key-mismatch check, SQLite upsert, `disconnectPeer`, and `forgetPeer`.
+4. **Navigation & UI (`src/components/`, `src/app/`):**
+   - Removed temporary `src/app/dev-nearby.tsx`.
+   - Built `FloatingTabBar.tsx` (left **Radar** pill + right grouped **Transfers / Chats / Profile** pill with live avatar & pending badge).
+   - Built `RadarCanvas.tsx` (Reanimated pulsing concentric rings, sweep line, center avatar, animated peer bubbles).
+   - Built `ConnectedDevicesSheet.tsx` (collapsible/draggable sheet with live status dots & quick reconnect chip).
+   - Built `alerts.tsx` modal (auth code, ✕ Decline, ✓ Accept) and `peer/[id].tsx` formSheet (UUID, TOFU fingerprint, warning banner, Reconnect, Disconnect, Forget).
+   - Wired trusted peers into `chats.tsx` with live status dots.
+
+---
+
+## 2. Issues caught & fixed during device testing
+
+### Fix 1: Expo Router v58 `BottomTabBarProps` mismatch
+
+- **Symptom:** `tsc --noEmit` reported `Property 'navigation' does not exist on type 'BottomTabBarProps'`.
+- **Cause:** Expo Router v58's bundled React Navigation uses `{ state, descriptors, emitter, navigateToTab, insets }` for custom `tabBar` components.
+- **Fix:** Updated `FloatingTabBar.tsx` to use `emitter.emit({ type: "tabPress", ... })` and `navigateToTab(route.key)`.
+
+### Fix 2: Raw `8002: STATUS_ALREADY_DISCOVERING` banner after fast refresh
+
+- **Symptom:** On device screenshot, the top banner showed raw `8002: STATUS_ALREADY_DISCOVERING` and the status pill incorrectly showed `"Discovery paused"`.
+- **Cause:** Native Nearby stays discovering across JS fast refresh. When `start()` called `startDiscovery()` again, catching `8002` wrongly set `isDiscovering = false` and surfaced the raw error code.
+- **Fix:** Treated `8001` / `8002` as already active (`setAdvertising(true)` / `setDiscovering(true)`), suppressed stale `8009` errors, and mapped real errors (`8007`, `8034`) to friendly user-facing messages.
+
+### Fix 3: Bottom sheet colliding with floating bar on 3-button Android nav
+
+- **Symptom:** On the Motorola Edge 60 Pro (3-button system nav bar), `Connected devices` text overlapped the floating `Radar` pill because static `paddingBottom: 92` ignored `insets.bottom`.
+- **Fix:** Computed `bottomClearance = Math.max(insets.bottom, 12) + 78` dynamically via `useSafeAreaInsets()`.
+
+### Fix 4: Uneven Light/Dark theme + missing switcher
+
+- **Symptom:** Radar was hardcoded dark while Chats, Transfers, Profile, Alerts, and Peer sheet were hardcoded light.
+- **Fix:** Added `themeMode` (`"system" | "light" | "dark"`) + `systemTheme` to `appStore.ts`, created `useTheme.ts`, wired all screens/components/StatusBar/Tabs `sceneStyle` to `useTheme()`, and added a segmented **Appearance** switcher in `Profile`. Enabled `lazy: false` and `animation: "fade"` on `Tabs` for instant, flicker-free switching.
+
+### Fix 5: Draggable `ConnectedDevicesSheet` with 20% Radar shrink
+
+- **Enhancement:** Lifted a shared `sheetProgress` Reanimated value between `ConnectedDevicesSheet` and `RadarCanvas`:
+  - Vertical `Gesture.Pan()` drag snaps up/down snappily via `withSpring`.
+  - Tapping the sheet header or top-right rotating chevron toggles expansion.
+  - As the sheet expands, `RadarCanvas` smoothly scales down by 20% (`1 → 0.8`) and shifts upward.
+  - Empty state inside the expanded sheet displays `"No device connected"` and a **"Find peers"** button that snaps the sheet back down.
+
+---
+
+## 3. Interview talking points
+
+1. **"How do you recognize a returning peer when Nearby `endpointId`s change every session?"** By advertising a compact `p1|<idHint>|<avatar>|<displayName>` endpoint name where `idHint` is an 8-hex-char prefix of the peer's UUID. That lets us classify them as `In range` under Connected devices immediately, while full public-key TOFU verification happens in the `HELLO` handshake after connecting.
+2. **"Why separate `P2PTransport` and `NearbyTransport`?"** `NetworkingCoordinator` (and Stage 3's messaging/sync layer) never import Nearby SDK types, making future transports (iOS MultipeerConnectivity, Wi-Fi Direct) or unit-test fakes drop-in replacements.
+3. **"How do you coordinate the bottom sheet drag with the radar shrink at 60 FPS?"** Both components share a single Reanimated `SharedValue` (`sheetProgress`). `Gesture.Pan()` updates it on the UI thread, and `useAnimatedStyle` drives both the sheet height/chevron rotation and the radar `transform: [{ scale }]` with zero React re-renders per frame.
+4. **"How do you handle Trust On First Use (TOFU)?"** On first handshake, we store the peer's EC P-256 public key in SQLite `users`. On future reconnects, if the key differs for the same UUID, we flag `keyMismatchWarning` and display a security alert in the Peer details sheet.

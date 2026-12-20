@@ -75,7 +75,7 @@ Track live stage-by-stage progress in [`docs/roadmap/todo.mdx`](./docs/roadmap/t
 
 - [x] **Phase 0: Technical Feasibility** — Validate Nearby Connections P2P transport and payload exchange on physical devices.
 - [x] **Phase 1: Foundation & Identity** — Offline profile creation, SQLite schemas, migrations, and permission management.
-- [ ] **Phase 2: Discovery & Handshake** — Animated radar interface, advertising/discovery lifecycle, and connection negotiation.
+- [x] **Phase 2: Discovery & Handshake** — Animated radar interface, advertising/discovery lifecycle, and connection negotiation.
 - [ ] **Phase 3: Offline Messaging & Sync** — P2P envelope protocol, persistent outbox, delivery receipts, and reconnect sync.
 - [ ] **Phase 4: Resumable File Transfers** — Chunk-based binary transfers, SHA-256 checksums, and interrupt recovery.
 - [ ] **Phase 5: Hardening & Security** — Retry policies, battery optimization, and peer trust verification.

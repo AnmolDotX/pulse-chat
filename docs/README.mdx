@@ -35,7 +35,9 @@ This folder is the project's knowledge base. Read it to understand **what** we b
 7. [Stage 0 LLD: native transport layer](./system-design/lld/stage-0-native-transport.mdx)
 8. [Stage 1: Identity, SQLite, and onboarding](./implementation-walkthrough/02-stage-1-identity-sqlite-onboarding.mdx)
 9. [Stage 1 LLD: persistence and identity](./system-design/lld/stage-1-persistence-identity.mdx)
-10. [UI/UX design decisions](./uiux-design-decisions/01-design-language.mdx)
+10. [Stage 2: Radar, Alerts, and handshake](./implementation-walkthrough/03-stage-2-radar-alerts-handshake.mdx)
+11. [Stage 2 LLD: radar, handshake, and navigation](./system-design/lld/stage-2-radar-handshake-navigation.mdx)
+12. [UI/UX design decisions](./uiux-design-decisions/01-design-language.mdx)
 
 ---
 
@@ -46,8 +48,8 @@ This folder is the project's knowledge base. Read it to understand **what** we b
 | Pre-work | Template cleanup, dev-client setup, learning (Todo) app | ✅ Done |
 | 0 | Nearby Connections native feasibility (Android) | ✅ Done (verified on Vivo V2356 + Motorola Edge 60 Pro) |
 | 1 | SQLite, local identity, onboarding | ✅ Done (verified offline on physical Android device) |
-| 2 | Navigation shell, Radar, Alerts, connected devices | ⏳ Next |
-| 3 | Offline 1-to-1 messaging and sync | Planned |
+| 2 | Navigation shell, Radar, Alerts, connected devices | ✅ Done (polished theme switcher, draggable sheet, friendly errors) |
+| 3 | Offline 1-to-1 messaging and sync | ⏳ Next |
 | 4 | Resumable file sharing | Planned |
 | 5 | Reliability and hardening | Planned |
 | 6 | Release readiness | Planned |
@@ -80,6 +82,10 @@ Each time a stage (or a large part of one) ships, update the docs **in the same 
 
 **No.** They exist only in the Git repository.
 
-- Metro bundles only the JavaScript reachable from the app entry (`expo-router/entry` → `src/app/`). Nothing imports `docs/`, so it can never reach the JS bundle.
-- Android native assets come only from `assets/` files referenced in `app.json`, or from `require()` calls in app code. `docs/` is neither.
-- As an extra guard, [`metro.config.js`](../metro.config.js) adds `docs/` to Metro's `resolver.blockList`. Metro won't watch or resolve anything in it, even if someone imports a doc by mistake.
+- Metro bundles only the JavaScript reachable from the app entry (`expo-router/entry` → `src/app/`). Nothing imports `docs/`, `.agents/`, or `website/`, so none of them can reach the JS bundle.
+- Android native assets come only from `assets/` files referenced in `app.json`, or from `require()` calls in app code.
+- As an extra guard, [`metro.config.js`](../metro.config.js) adds `docs/`, `.agents/`, and `website/` to Metro's `resolver.blockList`, and [`tsconfig.json`](../tsconfig.json) excludes them from root typechecking.
+
+### Companion website (`website/`)
+
+The repository also includes a standalone static Astro landing page in [`website/`](../website) (SEO-first, zero app coupling) for sharing the upcoming GitHub Releases APK link. Run it independently with `pnpm --dir website run dev` or build with `pnpm --dir website run build`.
