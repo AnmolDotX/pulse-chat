@@ -1,62 +1,272 @@
-import { Pressable, StyleSheet, Text, View } from "react-native";
-import { useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import { Alert, AppState, Pressable, StyleSheet, Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { useFocusEffect, useRouter } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { useSharedValue } from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { ConnectedDevicesSheet } from "@/components/ConnectedDevicesSheet";
+import { RadarCanvas } from "@/components/RadarCanvas";
+import { NetworkingCoordinator } from "@/core/networking/NetworkingCoordinator";
+import { PermissionManager } from "@/core/permissions/PermissionManager";
 import { useAppStore } from "@/core/state/appStore";
-import { Colors } from "@/theme/colors";
+import { useConnectionStore } from "@/core/state/connectionStore";
+import {
+  useDiscoveryStore,
+  type NearbyStranger,
+} from "@/core/state/discoveryStore";
+import { useTheme } from "@/theme/useTheme";
 
-const dark = Colors.dark;
-
-export default function RadarPlaceholderScreen() {
+export default function RadarScreen() {
   const router = useRouter();
+  const { colors, isDark } = useTheme();
+  const userPausedRef = useRef(false);
+  const sheetProgress = useSharedValue(0);
+
   const profile = useAppStore((s) => s.profile);
-  const radiosReady = useAppStore((s) => s.radiosReady);
+  const permissionsGranted = useAppStore((s) => s.permissionsGranted);
+  const radioStatus = useAppStore((s) => s.radioStatus);
+  const refreshReadiness = useAppStore((s) => s.refreshReadiness);
+
+  const isDiscovering = useDiscoveryStore((s) => s.isDiscovering);
+  const isAdvertising = useDiscoveryStore((s) => s.isAdvertising);
+  const lastError = useDiscoveryStore((s) => s.lastError);
+  const nearbyStrangersMap = useDiscoveryStore((s) => s.nearbyStrangers);
+
+  const pendingIncomingMap = useConnectionStore((s) => s.pendingIncoming);
+  const outgoingRequestEndpointId = useConnectionStore(
+    (s) => s.outgoingRequestEndpointId
+  );
+
+  const strangers = useMemo(
+    () => Object.values(nearbyStrangersMap),
+    [nearbyStrangersMap]
+  );
+  const pendingCount = useMemo(
+    () => Object.keys(pendingIncomingMap).length,
+    [pendingIncomingMap]
+  );
+
+  const canRunNearby =
+    Boolean(profile) &&
+    permissionsGranted &&
+    radioStatus.bluetoothEnabled &&
+    radioStatus.wifiEnabled;
+
+  useEffect(() => {
+    if (!profile || !canRunNearby || userPausedRef.current) return;
+    void NetworkingCoordinator.start(profile);
+  }, [canRunNearby, profile]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
+        void (async () => {
+          const readiness = await refreshReadiness();
+          const currentProfile = useAppStore.getState().profile;
+          if (
+            currentProfile &&
+            readiness.permissionsGranted &&
+            readiness.radioStatus.bluetoothEnabled &&
+            readiness.radioStatus.wifiEnabled &&
+            !userPausedRef.current
+          ) {
+            void NetworkingCoordinator.start(currentProfile);
+          }
+        })();
+      }
+    });
+    return () => sub.remove();
+  }, [refreshReadiness]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void NetworkingCoordinator.refreshTrustedPeers();
+    }, [])
+  );
+
+  const handleToggleDiscovery = () => {
+    if (!profile) return;
+    if (isDiscovering || isAdvertising) {
+      userPausedRef.current = true;
+      void NetworkingCoordinator.stop();
+      return;
+    }
+
+    if (!canRunNearby) {
+      Alert.alert(
+        "Nearby Radios Off",
+        "Enable Bluetooth, Wi-Fi, and Nearby permissions to scan for devices.",
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Enable Bluetooth",
+            onPress: () => void PermissionManager.requestEnableBluetooth(),
+          },
+        ]
+      );
+      return;
+    }
+
+    userPausedRef.current = false;
+    void NetworkingCoordinator.start(profile);
+  };
+
+  const handleSelectStranger = (stranger: NearbyStranger) => {
+    if (outgoingRequestEndpointId === stranger.endpointId) return;
+    void NetworkingCoordinator.requestConnection(stranger.endpointId).catch(
+      () => {
+        Alert.alert(
+          "Connection Failed",
+          "Could not send the connection request. Make sure the device is still nearby."
+        );
+      }
+    );
+  };
+
+  const handleReconnect = (endpointId: string) => {
+    void NetworkingCoordinator.requestConnection(endpointId).catch(() => {
+      Alert.alert(
+        "Reconnect Failed",
+        "Could not reconnect. Make sure the device is still in range."
+      );
+    });
+  };
+
+  const showRadioBanner =
+    !radioStatus.bluetoothEnabled || !radioStatus.wifiEnabled;
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <View style={styles.container}>
-        <View style={styles.topRow}>
-          <View style={styles.statusPill}>
-            <View
-              style={[
-                styles.statusDot,
-                radiosReady ? styles.dotReady : styles.dotWarn,
-              ]}
-            />
-            <Text style={styles.statusText}>
-              {radiosReady ? "Radios ready" : "Check Bluetooth / Wi-Fi"}
-            </Text>
-          </View>
-        </View>
+    <SafeAreaView
+      edges={["top"]}
+      style={[styles.safeArea, { backgroundColor: colors.background }]}
+    >
+      <StatusBar style={isDark ? "light" : "dark"} />
 
-        <View style={styles.center}>
-          <View style={styles.ringOuter}>
-            <View style={styles.ringInner}>
-              <Text style={styles.centerEmoji}>
-                {profile?.avatarValue ?? "📡"}
+      {/* Top Bar: Discovery status toggle + Alerts bell */}
+      <View style={styles.topBar}>
+        <Pressable
+          onPress={handleToggleDiscovery}
+          style={({ pressed }) => [
+            styles.statusPill,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+            pressed ? styles.pressed : null,
+          ]}
+        >
+          <View
+            style={[
+              styles.statusDot,
+              {
+                backgroundColor: isDiscovering
+                  ? colors.success
+                  : colors.textMuted,
+              },
+            ]}
+          />
+          <Text style={[styles.statusText, { color: colors.textPrimary }]}>
+            {isDiscovering ? "Discovering…" : "Discovery paused"}
+          </Text>
+          <Ionicons
+            name={isDiscovering ? "pause" : "play"}
+            size={13}
+            color={colors.textSecondary}
+          />
+        </Pressable>
+
+        <Pressable
+          onPress={() => router.push("/alerts")}
+          style={({ pressed }) => [
+            styles.bellButton,
+            {
+              backgroundColor:
+                pendingCount > 0 ? colors.accentSoft : colors.surface,
+              borderColor: pendingCount > 0 ? colors.accent : colors.border,
+            },
+            pressed ? styles.pressed : null,
+          ]}
+        >
+          <Ionicons
+            name={pendingCount > 0 ? "notifications" : "notifications-outline"}
+            size={21}
+            color={pendingCount > 0 ? colors.accent : colors.textPrimary}
+          />
+          {pendingCount > 0 ? (
+            <View style={[styles.bellBadge, { backgroundColor: colors.accent }]}>
+              <Text
+                style={[styles.bellBadgeText, { color: colors.accentText }]}
+              >
+                {pendingCount > 9 ? "9+" : pendingCount}
               </Text>
             </View>
-          </View>
-          <Text style={styles.title}>
-            Welcome, {profile?.displayName ?? "Pulse User"}
-          </Text>
-          <Text style={styles.subtitle}>
-            Stage 1 identity & SQLite bootstrap complete. Animated Radar,
-            floating bottom bar, and Alerts arrive in Stage 2.
-          </Text>
+          ) : null}
+        </Pressable>
+      </View>
 
-          <Pressable
-            onPress={() => router.push("/dev-nearby")}
-            style={({ pressed }) => [
-              styles.benchButton,
-              pressed ? styles.pressed : null,
-            ]}
+      {showRadioBanner ? (
+        <View
+          style={[
+            styles.banner,
+            {
+              backgroundColor: colors.warningSoft,
+              borderColor: colors.warning,
+            },
+          ]}
+        >
+          <Ionicons name="warning-outline" size={16} color={colors.warning} />
+          <Text
+            style={[styles.bannerText, { color: colors.textPrimary }]}
+            numberOfLines={2}
           >
-            <Text style={styles.benchButtonText}>
-              Open Stage 0 Nearby Test Bench
+            {!radioStatus.bluetoothEnabled
+              ? "Bluetooth is off. Turn it on to discover peers."
+              : "Wi-Fi is off. Turn it on for faster direct links."}
+          </Text>
+          <Pressable
+            onPress={() =>
+              !radioStatus.bluetoothEnabled
+                ? void PermissionManager.requestEnableBluetooth()
+                : void PermissionManager.openWifiSettings()
+            }
+            style={[styles.bannerAction, { backgroundColor: colors.warning }]}
+          >
+            <Text style={styles.bannerActionText}>
+              {!radioStatus.bluetoothEnabled ? "Enable" : "Wi-Fi"}
             </Text>
           </Pressable>
         </View>
-      </View>
+      ) : null}
+
+      {lastError ? (
+        <View
+          style={[styles.errorBanner, { backgroundColor: colors.dangerSoft }]}
+        >
+          <Text
+            style={[styles.errorBannerText, { color: colors.textPrimary }]}
+            numberOfLines={2}
+          >
+            {lastError}
+          </Text>
+          <Pressable
+            onPress={() => useDiscoveryStore.getState().setLastError(null)}
+          >
+            <Ionicons name="close" size={16} color={colors.danger} />
+          </Pressable>
+        </View>
+      ) : null}
+
+      <RadarCanvas
+        localAvatar={profile?.avatarValue ?? "🦊"}
+        isDiscovering={isDiscovering}
+        strangers={strangers}
+        outgoingRequestEndpointId={outgoingRequestEndpointId}
+        sheetProgress={sheetProgress}
+        onSelectStranger={handleSelectStranger}
+      />
+
+      <ConnectedDevicesSheet
+        sheetProgress={sheetProgress}
+        onReconnect={handleReconnect}
+      />
     </SafeAreaView>
   );
 }
@@ -64,27 +274,22 @@ export default function RadarPlaceholderScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: dark.background,
   },
-  container: {
-    flex: 1,
-    paddingHorizontal: 20,
-    paddingTop: 12,
-  },
-  topRow: {
+  topBar: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 18,
+    paddingTop: 8,
+    paddingBottom: 8,
   },
   statusPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    backgroundColor: dark.surface,
     borderWidth: 1,
-    borderColor: dark.border,
     paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingVertical: 9,
     borderRadius: 999,
   },
   statusDot: {
@@ -92,71 +297,74 @@ const styles = StyleSheet.create({
     height: 8,
     borderRadius: 4,
   },
-  dotReady: {
-    backgroundColor: dark.success,
-  },
-  dotWarn: {
-    backgroundColor: dark.warning,
-  },
   statusText: {
     fontSize: 13,
-    fontWeight: "600",
-    color: dark.textPrimary,
+    fontWeight: "700",
   },
-  center: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 14,
-    paddingHorizontal: 12,
-  },
-  ringOuter: {
-    width: 148,
-    height: 148,
-    borderRadius: 74,
+  bellButton: {
+    position: "relative",
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: dark.border,
-    backgroundColor: dark.accentSoft,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 8,
-  },
-  ringInner: {
-    width: 84,
-    height: 84,
-    borderRadius: 42,
-    backgroundColor: dark.surface,
-    borderWidth: 1.5,
-    borderColor: dark.accent,
     alignItems: "center",
     justifyContent: "center",
   },
-  centerEmoji: {
-    fontSize: 34,
+  bellBadge: {
+    position: "absolute",
+    top: -3,
+    right: -3,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  title: {
-    fontSize: 24,
+  bellBadgeText: {
+    fontSize: 10,
     fontWeight: "800",
-    color: dark.textPrimary,
-    textAlign: "center",
   },
-  subtitle: {
-    fontSize: 14,
-    lineHeight: 21,
-    color: dark.textSecondary,
-    textAlign: "center",
+  banner: {
+    marginHorizontal: 18,
+    marginTop: 4,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
   },
-  benchButton: {
-    marginTop: 8,
-    backgroundColor: dark.accent,
-    paddingHorizontal: 20,
-    paddingVertical: 13,
+  bannerText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  bannerAction: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: 999,
   },
-  benchButtonText: {
-    color: dark.accentText,
+  bannerActionText: {
+    color: "#111613",
+    fontSize: 12,
     fontWeight: "700",
-    fontSize: 14,
+  },
+  errorBanner: {
+    marginHorizontal: 18,
+    marginTop: 6,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  errorBannerText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: "600",
   },
   pressed: {
     opacity: 0.78,

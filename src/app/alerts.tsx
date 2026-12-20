@@ -1,0 +1,270 @@
+import { useMemo } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { NetworkingCoordinator } from "@/core/networking/NetworkingCoordinator";
+import { useConnectionStore } from "@/core/state/connectionStore";
+import { useTheme } from "@/theme/useTheme";
+
+function formatElapsed(timestamp: number): string {
+  const diffSec = Math.floor((Date.now() - timestamp) / 1000);
+  if (diffSec < 15) return "now";
+  if (diffSec < 60) return `${diffSec}s`;
+  const diffMin = Math.floor(diffSec / 60);
+  return `${diffMin}m`;
+}
+
+export default function AlertsScreen() {
+  const router = useRouter();
+  const { colors, isDark } = useTheme();
+  const pendingMap = useConnectionStore((s) => s.pendingIncoming);
+
+  const requests = useMemo(
+    () => Object.values(pendingMap).sort((a, b) => b.receivedAt - a.receivedAt),
+    [pendingMap]
+  );
+
+  return (
+    <SafeAreaView
+      style={[styles.safeArea, { backgroundColor: colors.background }]}
+    >
+      <StatusBar style={isDark ? "light" : "dark"} />
+      <View style={styles.header}>
+        <Pressable
+          onPress={() => router.back()}
+          style={({ pressed }) => [
+            styles.closeButton,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+            pressed ? styles.pressed : null,
+          ]}
+        >
+          <Ionicons name="chevron-back" size={20} color={colors.textPrimary} />
+        </Pressable>
+        <Text style={[styles.title, { color: colors.textPrimary }]}>Alerts</Text>
+        <View
+          style={[styles.countBadge, { backgroundColor: colors.accentSoft }]}
+        >
+          <Text style={[styles.countText, { color: colors.accent }]}>
+            {requests.length} pending
+          </Text>
+        </View>
+      </View>
+
+      <ScrollView contentContainerStyle={styles.content}>
+        {requests.length === 0 ? (
+          <View
+            style={[
+              styles.emptyCard,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <View
+              style={[
+                styles.emptyIcon,
+                { backgroundColor: colors.surfaceMuted },
+              ]}
+            >
+              <Ionicons
+                name="notifications-off-outline"
+                size={28}
+                color={colors.textMuted}
+              />
+            </View>
+            <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+              No pending requests
+            </Text>
+            <Text
+              style={[styles.emptySubtitle, { color: colors.textSecondary }]}
+            >
+              When a nearby Pulse user taps your avatar on the Radar, their
+              connection request will appear here.
+            </Text>
+          </View>
+        ) : (
+          requests.map((req) => (
+            <View
+              key={req.endpointId}
+              style={[
+                styles.requestCard,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+            >
+              <View
+                style={[styles.avatar, { backgroundColor: colors.accentSoft }]}
+              >
+                <Text style={styles.avatarEmoji}>{req.avatarValue}</Text>
+              </View>
+
+              <View style={styles.meta}>
+                <Text
+                  style={[styles.requestTitle, { color: colors.textPrimary }]}
+                  numberOfLines={1}
+                >
+                  {req.displayName} wants to connect
+                </Text>
+                <Text
+                  style={[styles.requestSub, { color: colors.textSecondary }]}
+                >
+                  Code: {req.authenticationDigits} ·{" "}
+                  {formatElapsed(req.receivedAt)}
+                </Text>
+              </View>
+
+              <View style={styles.actions}>
+                <Pressable
+                  onPress={() =>
+                    void NetworkingCoordinator.declineIncoming(req.endpointId)
+                  }
+                  style={({ pressed }) => [
+                    styles.circleBtn,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                    pressed ? styles.pressed : null,
+                  ]}
+                >
+                  <Ionicons
+                    name="close"
+                    size={19}
+                    color={colors.textSecondary}
+                  />
+                </Pressable>
+
+                <Pressable
+                  onPress={() =>
+                    void NetworkingCoordinator.acceptIncoming(req.endpointId)
+                  }
+                  style={({ pressed }) => [
+                    styles.circleBtn,
+                    {
+                      backgroundColor: colors.accentSoft,
+                      borderColor: colors.accent,
+                    },
+                    pressed ? styles.pressed : null,
+                  ]}
+                >
+                  <Ionicons name="checkmark" size={19} color={colors.accent} />
+                </Pressable>
+              </View>
+            </View>
+          ))
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+  },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    paddingBottom: 14,
+    gap: 12,
+  },
+  closeButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  title: {
+    flex: 1,
+    fontSize: 28,
+    fontWeight: "800",
+    letterSpacing: -0.5,
+  },
+  countBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  countText: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  content: {
+    paddingHorizontal: 18,
+    paddingBottom: 32,
+    gap: 12,
+  },
+  emptyCard: {
+    marginTop: 48,
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 28,
+    alignItems: "center",
+    gap: 10,
+  },
+  emptyIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 4,
+  },
+  emptyTitle: {
+    fontSize: 17,
+    fontWeight: "700",
+  },
+  emptySubtitle: {
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: "center",
+  },
+  requestCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 14,
+    gap: 12,
+  },
+  avatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarEmoji: {
+    fontSize: 22,
+  },
+  meta: {
+    flex: 1,
+    gap: 3,
+  },
+  requestTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  requestSub: {
+    fontSize: 12,
+    fontVariant: ["tabular-nums"],
+  },
+  actions: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  circleBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pressed: {
+    opacity: 0.75,
+  },
+});

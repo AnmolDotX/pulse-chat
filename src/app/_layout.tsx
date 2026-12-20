@@ -3,12 +3,14 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useAppStore } from "@/core/state/appStore";
-import { Colors } from "@/theme/colors";
+import { useTheme } from "@/theme/useTheme";
 
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
+  const { colors, isDark } = useTheme();
   const isBootstrapped = useAppStore((s) => s.isBootstrapped);
   const bootstrapError = useAppStore((s) => s.bootstrapError);
   const onboardingCompleted = useAppStore((s) => s.onboardingCompleted);
@@ -30,20 +32,41 @@ export default function RootLayout() {
 
   if (bootstrapError) {
     return (
-      <View style={styles.errorContainer}>
-        <Text style={styles.errorTitle}>Unable to start Pulse</Text>
-        <Text style={styles.errorMessage}>{bootstrapError}</Text>
-        <Pressable style={styles.retryButton} onPress={() => void bootstrap()}>
-          <Text style={styles.retryText}>Retry</Text>
-        </Pressable>
-      </View>
+      <GestureHandlerRootView style={styles.flex}>
+        <View
+          style={[
+            styles.errorContainer,
+            { backgroundColor: colors.background },
+          ]}
+        >
+          <Text style={[styles.errorTitle, { color: colors.textPrimary }]}>
+            Unable to start Pulse
+          </Text>
+          <Text style={[styles.errorMessage, { color: colors.textSecondary }]}>
+            {bootstrapError}
+          </Text>
+          <Pressable
+            style={[styles.retryButton, { backgroundColor: colors.accent }]}
+            onPress={() => void bootstrap()}
+          >
+            <Text style={[styles.retryText, { color: colors.accentText }]}>
+              Retry
+            </Text>
+          </Pressable>
+        </View>
+      </GestureHandlerRootView>
     );
   }
 
   return (
-    <>
-      <StatusBar style="dark" />
-      <Stack screenOptions={{ headerShown: false }}>
+    <GestureHandlerRootView style={styles.flex}>
+      <StatusBar style={isDark ? "light" : "dark"} />
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: colors.background },
+        }}
+      >
         <Stack.Protected guard={!onboardingCompleted}>
           <Stack.Screen name="(onboarding)" />
         </Stack.Protected>
@@ -51,46 +74,51 @@ export default function RootLayout() {
         <Stack.Protected guard={onboardingCompleted}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen
-            name="dev-nearby"
+            name="alerts"
             options={{
-              headerShown: true,
-              title: "Stage 0 Nearby Bench",
+              presentation: "modal",
+              animation: "slide_from_bottom",
+            }}
+          />
+          <Stack.Screen
+            name="peer/[id]"
+            options={{
+              presentation: "formSheet",
+              sheetAllowedDetents: [0.55, 0.85],
             }}
           />
         </Stack.Protected>
       </Stack>
-    </>
+    </GestureHandlerRootView>
   );
 }
 
 const styles = StyleSheet.create({
+  flex: {
+    flex: 1,
+  },
   errorContainer: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
     padding: 24,
-    backgroundColor: Colors.light.background,
     gap: 12,
   },
   errorTitle: {
     fontSize: 20,
     fontWeight: "700",
-    color: Colors.light.textPrimary,
   },
   errorMessage: {
     fontSize: 14,
-    color: Colors.light.textSecondary,
     textAlign: "center",
   },
   retryButton: {
     marginTop: 8,
-    backgroundColor: Colors.light.accent,
     paddingHorizontal: 24,
     paddingVertical: 12,
     borderRadius: 999,
   },
   retryText: {
-    color: Colors.light.accentText,
     fontWeight: "600",
     fontSize: 15,
   },

@@ -1,17 +1,33 @@
 import { StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import { Colors } from "@/theme/colors";
-
-const theme = Colors.light;
+import { StatusBar } from "expo-status-bar";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useTheme } from "@/theme/useTheme";
 
 export default function TransfersPlaceholderScreen() {
+  const { colors, isDark } = useTheme();
+  const insets = useSafeAreaInsets();
+  const bottomPadding = Math.max(insets.bottom, 12) + 84;
+
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <View style={styles.container}>
-        <Text style={styles.title}>Transfers</Text>
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>No file transfers yet</Text>
-          <Text style={styles.cardBody}>
+    <SafeAreaView
+      edges={["top"]}
+      style={[styles.safeArea, { backgroundColor: colors.background }]}
+    >
+      <StatusBar style={isDark ? "light" : "dark"} />
+      <View style={[styles.container, { paddingBottom: bottomPadding }]}>
+        <Text style={[styles.title, { color: colors.textPrimary }]}>
+          Transfers
+        </Text>
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
+            No file transfers yet
+          </Text>
+          <Text style={[styles.cardBody, { color: colors.textSecondary }]}>
             Resumable 256 KB chunked file transfers with SHA-256 verification
             will be built in Stage 4.
           </Text>
@@ -22,17 +38,15 @@ export default function TransfersPlaceholderScreen() {
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: theme.background },
+  safeArea: { flex: 1 },
   container: { flex: 1, paddingHorizontal: 20, paddingTop: 16, gap: 16 },
-  title: { fontSize: 30, fontWeight: "800", color: theme.textPrimary },
+  title: { fontSize: 30, fontWeight: "800" },
   card: {
-    backgroundColor: theme.surface,
     borderRadius: 20,
     padding: 20,
     borderWidth: 1,
-    borderColor: theme.border,
     gap: 6,
   },
-  cardTitle: { fontSize: 16, fontWeight: "700", color: theme.textPrimary },
-  cardBody: { fontSize: 14, lineHeight: 20, color: theme.textSecondary },
+  cardTitle: { fontSize: 16, fontWeight: "700" },
+  cardBody: { fontSize: 14, lineHeight: 20 },
 });

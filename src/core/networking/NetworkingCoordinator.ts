@@ -1,0 +1,494 @@
+import { Vibration } from "react-native";
+import { UserRepository } from "@/core/database/repositories/UserRepository";
+import { useAppStore } from "@/core/state/appStore";
+import { useConnectionStore } from "@/core/state/connectionStore";
+import { useDiscoveryStore } from "@/core/state/discoveryStore";
+import type { LocalProfile, PeerUser } from "@/core/types/models";
+import type {
+  ConnectionInitiatedEvent,
+  ConnectionResultEvent,
+  DisconnectedEvent,
+  EndpointFoundEvent,
+  EndpointLostEvent,
+  NetworkErrorEvent,
+  PayloadReceivedEvent,
+} from "../../../modules/native-pulse-apis/src/NativePulseApis.types";
+import { computeIdHint, decodeEndpointName, encodeEndpointName } from "./endpointCodec";
+import {
+  createEnvelope,
+  helloPayloadSchema,
+  MAX_CONTROL_PAYLOAD_BYTES,
+  parseEnvelope,
+  serializeEnvelope,
+  type HelloPayload,
+  type PulseEnvelope,
+} from "./protocol/envelope";
+import { NearbyTransport } from "./transport/NearbyTransport";
+import type { P2PTransport } from "./transport/P2PTransport";
+
+export const SERVICE_ID = "com.zarasana.pulsechat";
+const INCOMING_REQUEST_TIMEOUT_MS = 45_000;
+const SUPPORTED_FEATURES = ["MESSAGING", "FILE_TRANSFER", "READ_RECEIPTS", "SYNC"];
+
+function isAlreadyActiveError(
+  message: string,
+  kind: "advertising" | "discovery"
+): boolean {
+  if (kind === "advertising") {
+    return (
+      message.includes("8001") ||
+      message.includes("STATUS_ALREADY_ADVERTISING")
+    );
+  }
+  return (
+    message.includes("8002") ||
+    message.includes("STATUS_ALREADY_DISCOVERING")
+  );
+}
+
+function toFriendlyNetworkError(message: string): string | null {
+  if (
+    message.includes("8001") ||
+    message.includes("STATUS_ALREADY_ADVERTISING") ||
+    message.includes("8002") ||
+    message.includes("STATUS_ALREADY_DISCOVERING") ||
+    message.includes("8009") ||
+    message.includes("STATUS_OUT_OF_ORDER")
+  ) {
+    return null;
+  }
+  if (message.includes("8007") || message.includes("STATUS_RADIO_ERROR")) {
+    return "Bluetooth or Wi-Fi is turned off. Enable both to discover nearby devices.";
+  }
+  if (message.includes("8034") || message.includes("MISSING_PERMISSION")) {
+    return "Nearby permissions are missing. Please grant them in Settings.";
+  }
+  return "Nearby connection interrupted. Tap to retry.";
+}
+
+export type ApplicationEnvelopeListener = (
+  endpointId: string,
+  envelope: PulseEnvelope<unknown>
+) => void;
+
+class NetworkingCoordinatorImpl {
+  private transport: P2PTransport = NearbyTransport;
+  private initialized = false;
+  private unsubscribe: (() => void) | null = null;
+  private localProfile: LocalProfile | null = null;
+  private pendingTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
+  private lastKnownNames = new Map<string, { displayName: string; avatarValue: string }>();
+  private appListeners = new Set<ApplicationEnvelopeListener>();
+
+  private clearRequestTimeout(endpointId: string): void {
+    const timer = this.pendingTimeouts.get(endpointId);
+    if (timer) {
+      clearTimeout(timer);
+      this.pendingTimeouts.delete(endpointId);
+    }
+  }
+
+  private clearAllTimeouts(): void {
+    for (const timer of this.pendingTimeouts.values()) {
+      clearTimeout(timer);
+    }
+    this.pendingTimeouts.clear();
+  }
+
+  private findTrustedPeerByHint(idHint: string | null): PeerUser | null {
+    if (!idHint) return null;
+    const peers = useConnectionStore.getState().trustedPeers;
+    return peers.find((peer) => computeIdHint(peer.id) === idHint) ?? null;
+  }
+
+  private ensureSubscribed(): void {
+    if (this.unsubscribe) return;
+    this.unsubscribe = this.transport.subscribe({
+      onEndpointFound: (ev) => this.handleEndpointFound(ev),
+      onEndpointLost: (ev) => this.handleEndpointLost(ev),
+      onConnectionInitiated: (ev) => this.handleConnectionInitiated(ev),
+      onConnectionResult: (ev) => this.handleConnectionResult(ev),
+      onDisconnected: (ev) => this.handleDisconnected(ev),
+      onPayloadReceived: (ev) => {
+        void this.handlePayloadReceived(ev);
+      },
+      onNetworkError: (ev) => this.handleNetworkError(ev),
+    });
+  }
+
+  async refreshTrustedPeers(): Promise<void> {
+    const peers = await UserRepository.getTrustedPeers();
+    useConnectionStore.getState().setTrustedPeers(peers);
+  }
+
+  async start(profile: LocalProfile): Promise<void> {
+    this.localProfile = profile;
+    await this.refreshTrustedPeers();
+
+    if (!this.initialized) {
+      await this.transport.initialize(SERVICE_ID);
+      this.initialized = true;
+    }
+
+    this.ensureSubscribed();
+
+    const discovery = useDiscoveryStore.getState();
+    discovery.setLastError(null);
+
+    const endpointName = encodeEndpointName(profile);
+
+    try {
+      if (!discovery.isAdvertising) {
+        await this.transport.startAdvertising(endpointName);
+        useDiscoveryStore.getState().setAdvertising(true);
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Failed to start advertising.";
+      if (isAlreadyActiveError(msg, "advertising")) {
+        useDiscoveryStore.getState().setAdvertising(true);
+      } else {
+        useDiscoveryStore.getState().setAdvertising(false);
+        const friendly = toFriendlyNetworkError(msg);
+        if (friendly) {
+          useDiscoveryStore.getState().setLastError(friendly);
+        }
+      }
+    }
+
+    try {
+      if (!useDiscoveryStore.getState().isDiscovering) {
+        await this.transport.startDiscovery();
+        useDiscoveryStore.getState().setDiscovering(true);
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Failed to start discovery.";
+      if (isAlreadyActiveError(msg, "discovery")) {
+        useDiscoveryStore.getState().setDiscovering(true);
+      } else {
+        useDiscoveryStore.getState().setDiscovering(false);
+        const friendly = toFriendlyNetworkError(msg);
+        if (friendly) {
+          useDiscoveryStore.getState().setLastError(friendly);
+        }
+      }
+    }
+  }
+
+  async stop(): Promise<void> {
+    this.clearAllTimeouts();
+    try {
+      await this.transport.stopAdvertising();
+    } catch {
+      // Ignore stop errors when already stopped
+    }
+    try {
+      await this.transport.stopDiscovery();
+    } catch {
+      // Ignore stop errors when already stopped
+    }
+    const discovery = useDiscoveryStore.getState();
+    discovery.setAdvertising(false);
+    discovery.setDiscovering(false);
+  }
+
+  async requestConnection(endpointId: string): Promise<void> {
+    const profile = this.localProfile ?? useAppStore.getState().profile;
+    if (!profile) {
+      throw new Error("Local profile is not ready.");
+    }
+    this.localProfile = profile;
+
+    useConnectionStore.getState().setOutgoingRequestEndpointId(endpointId);
+    useDiscoveryStore.getState().setLastError(null);
+
+    try {
+      await this.transport.requestConnection(endpointId, encodeEndpointName(profile));
+    } catch (error) {
+      useConnectionStore.getState().setOutgoingRequestEndpointId(null);
+      const msg = error instanceof Error ? error.message : "Connection request failed.";
+      const friendly = toFriendlyNetworkError(msg);
+      if (friendly) {
+        useDiscoveryStore.getState().setLastError(friendly);
+      }
+      throw error;
+    }
+  }
+
+  async acceptIncoming(endpointId: string): Promise<void> {
+    this.clearRequestTimeout(endpointId);
+    useConnectionStore.getState().removePendingIncoming(endpointId);
+
+    try {
+      await this.transport.acceptConnection(endpointId);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Failed to accept connection.";
+      const friendly = toFriendlyNetworkError(msg);
+      if (friendly) {
+        useDiscoveryStore.getState().setLastError(friendly);
+      }
+    }
+  }
+
+  async declineIncoming(endpointId: string): Promise<void> {
+    this.clearRequestTimeout(endpointId);
+    useConnectionStore.getState().removePendingIncoming(endpointId);
+
+    try {
+      await this.transport.rejectConnection(endpointId);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Failed to decline connection.";
+      const friendly = toFriendlyNetworkError(msg);
+      if (friendly) {
+        useDiscoveryStore.getState().setLastError(friendly);
+      }
+    }
+  }
+
+  async disconnectPeer(userId: string): Promise<void> {
+    const endpointId = useConnectionStore.getState().userIdToEndpoint[userId];
+    if (!endpointId) return;
+
+    try {
+      await this.transport.disconnect(endpointId);
+    } finally {
+      useConnectionStore.getState().removeActiveSession(endpointId);
+    }
+  }
+
+  async forgetPeer(userId: string): Promise<void> {
+    await this.disconnectPeer(userId);
+    await UserRepository.deletePeer(userId);
+    useDiscoveryStore.getState().clearPeerInRange(userId);
+    await this.refreshTrustedPeers();
+  }
+
+  onApplicationEnvelope(listener: ApplicationEnvelopeListener): () => void {
+    this.appListeners.add(listener);
+    return () => {
+      this.appListeners.delete(listener);
+    };
+  }
+
+  private async sendHello(
+    endpointId: string,
+    type: "HELLO" | "HELLO_ACK",
+    recipientId = "unknown"
+  ): Promise<void> {
+    const profile = this.localProfile ?? useAppStore.getState().profile;
+    if (!profile) return;
+
+    const payload: HelloPayload = {
+      displayName: profile.displayName,
+      avatarType: profile.avatarType,
+      avatarValue: profile.avatarValue,
+      publicKey: profile.publicKey,
+      supportedFeatures: SUPPORTED_FEATURES,
+      maxPayloadSize: MAX_CONTROL_PAYLOAD_BYTES,
+    };
+
+    const envelope = createEnvelope({
+      type,
+      senderId: profile.id,
+      recipientId,
+      payload,
+    });
+
+    try {
+      await this.transport.sendBytes(endpointId, serializeEnvelope(envelope));
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : `Failed to send ${type}.`;
+      useDiscoveryStore.getState().setLastError(msg);
+    }
+  }
+
+  private handleEndpointFound(ev: EndpointFoundEvent): void {
+    const decoded = decodeEndpointName(ev.endpointName);
+    this.lastKnownNames.set(ev.endpointId, {
+      displayName: decoded.displayName,
+      avatarValue: decoded.avatarValue,
+    });
+
+    const connState = useConnectionStore.getState();
+    const matchedPeer = this.findTrustedPeerByHint(decoded.idHint);
+
+    if (matchedPeer) {
+      useDiscoveryStore.getState().setPeerInRange(matchedPeer.id, ev.endpointId);
+      return;
+    }
+
+    if (connState.activeSessions[ev.endpointId]) {
+      useDiscoveryStore.getState().removeStranger(ev.endpointId);
+      return;
+    }
+
+    useDiscoveryStore.getState().upsertStranger({
+      endpointId: ev.endpointId,
+      displayName: decoded.displayName,
+      avatarValue: decoded.avatarValue,
+      idHint: decoded.idHint,
+    });
+  }
+
+  private handleEndpointLost(ev: EndpointLostEvent): void {
+    const discovery = useDiscoveryStore.getState();
+    discovery.removeStranger(ev.endpointId);
+    discovery.removeEndpointFromInRange(ev.endpointId);
+  }
+
+  private handleConnectionInitiated(ev: ConnectionInitiatedEvent): void {
+    const decoded = decodeEndpointName(ev.endpointName);
+    this.lastKnownNames.set(ev.endpointId, {
+      displayName: decoded.displayName,
+      avatarValue: decoded.avatarValue,
+    });
+
+    // Initiator auto-accepts immediately; only receiver sees Accept / Decline prompt.
+    if (!ev.isIncomingConnection) {
+      this.transport.acceptConnection(ev.endpointId).catch((error: unknown) => {
+        const msg =
+          error instanceof Error ? error.message : "Auto-accept failed.";
+        useDiscoveryStore.getState().setLastError(msg);
+      });
+      return;
+    }
+
+    const connState = useConnectionStore.getState();
+    if (connState.pendingIncoming[ev.endpointId]) {
+      return;
+    }
+
+    const matchedPeer = this.findTrustedPeerByHint(decoded.idHint);
+    Vibration.vibrate(40);
+
+    connState.addPendingIncoming({
+      endpointId: ev.endpointId,
+      endpointName: ev.endpointName,
+      displayName: matchedPeer?.displayName ?? decoded.displayName,
+      avatarValue: matchedPeer?.avatarValue ?? decoded.avatarValue,
+      authenticationDigits: ev.authenticationDigits,
+      receivedAt: Date.now(),
+      matchedUserId: matchedPeer?.id ?? null,
+    });
+
+    this.clearRequestTimeout(ev.endpointId);
+    const timer = setTimeout(() => {
+      if (useConnectionStore.getState().pendingIncoming[ev.endpointId]) {
+        void this.declineIncoming(ev.endpointId);
+      }
+    }, INCOMING_REQUEST_TIMEOUT_MS);
+    this.pendingTimeouts.set(ev.endpointId, timer);
+  }
+
+  private handleConnectionResult(ev: ConnectionResultEvent): void {
+    this.clearRequestTimeout(ev.endpointId);
+    const connState = useConnectionStore.getState();
+    connState.removePendingIncoming(ev.endpointId);
+
+    if (connState.outgoingRequestEndpointId === ev.endpointId) {
+      connState.setOutgoingRequestEndpointId(null);
+    }
+
+    if (ev.status !== "CONNECTED") {
+      return;
+    }
+
+    const knownMeta = this.lastKnownNames.get(ev.endpointId);
+    useDiscoveryStore.getState().removeStranger(ev.endpointId);
+
+    connState.upsertActiveSession({
+      endpointId: ev.endpointId,
+      userId: null,
+      displayName: knownMeta?.displayName ?? "Pulse Peer",
+      avatarValue: knownMeta?.avatarValue ?? "🦊",
+      handshakeComplete: false,
+      keyMismatchWarning: false,
+      connectedAt: Date.now(),
+    });
+
+    void this.sendHello(ev.endpointId, "HELLO");
+  }
+
+  private async handlePayloadReceived(ev: PayloadReceivedEvent): Promise<void> {
+    const parsed = parseEnvelope(ev.data);
+    if (!parsed.ok) {
+      return;
+    }
+
+    const { envelope } = parsed;
+
+    if (envelope.type === "HELLO" || envelope.type === "HELLO_ACK") {
+      const helloResult = helloPayloadSchema.safeParse(envelope.payload);
+      if (!helloResult.success) {
+        return;
+      }
+
+      const payload = helloResult.data;
+      const now = Date.now();
+      const connState = useConnectionStore.getState();
+      const existingPeer = connState.trustedPeers.find(
+        (p) => p.id === envelope.senderId
+      );
+
+      const keyMismatchWarning = Boolean(
+        existingPeer?.publicKey && existingPeer.publicKey !== payload.publicKey
+      );
+
+      await UserRepository.upsertPeer({
+        id: envelope.senderId,
+        displayName: payload.displayName,
+        avatarType: payload.avatarType,
+        avatarValue: payload.avatarValue,
+        publicKey: payload.publicKey,
+        isTrusted: true,
+        lastSeenAt: now,
+        createdAt: existingPeer?.createdAt ?? now,
+        updatedAt: now,
+      });
+
+      const currentSession = useConnectionStore.getState().activeSessions[ev.endpointId];
+      useConnectionStore.getState().upsertActiveSession({
+        endpointId: ev.endpointId,
+        userId: envelope.senderId,
+        displayName: payload.displayName,
+        avatarValue: payload.avatarValue ?? "🦊",
+        handshakeComplete: true,
+        keyMismatchWarning,
+        connectedAt: currentSession?.connectedAt ?? now,
+      });
+
+      useDiscoveryStore
+        .getState()
+        .setPeerInRange(envelope.senderId, ev.endpointId);
+
+      await this.refreshTrustedPeers();
+
+      if (envelope.type === "HELLO") {
+        await this.sendHello(ev.endpointId, "HELLO_ACK", envelope.senderId);
+      }
+      return;
+    }
+
+    for (const listener of this.appListeners) {
+      listener(ev.endpointId, envelope);
+    }
+  }
+
+  private handleDisconnected(ev: DisconnectedEvent): void {
+    this.clearRequestTimeout(ev.endpointId);
+    const connState = useConnectionStore.getState();
+    connState.removePendingIncoming(ev.endpointId);
+    if (connState.outgoingRequestEndpointId === ev.endpointId) {
+      connState.setOutgoingRequestEndpointId(null);
+    }
+    connState.removeActiveSession(ev.endpointId);
+  }
+
+  private handleNetworkError(ev: NetworkErrorEvent): void {
+    const friendly = toFriendlyNetworkError(ev.message);
+    if (friendly) {
+      useDiscoveryStore.getState().setLastError(friendly);
+    }
+  }
+}
+
+export const NetworkingCoordinator = new NetworkingCoordinatorImpl();

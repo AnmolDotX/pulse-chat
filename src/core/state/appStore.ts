@@ -1,9 +1,14 @@
+import { Platform } from "react-native";
 import { create } from "zustand";
+import NativePulseApisModule from "../../../modules/native-pulse-apis/src/NativePulseApisModule";
 import type { RadioStatus } from "../../../modules/native-pulse-apis/src/NativePulseApis.types";
 import { DatabaseManager } from "../database/DatabaseManager";
 import { PermissionManager } from "../permissions/PermissionManager";
 import { IdentityService } from "../security/IdentityService";
 import type { LocalProfile } from "../types/models";
+
+export type ThemeMode = "system" | "light" | "dark";
+export type ResolvedTheme = "light" | "dark";
 
 interface AppStoreState {
   isBootstrapped: boolean;
@@ -13,6 +18,8 @@ interface AppStoreState {
   radioStatus: RadioStatus;
   radiosReady: boolean;
   onboardingCompleted: boolean;
+  themeMode: ThemeMode;
+  systemTheme: ResolvedTheme;
 
   bootstrap: () => Promise<void>;
   refreshReadiness: () => Promise<{
@@ -22,6 +29,8 @@ interface AppStoreState {
   }>;
   setProfile: (profile: LocalProfile | null) => void;
   completeOnboarding: () => void;
+  setThemeMode: (mode: ThemeMode) => void;
+  setSystemTheme: (theme: ResolvedTheme) => void;
 }
 
 const DEFAULT_RADIO_STATUS: RadioStatus = {
@@ -42,6 +51,8 @@ export const useAppStore = create<AppStoreState>((set) => ({
   radioStatus: DEFAULT_RADIO_STATUS,
   radiosReady: false,
   onboardingCompleted: false,
+  themeMode: "system",
+  systemTheme: "light",
 
   bootstrap: async () => {
     try {
@@ -52,6 +63,15 @@ export const useAppStore = create<AppStoreState>((set) => ({
         PermissionManager.getRadioStatus(),
       ]);
 
+      let systemTheme: ResolvedTheme = "light";
+      if (Platform.OS === "android") {
+        try {
+          systemTheme = NativePulseApisModule.getSystemTheme();
+        } catch {
+          systemTheme = "light";
+        }
+      }
+
       set({
         isBootstrapped: true,
         bootstrapError: null,
@@ -60,6 +80,7 @@ export const useAppStore = create<AppStoreState>((set) => ({
         radioStatus,
         radiosReady: computeRadiosReady(radioStatus),
         onboardingCompleted: Boolean(profile) && permissionsGranted,
+        systemTheme,
       });
     } catch (error) {
       const message =
@@ -89,4 +110,6 @@ export const useAppStore = create<AppStoreState>((set) => ({
 
   setProfile: (profile) => set({ profile }),
   completeOnboarding: () => set({ onboardingCompleted: true }),
+  setThemeMode: (themeMode) => set({ themeMode }),
+  setSystemTheme: (systemTheme) => set({ systemTheme }),
 }));
