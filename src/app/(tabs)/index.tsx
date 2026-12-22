@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  AppState,
   Platform,
   Pressable,
   StyleSheet,
@@ -11,7 +10,6 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
-import { StatusBar } from "expo-status-bar";
 import { useSharedValue } from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ConnectedDevicesSheet } from "@/components/ConnectedDevicesSheet";
@@ -28,14 +26,13 @@ import { useTheme } from "@/theme/useTheme";
 
 export default function RadarScreen() {
   const router = useRouter();
+  const [isFocused, setIsFocused] = useState(true);
   const { colors, isDark } = useTheme();
-  const userPausedRef = useRef(false);
   const sheetProgress = useSharedValue(0);
 
   const profile = useAppStore((s) => s.profile);
   const permissionsGranted = useAppStore((s) => s.permissionsGranted);
   const radioStatus = useAppStore((s) => s.radioStatus);
-  const refreshReadiness = useAppStore((s) => s.refreshReadiness);
 
   const isDiscovering = useDiscoveryStore((s) => s.isDiscovering);
   const isAdvertising = useDiscoveryStore((s) => s.isAdvertising);
@@ -64,41 +61,24 @@ export default function RadarScreen() {
     radioStatus.wifiEnabled;
 
   useEffect(() => {
-    if (!profile || !canRunNearby || userPausedRef.current) return;
+    if (!profile || !canRunNearby || NetworkingCoordinator.isUserPaused()) return;
     void NetworkingCoordinator.start(profile);
   }, [canRunNearby, profile]);
 
-  useEffect(() => {
-    const sub = AppState.addEventListener("change", (nextState) => {
-      if (nextState === "active") {
-        void (async () => {
-          const readiness = await refreshReadiness();
-          const currentProfile = useAppStore.getState().profile;
-          if (
-            currentProfile &&
-            readiness.permissionsGranted &&
-            readiness.radioStatus.bluetoothEnabled &&
-            readiness.radioStatus.wifiEnabled &&
-            !userPausedRef.current
-          ) {
-            void NetworkingCoordinator.start(currentProfile);
-          }
-        })();
-      }
-    });
-    return () => sub.remove();
-  }, [refreshReadiness]);
-
   useFocusEffect(
     useCallback(() => {
+      setIsFocused(true);
       void NetworkingCoordinator.refreshTrustedPeers();
+      return () => {
+        setIsFocused(false);
+      };
     }, [])
   );
 
   const handleToggleDiscovery = () => {
     if (!profile || isTransitioning) return;
     if (isDiscovering || isAdvertising) {
-      userPausedRef.current = true;
+      NetworkingCoordinator.setUserPaused(true);
       void NetworkingCoordinator.stop();
       return;
     }
@@ -118,7 +98,7 @@ export default function RadarScreen() {
       return;
     }
 
-    userPausedRef.current = false;
+    NetworkingCoordinator.setUserPaused(false);
     void NetworkingCoordinator.start(profile);
   };
 
@@ -162,8 +142,6 @@ export default function RadarScreen() {
       edges={["top"]}
       style={[styles.safeArea, { backgroundColor: colors.background }]}
     >
-      <StatusBar style={isDark ? "light" : "dark"} />
-
       {/* Top Bar: Discovery status toggle + Alerts bell */}
       <View style={styles.topBar}>
         <Pressable
@@ -294,6 +272,7 @@ export default function RadarScreen() {
       <RadarCanvas
         localAvatar={profile?.avatarValue ?? "🦊"}
         isDiscovering={isDiscovering}
+        isFocused={isFocused}
         strangers={strangers}
         outgoingRequestEndpointId={outgoingRequestEndpointId}
         sheetProgress={sheetProgress}

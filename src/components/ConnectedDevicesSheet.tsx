@@ -225,7 +225,7 @@ export function ConnectedDevicesSheet({
               return (
                 <Pressable
                   key={peer.id}
-                  onPress={() => router.push(`/peer/${peer.id}`)}
+                  onPress={() => router.push(`/chat/${peer.id}`)}
                   style={({ pressed }) => [
                     styles.peerRow,
                     { backgroundColor: colors.surfaceMuted },
@@ -284,41 +284,56 @@ export function ConnectedDevicesSheet({
                     </Text>
                   </View>
 
-                  {!isConnected && isInRange && inRangeEndpointId ? (
-                    <Pressable
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        if (!isReconnecting) {
-                          onReconnect(inRangeEndpointId);
-                        }
-                      }}
-                      disabled={isReconnecting}
-                      style={({ pressed }) => [
-                        styles.connectChip,
-                        {
-                          backgroundColor: colors.accentSoft,
-                          borderColor: chipBorderColor,
-                        },
-                        isReconnecting ? styles.pressed : null,
-                        pressed && !isReconnecting ? styles.pressed : null,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.connectChipText,
-                          { color: colors.accent },
+                  <View style={styles.rowActions}>
+                    {!isConnected && isInRange && inRangeEndpointId ? (
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          if (!isReconnecting) {
+                            onReconnect(inRangeEndpointId);
+                          }
+                        }}
+                        disabled={isReconnecting}
+                        style={({ pressed }) => [
+                          styles.connectChip,
+                          {
+                            backgroundColor: colors.accentSoft,
+                            borderColor: chipBorderColor,
+                          },
+                          isReconnecting ? styles.pressed : null,
+                          pressed && !isReconnecting ? styles.pressed : null,
                         ]}
                       >
-                        {isReconnecting ? "Reconnecting…" : "Reconnect"}
-                      </Text>
+                        <Text
+                          style={[
+                            styles.connectChipText,
+                            { color: colors.accent },
+                          ]}
+                        >
+                          {isReconnecting ? "Reconnecting…" : "Reconnect"}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+
+                    <Pressable
+                      hitSlop={8}
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        router.push(`/peer/${peer.id}`);
+                      }}
+                      style={({ pressed }) => [
+                        styles.manageButton,
+                        { backgroundColor: colors.surface },
+                        pressed ? styles.pressed : null,
+                      ]}
+                    >
+                      <Ionicons
+                        name="ellipsis-horizontal"
+                        size={16}
+                        color={colors.textSecondary}
+                      />
                     </Pressable>
-                  ) : (
-                    <Ionicons
-                      name="chevron-forward"
-                      size={16}
-                      color={colors.textMuted}
-                    />
-                  )}
+                  </View>
                 </Pressable>
               );
             })}
@@ -472,6 +487,18 @@ const styles = StyleSheet.create({
   },
   peerStatusOnline: {
     fontWeight: "600",
+  },
+  rowActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  manageButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
   },
   connectChip: {
     borderWidth: 1,

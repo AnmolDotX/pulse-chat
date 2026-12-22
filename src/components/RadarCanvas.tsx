@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { LayoutChangeEvent, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, {
+  cancelAnimation,
   Easing,
   interpolate,
   useAnimatedStyle,
@@ -34,9 +35,14 @@ function PulsingRing({
 
   useEffect(() => {
     if (!active) {
-      scale.value = withTiming(0.85, { duration: 400 });
-      opacity.value = withTiming(0.14, { duration: 400 });
-      return;
+      cancelAnimation(scale);
+      cancelAnimation(opacity);
+      scale.value = withTiming(0.85, { duration: 250 });
+      opacity.value = withTiming(0.14, { duration: 250 });
+      return () => {
+        cancelAnimation(scale);
+        cancelAnimation(opacity);
+      };
     }
 
     scale.value = 0.28;
@@ -57,6 +63,11 @@ function PulsingRing({
         false
       )
     );
+
+    return () => {
+      cancelAnimation(scale);
+      cancelAnimation(opacity);
+    };
   }, [active, delayMs, opacity, scale]);
 
   const animatedStyle = useAnimatedStyle(() => ({
@@ -172,6 +183,7 @@ function PeerBubble({
 interface RadarCanvasProps {
   localAvatar: string;
   isDiscovering: boolean;
+  isFocused?: boolean;
   strangers: NearbyStranger[];
   outgoingRequestEndpointId: string | null;
   sheetProgress: SharedValue<number>;
@@ -181,6 +193,7 @@ interface RadarCanvasProps {
 export function RadarCanvas({
   localAvatar,
   isDiscovering,
+  isFocused = true,
   strangers,
   outgoingRequestEndpointId,
   sheetProgress,
@@ -255,21 +268,21 @@ export function RadarCanvas({
           <PulsingRing
             size={diameter}
             delayMs={0}
-            active={isDiscovering}
+            active={isDiscovering && isFocused}
             borderColor={colors.accent}
             fillColor={pulseFillColor}
           />
           <PulsingRing
             size={diameter}
             delayMs={930}
-            active={isDiscovering}
+            active={isDiscovering && isFocused}
             borderColor={colors.accent}
             fillColor={pulseFillColor}
           />
           <PulsingRing
             size={diameter}
             delayMs={1860}
-            active={isDiscovering}
+            active={isDiscovering && isFocused}
             borderColor={colors.accent}
             fillColor={pulseFillColor}
           />

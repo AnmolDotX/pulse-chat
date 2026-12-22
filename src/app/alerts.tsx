@@ -1,5 +1,13 @@
-import { useMemo } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -7,6 +15,14 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { NetworkingCoordinator } from "@/core/networking/NetworkingCoordinator";
 import { useConnectionStore } from "@/core/state/connectionStore";
 import { useTheme } from "@/theme/useTheme";
+
+interface AcceptedRequestEntry {
+  endpointId: string;
+  displayName: string;
+  avatarValue: string;
+  status: "connecting" | "ready";
+  peerUserId?: string;
+}
 
 function formatElapsed(timestamp: number): string {
   const diffSec = Math.floor((Date.now() - timestamp) / 1000);
@@ -20,11 +36,56 @@ export default function AlertsScreen() {
   const router = useRouter();
   const { colors, isDark } = useTheme();
   const pendingMap = useConnectionStore((s) => s.pendingIncoming);
+  const [acceptedMap, setAcceptedMap] = useState<
+    Record<string, AcceptedRequestEntry>
+  >({});
 
   const requests = useMemo(
     () => Object.values(pendingMap).sort((a, b) => b.receivedAt - a.receivedAt),
     [pendingMap]
   );
+  const acceptedEntries = useMemo(
+    () => Object.values(acceptedMap),
+    [acceptedMap]
+  );
+
+  useEffect(() => {
+    const unsub = NetworkingCoordinator.onPeerSessionReady(
+      (peerUserId, epId) => {
+        setAcceptedMap((prev) => {
+          const entry = prev[epId];
+          if (!entry) return prev;
+          const remainingPending = Object.keys(
+            useConnectionStore.getState().pendingIncoming
+          ).length;
+          if (remainingPending === 0) {
+            queueMicrotask(() => {
+              router.replace(`/chat/${peerUserId}`);
+            });
+            return prev;
+          }
+          return {
+            ...prev,
+            [epId]: { ...entry, status: "ready", peerUserId },
+          };
+        });
+      }
+    );
+    return unsub;
+  }, [router]);
+
+  const handleAccept = (req: (typeof requests)[number]) => {
+    setAcceptedMap((prev) => ({
+      ...prev,
+      [req.endpointId]: {
+        endpointId: req.endpointId,
+        displayName: req.displayName,
+        avatarValue: req.avatarValue,
+        status: "connecting",
+      },
+    }));
+    void NetworkingCoordinator.acceptIncoming(req.endpointId);
+  };
 
   return (
     <SafeAreaView
@@ -53,7 +114,68 @@ export default function AlertsScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
-        {requests.length === 0 ? (
+        {acceptedEntries.map((entry) => (
+          <View
+            key={`accepted-${entry.endpointId}`}
+            style={[styles.requestCard, { backgroundColor: colors.surface }]}
+          >
+            <View
+              style={[styles.avatar, { backgroundColor: colors.accentSoft }]}
+            >
+              <Text style={styles.avatarEmoji}>{entry.avatarValue}</Text>
+            </View>
+
+            <View style={styles.meta}>
+              <Text
+                style={[styles.requestTitle, { color: colors.textPrimary }]}
+                numberOfLines={1}
+              >
+                {entry.displayName}
+              </Text>
+              <Text
+                style={[styles.requestSub, { color: colors.textSecondary }]}
+              >
+                {entry.status === "ready" ? "Connected" : "Completing handshake…"}
+              </Text>
+            </View>
+
+            {entry.status === "ready" && entry.peerUserId ? (
+              <Pressable
+                onPress={() => router.replace(`/chat/${entry.peerUserId}`)}
+                style={({ pressed }) => [
+                  styles.openChatPill,
+                  { backgroundColor: colors.accent },
+                  pressed ? styles.pressed : null,
+                ]}
+              >
+                <Text
+                  style={[styles.openChatText, { color: colors.accentText }]}
+                >
+                  Open Chat →
+                </Text>
+              </Pressable>
+            ) : (
+              <View
+                style={[
+                  styles.connectingPill,
+                  { backgroundColor: colors.surfaceMuted },
+                ]}
+              >
+                <ActivityIndicator size="small" color={colors.accent} />
+                <Text
+                  style={[
+                    styles.connectingText,
+                    { color: colors.textSecondary },
+                  ]}
+                >
+                  Connecting…
+                </Text>
+              </View>
+            )}
+          </View>
+        ))}
+
+        {requests.length === 0 && acceptedEntries.length === 0 ? (
           <View
             style={[styles.emptyCard, { backgroundColor: colors.surface }]}
           >
@@ -125,9 +247,7 @@ export default function AlertsScreen() {
                 </Pressable>
 
                 <Pressable
-                  onPress={() =>
-                    void NetworkingCoordinator.acceptIncoming(req.endpointId)
-                  }
+                  onPress={() => handleAccept(req)}
                   style={({ pressed }) => [
                     styles.circleBtn,
                     { backgroundColor: colors.accentSoft },
@@ -274,6 +394,27 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     alignItems: "center",
     justifyContent: "center",
+  },
+  connectingPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  connectingText: {
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  openChatPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 999,
+  },
+  openChatText: {
+    fontSize: 12,
+    fontWeight: "700",
   },
   pressed: {
     opacity: 0.75,

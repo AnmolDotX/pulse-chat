@@ -33,7 +33,15 @@
         }
       ],
       "expo-sqlite",
-      "expo-sharing"
+      "expo-sharing",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow Pulse to record voice notes for offline chat.",
+          "recordAudioAndroid": true
+        }
+      ],
+      "./plugins/withDevAppIdSuffix"
     ],
     "experiments": {
       "typedRoutes": true,

@@ -10,7 +10,7 @@ export default function TabsLayout() {
       screenOptions={{
         headerShown: false,
         lazy: false,
-        animation: "fade",
+        animation: "none",
         sceneStyle: { backgroundColor: colors.background },
       }}
       tabBar={(props) => <FloatingTabBar {...props} />}
