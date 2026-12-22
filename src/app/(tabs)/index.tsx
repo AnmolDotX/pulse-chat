@@ -129,10 +129,10 @@ export default function RadarScreen() {
 
   const subtleBorderColor = isDark
     ? "rgba(255, 255, 255, 0.09)"
-    : "rgba(17, 22, 19, 0.08)";
+    : "rgba(17, 18, 20, 0.08)";
   const accentSubtleBorderColor = isDark
-    ? "rgba(34, 197, 94, 0.28)"
-    : "rgba(14, 90, 58, 0.20)";
+    ? "rgba(255, 255, 255, 0.16)"
+    : "rgba(17, 18, 20, 0.14)";
 
   const showRadioBanner =
     !radioStatus.bluetoothEnabled || !radioStatus.wifiEnabled;

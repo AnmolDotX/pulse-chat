@@ -374,81 +374,85 @@ export default function ProfileScreen() {
           </Text>
         </View>
 
-        <View
-          style={[styles.card, { backgroundColor: colors.surface }]}
-        >
-          <View style={styles.sectionHeader}>
-            <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
-              Nearby Readiness
-            </Text>
-            <Pressable onPress={() => void refreshReadiness()}>
-              <Text style={[styles.refreshLink, { color: colors.accent }]}>
-                Refresh
+        <View style={styles.bentoRow}>
+          <View
+            style={[styles.bentoTile, { backgroundColor: colors.surface }]}
+          >
+            <View style={styles.sectionHeader}>
+              <Text style={[styles.bentoTitle, { color: colors.textPrimary }]}>
+                Readiness
               </Text>
-            </Pressable>
-          </View>
-          <Text style={[styles.statusLine, { color: colors.textSecondary }]}>
-            Permissions: {permissionsGranted ? "Granted" : "Missing"}
-          </Text>
-          <Text style={[styles.statusLine, { color: colors.textSecondary }]}>
-            Bluetooth: {radioStatus.bluetoothEnabled ? "On" : "Off"} · Wi-Fi:{" "}
-            {radioStatus.wifiEnabled ? "On" : "Off"} · Location:{" "}
-            {radioStatus.locationEnabled ? "On" : "Off"}
-          </Text>
+              <Pressable onPress={() => void refreshReadiness()} hitSlop={8}>
+                <Text style={[styles.refreshLink, { color: colors.textMuted }]}>
+                  Sync
+                </Text>
+              </Pressable>
+            </View>
+            <Text style={[styles.bentoMetric, { color: colors.textPrimary }]}>
+              {permissionsGranted ? "Ready" : "Action"}
+            </Text>
+            <Text style={[styles.statusLine, { color: colors.textSecondary }]}>
+              BT {radioStatus.bluetoothEnabled ? "On" : "Off"} · Wi-Fi{" "}
+              {radioStatus.wifiEnabled ? "On" : "Off"}
+            </Text>
+            <Text style={[styles.statusLine, { color: colors.textMuted }]}>
+              Loc {radioStatus.locationEnabled ? "On" : "Off"}
+            </Text>
 
-          {!radioStatus.bluetoothEnabled ? (
+            {!radioStatus.bluetoothEnabled ? (
+              <Pressable
+                onPress={() => void PermissionManager.requestEnableBluetooth()}
+                style={[styles.tileButton, { backgroundColor: colors.accent }]}
+              >
+                <Text
+                  style={[
+                    styles.inlineButtonText,
+                    { color: colors.accentText },
+                  ]}
+                >
+                  Enable BT
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          <View
+            style={[styles.bentoTile, { backgroundColor: colors.surface }]}
+          >
+            <View style={styles.sectionHeader}>
+              <Text style={[styles.bentoTitle, { color: colors.textPrimary }]}>
+                Storage
+              </Text>
+              <Pressable onPress={() => void refreshStorage()} hitSlop={8}>
+                <Text style={[styles.refreshLink, { color: colors.textMuted }]}>
+                  Sync
+                </Text>
+              </Pressable>
+            </View>
+            <Text style={[styles.bentoMetric, { color: colors.textPrimary }]}>
+              {storageUsage ? formatBytes(storageUsage.total) : "—"}
+            </Text>
+            <Text style={[styles.statusLine, { color: colors.textSecondary }]}>
+              {availableBytes !== null
+                ? `${formatBytes(availableBytes)} free`
+                : "Checking space…"}
+            </Text>
             <Pressable
-              onPress={() => void PermissionManager.requestEnableBluetooth()}
-              style={[styles.inlineButton, { backgroundColor: colors.accent }]}
+              onPress={() => void handleClearTempCache()}
+              disabled={isClearingCache}
+              style={({ pressed }) => [
+                styles.tileButton,
+                { backgroundColor: colors.accentSoft },
+                pressed || isClearingCache ? styles.pressed : null,
+              ]}
             >
               <Text
-                style={[
-                  styles.inlineButtonText,
-                  { color: colors.accentText },
-                ]}
+                style={[styles.inlineButtonText, { color: colors.accent }]}
               >
-                Turn On Bluetooth
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
-
-        <View
-          style={[styles.card, { backgroundColor: colors.surface }]}
-        >
-          <View style={styles.sectionHeader}>
-            <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
-              Storage
-            </Text>
-            <Pressable onPress={() => void refreshStorage()}>
-              <Text style={[styles.refreshLink, { color: colors.accent }]}>
-                Refresh
+                {isClearingCache ? "Clearing…" : "Clear cache"}
               </Text>
             </Pressable>
           </View>
-          <Text style={[styles.statusLine, { color: colors.textSecondary }]}>
-            Pulse storage used:{" "}
-            {storageUsage ? formatBytes(storageUsage.total) : "—"}
-          </Text>
-          <Text style={[styles.statusLine, { color: colors.textSecondary }]}>
-            Available device space:{" "}
-            {availableBytes !== null ? formatBytes(availableBytes) : "—"}
-          </Text>
-          <Pressable
-            onPress={() => void handleClearTempCache()}
-            disabled={isClearingCache}
-            style={({ pressed }) => [
-              styles.inlineButton,
-              { backgroundColor: colors.accentSoft },
-              pressed || isClearingCache ? styles.pressed : null,
-            ]}
-          >
-            <Text
-              style={[styles.inlineButtonText, { color: colors.accent }]}
-            >
-              {isClearingCache ? "Clearing…" : "Clear temp cache"}
-            </Text>
-          </Pressable>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -586,6 +590,43 @@ const styles = StyleSheet.create({
     alignSelf: "flex-start",
     paddingHorizontal: 14,
     paddingVertical: 8,
+    borderRadius: 999,
+  },
+  bentoRow: {
+    flexDirection: "row",
+    gap: 12,
+  },
+  bentoTile: {
+    flex: 1,
+    borderRadius: 22,
+    padding: 16,
+    gap: 6,
+    ...Platform.select({
+      android: { elevation: 2 },
+      ios: {
+        shadowColor: "#000",
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.05,
+        shadowRadius: 8,
+      },
+    }),
+  },
+  bentoTitle: {
+    fontSize: 13.5,
+    fontWeight: "600",
+  },
+  bentoMetric: {
+    fontSize: 22,
+    fontWeight: "700",
+    letterSpacing: -0.5,
+    marginTop: 2,
+    fontVariant: ["tabular-nums"],
+  },
+  tileButton: {
+    marginTop: "auto",
+    alignSelf: "flex-start",
+    paddingHorizontal: 12,
+    paddingVertical: 7,
     borderRadius: 999,
   },
   inlineButtonText: {

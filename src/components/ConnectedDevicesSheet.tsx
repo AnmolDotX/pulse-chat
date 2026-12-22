@@ -50,8 +50,8 @@ export function ConnectedDevicesSheet({
   const { colors, isDark } = useTheme();
   const dragStartProgress = useSharedValue(0);
   const chipBorderColor = isDark
-    ? "rgba(34, 197, 94, 0.24)"
-    : "rgba(14, 90, 58, 0.18)";
+    ? "rgba(255, 255, 255, 0.14)"
+    : "rgba(17, 18, 20, 0.12)";
 
   const trustedPeers = useConnectionStore((s) => s.trustedPeers);
   const activeSessions = useConnectionStore((s) => s.activeSessions);

@@ -374,7 +374,7 @@ export default function ChatThreadScreen() {
     }
   };
 
-  const readColor = isDark ? "#60A5FA" : "#BFDBFE";
+  const readColor = isDark ? "#2563EB" : "#38BDF8";
   const canSend = draft.trim().length > 0 && !sending;
 
   return (
@@ -456,8 +456,8 @@ export default function ChatThreadScreen() {
               {
                 backgroundColor: colors.accentSoft,
                 borderColor: isDark
-                  ? "rgba(34, 197, 94, 0.24)"
-                  : "rgba(14, 90, 58, 0.18)",
+                  ? "rgba(255, 255, 255, 0.14)"
+                  : "rgba(17, 18, 20, 0.12)",
               },
               isReconnecting ? styles.pressed : null,
             ]}
@@ -581,8 +581,8 @@ export default function ChatThreadScreen() {
 
               const subColor = isOwn
                 ? isDark
-                  ? "rgba(6,33,17,0.75)"
-                  : "rgba(255,255,255,0.82)"
+                  ? "rgba(14,15,18,0.68)"
+                  : "rgba(255,255,255,0.78)"
                 : colors.textSecondary;
 
               return (
@@ -869,8 +869,8 @@ export default function ChatThreadScreen() {
                           {
                             color: isOwn
                               ? isDark
-                                ? "rgba(6,33,17,0.72)"
-                                : "rgba(255,255,255,0.75)"
+                                ? "rgba(14,15,18,0.64)"
+                                : "rgba(255,255,255,0.74)"
                               : colors.textMuted,
                           },
                         ]}
@@ -885,8 +885,8 @@ export default function ChatThreadScreen() {
                             size={13}
                             color={
                               isDark
-                                ? "rgba(6,33,17,0.72)"
-                                : "rgba(255,255,255,0.75)"
+                                ? "rgba(14,15,18,0.64)"
+                                : "rgba(255,255,255,0.74)"
                             }
                           />
                         ) : item.status === "DELIVERED" ? (
@@ -895,7 +895,7 @@ export default function ChatThreadScreen() {
                             size={13}
                             color={
                               isDark
-                                ? "rgba(6,33,17,0.72)"
+                                ? "rgba(14,15,18,0.64)"
                                 : "rgba(255,255,255,0.8)"
                             }
                           />

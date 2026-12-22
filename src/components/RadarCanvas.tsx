@@ -214,14 +214,14 @@ export function RadarCanvas({
   };
 
   const guideRingColor = isDark
-    ? "rgba(34, 197, 94, 0.14)"
-    : "rgba(11, 93, 59, 0.14)";
+    ? "rgba(255, 255, 255, 0.12)"
+    : "rgba(17, 18, 20, 0.10)";
   const spokeColor = isDark
-    ? "rgba(34, 197, 94, 0.11)"
-    : "rgba(11, 93, 59, 0.10)";
+    ? "rgba(255, 255, 255, 0.08)"
+    : "rgba(17, 18, 20, 0.07)";
   const pulseFillColor = isDark
-    ? "rgba(34, 197, 94, 0.05)"
-    : "rgba(11, 93, 59, 0.05)";
+    ? "rgba(255, 255, 255, 0.04)"
+    : "rgba(17, 18, 20, 0.035)";
 
   const diameter = Math.min(size.width, size.height) * 0.86;
   const centerX = size.width / 2;

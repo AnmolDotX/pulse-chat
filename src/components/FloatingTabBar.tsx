@@ -58,7 +58,7 @@ export function FloatingTabBar({
         <Ionicons
           name={isOnRadar ? "radio" : "radio-outline"}
           size={19}
-          color={isOnRadar ? colors.accentText : colors.accent}
+          color={isOnRadar ? colors.accentText : colors.textPrimary}
         />
         <Text
           style={[
@@ -72,12 +72,12 @@ export function FloatingTabBar({
         </Text>
       </Pressable>
 
-      {/* Right grouped pill: Transfers, Chats, Profile */}
+      {/* Right grouped obsidian pill: Chats, Profile */}
       <View
         style={[
           styles.groupPill,
           {
-            backgroundColor: isDark ? "rgba(20, 29, 24, 0.96)" : colors.surface,
+            backgroundColor: isDark ? "#1C1F26" : "#14161A",
           },
         ]}
       >
@@ -90,7 +90,9 @@ export function FloatingTabBar({
               onPress={() => navigateTo(tabName)}
               style={({ pressed }) => [
                 styles.iconTab,
-                isFocused ? { backgroundColor: colors.accentSoft } : null,
+                isFocused
+                  ? { backgroundColor: "rgba(255, 255, 255, 0.16)" }
+                  : null,
                 pressed ? styles.pressed : null,
               ]}
             >
@@ -99,17 +101,16 @@ export function FloatingTabBar({
                   <Ionicons
                     name={isFocused ? "chatbubble" : "chatbubble-outline"}
                     size={19}
-                    color={isFocused ? colors.accent : colors.textSecondary}
+                    color={
+                      isFocused ? "#FFFFFF" : "rgba(255, 255, 255, 0.68)"
+                    }
                   />
                   {unreadTotal > 0 ? (
                     <View
-                      style={[styles.badge, { backgroundColor: colors.accent }]}
+                      style={[styles.badge, { backgroundColor: "#FFFFFF" }]}
                     >
                       <Text
-                        style={[
-                          styles.badgeText,
-                          { color: colors.accentText },
-                        ]}
+                        style={[styles.badgeText, { color: "#111214" }]}
                       >
                         {unreadTotal > 99 ? "99+" : unreadTotal}
                       </Text>
@@ -122,8 +123,8 @@ export function FloatingTabBar({
                     styles.avatarBadge,
                     {
                       backgroundColor: isFocused
-                        ? colors.accentSoft
-                        : colors.surfaceMuted,
+                        ? "rgba(255, 255, 255, 0.22)"
+                        : "rgba(255, 255, 255, 0.12)",
                     },
                   ]}
                 >
