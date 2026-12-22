@@ -75,6 +75,7 @@ class SyncCoordinatorImpl {
       const pending =
         await MessageRepository.getPendingOutboxForRecipient(peerUserId);
       for (const msg of pending) {
+        if (msg.messageType === "file") continue;
         const payload: MessagePayload = {
           messageId: msg.id,
           sequence: msg.senderSequence,
@@ -273,6 +274,7 @@ class SyncCoordinatorImpl {
         };
 
         for (const msg of missing) {
+          if (msg.messageType === "file") continue;
           const item: SyncMessageItem = {
             messageId: msg.id,
             sequence: msg.senderSequence,

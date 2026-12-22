@@ -17,20 +17,30 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { FlashList } from "@shopify/flash-list";
+import {
+  AudioModule,
+  RecordingPresets,
+  setAudioModeAsync,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from "expo-audio";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as Sharing from "expo-sharing";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { VoiceNoteBubble } from "@/components/VoiceNoteBubble";
 import { NetworkingCoordinator } from "@/core/networking/NetworkingCoordinator";
 import {
   formatBytes,
   formatSpeed,
+  isAudioFile,
   isImageFile,
   parseFileMessageContent,
 } from "@/core/networking/protocol/files";
@@ -52,11 +62,18 @@ function formatMessageTime(timestamp: number): string {
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+function formatRecordingTimer(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
 export default function ChatThreadScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const listRef = useRef<ComponentRef<typeof FlashList<MessageRecord>>>(null);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -67,6 +84,36 @@ export default function ChatThreadScreen() {
     name: string;
     mimeType: string;
   } | null>(null);
+  const [recordingSec, setRecordingSec] = useState(0);
+  const [startingRecording, setStartingRecording] = useState(false);
+
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorderState = useAudioRecorderState(audioRecorder);
+  const isRecording = recorderState.isRecording;
+  const isRecordingRef = useRef(false);
+
+  useEffect(() => {
+    isRecordingRef.current = isRecording;
+  }, [isRecording]);
+
+  useEffect(() => {
+    if (!isRecording) {
+      setRecordingSec(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setRecordingSec((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isRecording]);
+
+  useEffect(() => {
+    return () => {
+      if (isRecordingRef.current) {
+        void audioRecorder.stop().catch(() => undefined);
+      }
+    };
+  }, [audioRecorder]);
 
   const profile = useAppStore((s) => s.profile);
   const selfId = profile?.id;
@@ -257,6 +304,76 @@ export default function ChatThreadScreen() {
     ]);
   };
 
+  const handleStartRecording = async () => {
+    if (!id || startingRecording || isRecording) return;
+    Keyboard.dismiss();
+    setAttachMenuOpen(false);
+    setStartingRecording(true);
+    try {
+      const perm = await AudioModule.requestRecordingPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert(
+          "Permission Needed",
+          "Allow microphone access to record voice notes."
+        );
+        return;
+      }
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+      });
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+    } catch (error) {
+      Alert.alert(
+        "Recording Error",
+        error instanceof Error ? error.message : "Could not start recording."
+      );
+    } finally {
+      setStartingRecording(false);
+    }
+  };
+
+  const handleCancelRecording = async () => {
+    try {
+      await audioRecorder.stop();
+    } catch {
+      // Ignore stop errors when discarding
+    }
+    void setAudioModeAsync({
+      allowsRecording: false,
+      playsInSilentMode: true,
+    }).catch(() => undefined);
+    setRecordingSec(0);
+  };
+
+  const handleSendRecording = async () => {
+    if (!id) return;
+    try {
+      await audioRecorder.stop();
+      const recordedUri = audioRecorder.uri;
+      void setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+      }).catch(() => undefined);
+      setRecordingSec(0);
+      if (!recordedUri) {
+        Alert.alert("Recording Error", "No audio file was captured.");
+        return;
+      }
+      await FileTransferService.sendFileToPeer(id, {
+        uri: recordedUri,
+        name: `voice_${Date.now()}.m4a`,
+        mimeType: "audio/mp4",
+      });
+    } catch (error) {
+      Alert.alert(
+        "Send Failed",
+        error instanceof Error ? error.message : "Could not send voice note."
+      );
+    }
+  };
+
   const readColor = isDark ? "#60A5FA" : "#BFDBFE";
   const canSend = draft.trim().length > 0 && !sending;
 
@@ -404,8 +521,16 @@ export default function ChatThreadScreen() {
               const isImg = fileMeta
                 ? isImageFile(fileMeta.mimeType, fileMeta.fileName)
                 : false;
+              const isAudio = fileMeta
+                ? isAudioFile(fileMeta.mimeType, fileMeta.fileName)
+                : false;
               const hasLocalImage =
                 isImg &&
+                Boolean(fileRecord?.localUri) &&
+                (fileRecord?.direction === "OUTGOING" ||
+                  fileRecord?.transferStatus === "COMPLETED");
+              const hasLocalAudio =
+                isAudio &&
                 Boolean(fileRecord?.localUri) &&
                 (fileRecord?.direction === "OUTGOING" ||
                   fileRecord?.transferStatus === "COMPLETED");
@@ -523,6 +648,23 @@ export default function ChatThreadScreen() {
                               </Text>
                             ) : null}
                           </>
+                        ) : hasLocalAudio && fileRecord ? (
+                          <VoiceNoteBubble
+                            uri={fileRecord.localUri}
+                            fileSize={fileMeta.fileSize}
+                            isOwn={isOwn}
+                            subColor={subColor}
+                            statusLabel={
+                              fileRecord.transferStatus === "QUEUED" &&
+                              fileRecord.direction === "OUTGOING"
+                                ? "Waiting for accept…"
+                                : fileRecord.transferStatus === "CANCELLED"
+                                  ? "Declined"
+                                  : fileRecord.transferStatus === "FAILED"
+                                    ? "Failed"
+                                    : undefined
+                            }
+                          />
                         ) : (
                           <View style={styles.fileHeaderRow}>
                             <View
@@ -539,7 +681,9 @@ export default function ChatThreadScreen() {
                                 name={
                                   isImg
                                     ? "image-outline"
-                                    : "document-outline"
+                                    : isAudio
+                                      ? "mic-outline"
+                                      : "document-outline"
                                 }
                                 size={20}
                                 color={
@@ -560,7 +704,7 @@ export default function ChatThreadScreen() {
                                 ]}
                                 numberOfLines={1}
                               >
-                                {fileMeta.fileName}
+                                {isAudio ? "Voice note" : fileMeta.fileName}
                               </Text>
                               <Text
                                 style={[styles.fileMetaText, { color: subColor }]}
@@ -777,63 +921,121 @@ export default function ChatThreadScreen() {
           />
         </View>
 
-        {/* Composer */}
-        <View style={[styles.composer, { backgroundColor: colors.surface }]}>
-          <Pressable
-            onPress={() => {
-              Keyboard.dismiss();
-              setAttachMenuOpen((prev) => !prev);
-            }}
-            style={({ pressed }) => [
-              styles.attachBtn,
-              {
-                backgroundColor: attachMenuOpen
-                  ? colors.accentSoft
-                  : colors.surfaceMuted,
-              },
-              pressed ? styles.pressed : null,
-            ]}
+        {/* Composer / Recording Bar */}
+        {isRecording ? (
+          <View
+            style={[styles.recordingBar, { backgroundColor: colors.surface }]}
           >
-            <Ionicons
-              name={attachMenuOpen ? "close" : "add"}
-              size={22}
-              color={attachMenuOpen ? colors.accent : colors.textPrimary}
+            <Pressable
+              onPress={() => void handleCancelRecording()}
+              style={({ pressed }) => [
+                styles.cancelRecBtn,
+                { backgroundColor: colors.dangerSoft },
+                pressed ? styles.pressed : null,
+              ]}
+            >
+              <Ionicons name="trash-outline" size={19} color={colors.danger} />
+            </Pressable>
+
+            <View style={styles.recordingStatus}>
+              <View
+                style={[
+                  styles.recordingDot,
+                  { backgroundColor: colors.danger },
+                ]}
+              />
+              <Text
+                style={[styles.recordingLabel, { color: colors.textPrimary }]}
+              >
+                Recording · {formatRecordingTimer(recordingSec)}
+              </Text>
+            </View>
+
+            <Pressable
+              onPress={() => void handleSendRecording()}
+              style={({ pressed }) => [
+                styles.sendBtn,
+                { backgroundColor: colors.accent },
+                pressed ? styles.pressed : null,
+              ]}
+            >
+              <Ionicons name="arrow-up" size={20} color={colors.accentText} />
+            </Pressable>
+          </View>
+        ) : (
+          <View style={[styles.composer, { backgroundColor: colors.surface }]}>
+            <Pressable
+              onPress={() => {
+                Keyboard.dismiss();
+                setAttachMenuOpen((prev) => !prev);
+              }}
+              style={({ pressed }) => [
+                styles.attachBtn,
+                {
+                  backgroundColor: attachMenuOpen
+                    ? colors.accentSoft
+                    : colors.surfaceMuted,
+                },
+                pressed ? styles.pressed : null,
+              ]}
+            >
+              <Ionicons
+                name={attachMenuOpen ? "close" : "add"}
+                size={22}
+                color={attachMenuOpen ? colors.accent : colors.textPrimary}
+              />
+            </Pressable>
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  backgroundColor: colors.surfaceMuted,
+                  color: colors.textPrimary,
+                },
+              ]}
+              value={draft}
+              onChangeText={setDraft}
+              onFocus={() => setAttachMenuOpen(false)}
+              placeholder="Message"
+              placeholderTextColor={colors.textMuted}
+              multiline
+              maxLength={4000}
             />
-          </Pressable>
-          <TextInput
-            style={[
-              styles.input,
-              {
-                backgroundColor: colors.surfaceMuted,
-                color: colors.textPrimary,
-              },
-            ]}
-            value={draft}
-            onChangeText={setDraft}
-            onFocus={() => setAttachMenuOpen(false)}
-            placeholder="Message"
-            placeholderTextColor={colors.textMuted}
-            multiline
-            maxLength={4000}
-          />
-          <Pressable
-            onPress={() => void handleSend()}
-            disabled={!canSend}
-            style={({ pressed }) => [
-              styles.sendBtn,
-              {
-                backgroundColor: canSend ? colors.accent : colors.surfaceMuted,
-              },
-              pressed && canSend ? styles.pressed : null,
-            ]}
-          >
-            <Ionicons
-              name="arrow-up"
-              size={20}
-              color={canSend ? colors.accentText : colors.textMuted}
-            />
-          </Pressable>
-        </View>
+            {draft.trim().length > 0 ? (
+              <Pressable
+                onPress={() => void handleSend()}
+                disabled={!canSend}
+                style={({ pressed }) => [
+                  styles.sendBtn,
+                  {
+                    backgroundColor: canSend
+                      ? colors.accent
+                      : colors.surfaceMuted,
+                  },
+                  pressed && canSend ? styles.pressed : null,
+                ]}
+              >
+                <Ionicons
+                  name="arrow-up"
+                  size={20}
+                  color={canSend ? colors.accentText : colors.textMuted}
+                />
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={() => void handleStartRecording()}
+                disabled={startingRecording}
+                style={({ pressed }) => [
+                  styles.sendBtn,
+                  { backgroundColor: colors.accent },
+                  pressed || startingRecording ? styles.pressed : null,
+                ]}
+              >
+                <Ionicons name="mic" size={20} color={colors.accentText} />
+              </Pressable>
+            )}
+          </View>
+        )}
 
         {/* Inline WhatsApp-style Attachment Tray below composer */}
         {attachMenuOpen ? (
@@ -1066,26 +1268,39 @@ export default function ChatThreadScreen() {
         </Pressable>
       </Modal>
 
-      {/* Fullscreen Image Preview Modal */}
+      {/* Image Preview Lightbox Modal (tap outside to close) */}
       <Modal
         visible={Boolean(previewImage)}
         transparent
         animationType="fade"
+        statusBarTranslucent
         onRequestClose={() => setPreviewImage(null)}
       >
-        <View style={styles.lightbox}>
-          <View style={styles.lightboxHeader}>
+        <Pressable
+          style={styles.lightboxBackdrop}
+          onPress={() => setPreviewImage(null)}
+        >
+          <View
+            style={[styles.lightboxHeader, { top: insets.top + 10 }]}
+          >
             <Pressable
-              onPress={() => setPreviewImage(null)}
-              style={styles.lightboxBtn}
+              onPress={(e) => {
+                e.stopPropagation();
+                setPreviewImage(null);
+              }}
+              style={({ pressed }) => [
+                styles.lightboxBtn,
+                pressed ? styles.pressed : null,
+              ]}
             >
-              <Ionicons name="close" size={24} color="#FFFFFF" />
+              <Ionicons name="close" size={22} color="#FFFFFF" />
             </Pressable>
             <Text style={styles.lightboxTitle} numberOfLines={1}>
               {previewImage?.name ?? ""}
             </Text>
             <Pressable
-              onPress={() => {
+              onPress={(e) => {
+                e.stopPropagation();
                 if (previewImage) {
                   void Sharing.shareAsync(previewImage.uri, {
                     mimeType: previewImage.mimeType,
@@ -1093,19 +1308,36 @@ export default function ChatThreadScreen() {
                   }).catch(() => undefined);
                 }
               }}
-              style={styles.lightboxBtn}
+              style={({ pressed }) => [
+                styles.lightboxBtn,
+                pressed ? styles.pressed : null,
+              ]}
             >
-              <Ionicons name="share-outline" size={22} color="#FFFFFF" />
+              <Ionicons name="share-outline" size={20} color="#FFFFFF" />
             </Pressable>
           </View>
+
           {previewImage ? (
-            <Image
-              source={{ uri: previewImage.uri }}
-              style={styles.lightboxImage}
-              resizeMode="contain"
-            />
+            <Pressable
+              onPress={(e) => e.stopPropagation()}
+              style={[
+                styles.lightboxCard,
+                {
+                  width: Math.max(200, windowWidth - 32),
+                  height: Math.max(240, windowHeight * 0.68),
+                },
+              ]}
+            >
+              <Image
+                source={{ uri: previewImage.uri }}
+                style={styles.lightboxImage}
+                resizeMode="contain"
+              />
+            </Pressable>
           ) : null}
-        </View>
+
+          <Text style={styles.lightboxHint}>Tap outside to close</Text>
+        </Pressable>
       </Modal>
     </SafeAreaView>
   );
@@ -1295,6 +1527,37 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  recordingBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  cancelRecBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  recordingStatus: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  recordingDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+  },
+  recordingLabel: {
+    fontSize: 15,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
+  },
   inlineAttachTray: {
     borderTopWidth: 1,
     paddingHorizontal: 18,
@@ -1361,16 +1624,17 @@ const styles = StyleSheet.create({
   },
   contactEmoji: { fontSize: 22 },
   contactName: { fontSize: 15, fontWeight: "600" },
-  lightbox: {
+  lightboxBackdrop: {
     flex: 1,
-    backgroundColor: "#000000",
+    backgroundColor: "rgba(8, 12, 10, 0.88)",
+    alignItems: "center",
     justifyContent: "center",
+    gap: 14,
   },
   lightboxHeader: {
     position: "absolute",
-    top: 44,
-    left: 14,
-    right: 14,
+    left: 16,
+    right: 16,
     zIndex: 10,
     flexDirection: "row",
     alignItems: "center",
@@ -1380,7 +1644,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: "rgba(255,255,255,0.14)",
+    backgroundColor: "rgba(255,255,255,0.16)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1390,9 +1654,21 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "600",
   },
+  lightboxCard: {
+    borderRadius: 20,
+    overflow: "hidden",
+    backgroundColor: "rgba(18, 22, 20, 0.92)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
   lightboxImage: {
     width: "100%",
-    height: "80%",
+    height: "100%",
+  },
+  lightboxHint: {
+    color: "rgba(255,255,255,0.62)",
+    fontSize: 12.5,
+    fontWeight: "500",
   },
   pressed: { opacity: 0.78 },
 });

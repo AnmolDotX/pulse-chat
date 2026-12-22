@@ -130,3 +130,9 @@ export function isImageFile(mimeType?: string, fileName?: string): boolean {
   if (!fileName) return false;
   return /\.(jpg|jpeg|png|webp|gif|heic|heif)$/i.test(fileName);
 }
+
+export function isAudioFile(mimeType?: string, fileName?: string): boolean {
+  if (mimeType?.toLowerCase().startsWith("audio/")) return true;
+  if (!fileName) return false;
+  return /\.(m4a|mp3|wav|ogg|opus|aac|webm)$/i.test(fileName);
+}

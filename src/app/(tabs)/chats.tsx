@@ -10,9 +10,11 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
-import { StatusBar } from "expo-status-bar";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import { parseFileMessageContent } from "@/core/networking/protocol/files";
+import {
+  isAudioFile,
+  parseFileMessageContent,
+} from "@/core/networking/protocol/files";
 import { useAppStore } from "@/core/state/appStore";
 import { useChatStore } from "@/core/state/chatStore";
 import { useConnectionStore } from "@/core/state/connectionStore";
@@ -90,7 +92,6 @@ export default function ChatsScreen() {
       edges={["top"]}
       style={[styles.safeArea, { backgroundColor: colors.background }]}
     >
-      <StatusBar style={isDark ? "light" : "dark"} />
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
@@ -165,7 +166,9 @@ export default function ChatsScreen() {
               conv.lastMessageContent
             );
             const lastPreviewText = lastFileMeta
-              ? `📎 ${lastFileMeta.fileName}`
+              ? isAudioFile(lastFileMeta.mimeType, lastFileMeta.fileName)
+                ? "🎤 Voice note"
+                : `📎 ${lastFileMeta.fileName}`
               : conv.lastMessageContent;
             const timeLabel = formatRelativeTime(
               conv.lastMessageAt ?? conv.lastSeenAt
