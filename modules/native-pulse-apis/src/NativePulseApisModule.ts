@@ -5,6 +5,7 @@ import {
   FinalizedFileResult,
   NativePulseApisModuleEvents,
   PreparedOutgoingFile,
+  PulseStorageUsage,
   RadioStatus,
 } from "./NativePulseApis.types";
 
@@ -57,6 +58,20 @@ declare class NativePulseApisModule extends NativeModule<NativePulseApisModuleEv
     expectedFullSha256: string
   ): Promise<FinalizedFileResult>;
   deleteFileArtifacts(fileId: string): Promise<void>;
+  getAvailableStorageBytes(): Promise<number>;
+  getPulseStorageUsageBytes(): Promise<PulseStorageUsage>;
+  cleanupOrphanedTempFiles(activeFileIds: string[]): Promise<number>;
+  startTransferForegroundService(
+    title: string,
+    subtitle: string,
+    progress: number
+  ): Promise<void>;
+  updateTransferForegroundService(
+    title: string,
+    subtitle: string,
+    progress: number
+  ): Promise<void>;
+  stopTransferForegroundService(): Promise<void>;
   disconnect(endpointId: string): Promise<void>;
   stopAllEndpoints(): Promise<void>;
 }

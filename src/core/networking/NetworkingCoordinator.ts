@@ -1,4 +1,4 @@
-import { Vibration } from "react-native";
+import { AppState, Vibration } from "react-native";
 import { UserRepository } from "@/core/database/repositories/UserRepository";
 import { useAppStore } from "@/core/state/appStore";
 import { useChatStore } from "@/core/state/chatStore";
@@ -97,6 +97,76 @@ class NetworkingCoordinatorImpl {
   private filePayloadListeners = new Set<FilePayloadListener>();
   private transitionInFlight = false;
   private rediscoverTimer: ReturnType<typeof setTimeout> | null = null;
+  private userPaused = false;
+  private backgroundGraceTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastConnectAttemptAt = new Map<string, number>();
+  private discoveryRetryCount = 0;
+  private discoveryRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private static readonly BACKGROUND_GRACE_MS = 15_000;
+  private static readonly CONNECT_THROTTLE_MS = 1_500;
+  private static readonly MAX_BACKOFF_RETRIES = 3;
+  private static readonly BACKOFF_DELAYS_MS = [1_000, 2_000, 4_000, 8_000];
+
+  isUserPaused(): boolean {
+    return this.userPaused;
+  }
+
+  setUserPaused(paused: boolean): void {
+    this.userPaused = paused;
+  }
+
+  private clearBackgroundGraceTimer(): void {
+    if (this.backgroundGraceTimer) {
+      clearTimeout(this.backgroundGraceTimer);
+      this.backgroundGraceTimer = null;
+    }
+  }
+
+  private clearDiscoveryRetryTimer(): void {
+    if (this.discoveryRetryTimer) {
+      clearTimeout(this.discoveryRetryTimer);
+      this.discoveryRetryTimer = null;
+    }
+  }
+
+  attachLifecycleListener(hasActiveTransfers: () => boolean): () => void {
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "background") {
+        this.clearBackgroundGraceTimer();
+        this.backgroundGraceTimer = setTimeout(() => {
+          this.backgroundGraceTimer = null;
+          if (!hasActiveTransfers()) {
+            void this.stop();
+          }
+        }, NetworkingCoordinatorImpl.BACKGROUND_GRACE_MS);
+        return;
+      }
+
+      if (nextState === "active") {
+        this.clearBackgroundGraceTimer();
+        void (async () => {
+          const readiness = await useAppStore.getState().refreshReadiness();
+          const currentProfile =
+            this.localProfile ?? useAppStore.getState().profile;
+          if (
+            currentProfile &&
+            readiness.permissionsGranted &&
+            readiness.radioStatus.bluetoothEnabled &&
+            readiness.radioStatus.wifiEnabled &&
+            !this.userPaused
+          ) {
+            void this.start(currentProfile);
+          }
+        })();
+      }
+    });
+
+    return () => {
+      this.clearBackgroundGraceTimer();
+      subscription.remove();
+    };
+  }
 
   private clearRediscoverTimer(): void {
     if (this.rediscoverTimer) {
@@ -237,6 +307,8 @@ class NetworkingCoordinatorImpl {
 
   async stop(): Promise<void> {
     this.clearRediscoverTimer();
+    this.clearDiscoveryRetryTimer();
+    this.discoveryRetryCount = 0;
     if (this.transitionInFlight) return;
     this.transitionInFlight = true;
     useDiscoveryStore.getState().setTransitioning(true);
@@ -257,6 +329,7 @@ class NetworkingCoordinatorImpl {
   }
 
   private async restartDiscovery(): Promise<void> {
+    this.clearDiscoveryRetryTimer();
     try {
       await this.transport.stopDiscovery();
     } catch {
@@ -267,11 +340,28 @@ class NetworkingCoordinatorImpl {
     try {
       await this.transport.startDiscovery();
       useDiscoveryStore.getState().setDiscovering(true);
+      this.discoveryRetryCount = 0;
     } catch (error) {
       const msg =
         error instanceof Error ? error.message : "Failed to restart discovery.";
       if (isAlreadyActiveError(msg, "discovery")) {
         useDiscoveryStore.getState().setDiscovering(true);
+        this.discoveryRetryCount = 0;
+      } else if (
+        this.discoveryRetryCount < NetworkingCoordinatorImpl.MAX_BACKOFF_RETRIES &&
+        !this.userPaused
+      ) {
+        const delayMs =
+          NetworkingCoordinatorImpl.BACKOFF_DELAYS_MS[
+            this.discoveryRetryCount
+          ] ?? 8_000;
+        this.discoveryRetryCount += 1;
+        this.discoveryRetryTimer = setTimeout(() => {
+          this.discoveryRetryTimer = null;
+          if (!this.userPaused && !this.transitionInFlight) {
+            void this.restartDiscovery();
+          }
+        }, delayMs);
       } else {
         const friendly = toFriendlyNetworkError(msg);
         if (friendly) {
@@ -292,6 +382,13 @@ class NetworkingCoordinatorImpl {
       await this.acceptIncoming(endpointId);
       return;
     }
+
+    const now = Date.now();
+    const lastAttempt = this.lastConnectAttemptAt.get(endpointId) ?? 0;
+    if (now - lastAttempt < NetworkingCoordinatorImpl.CONNECT_THROTTLE_MS) {
+      return;
+    }
+    this.lastConnectAttemptAt.set(endpointId, now);
 
     useConnectionStore.getState().setOutgoingRequestEndpointId(endpointId);
     useDiscoveryStore.getState().setLastError(null);
@@ -325,9 +422,7 @@ class NetworkingCoordinatorImpl {
 
       if (
         msg.includes("8011") ||
-        msg.includes("STATUS_ENDPOINT_UNKNOWN") ||
-        msg.includes("8012") ||
-        msg.includes("STATUS_ENDPOINT_IO_ERROR")
+        msg.includes("STATUS_ENDPOINT_UNKNOWN")
       ) {
         const discovery = useDiscoveryStore.getState();
         discovery.removeEndpointFromInRange(endpointId);
@@ -340,28 +435,43 @@ class NetworkingCoordinatorImpl {
 
       if (
         msg.includes("8009") ||
-        msg.includes("STATUS_OUT_OF_ORDER")
+        msg.includes("STATUS_OUT_OF_ORDER") ||
+        msg.includes("8012") ||
+        msg.includes("STATUS_ENDPOINT_IO_ERROR")
       ) {
         try {
           await this.transport.disconnect(endpointId);
         } catch {
           // Ignore cleanup errors before retrying
         }
-        await new Promise((resolve) => setTimeout(resolve, 400));
-        useConnectionStore.getState().setOutgoingRequestEndpointId(endpointId);
-        try {
-          await this.transport.requestConnection(
-            endpointId,
-            encodeEndpointName(profile)
-          );
-          return;
-        } catch {
-          useConnectionStore.getState().setOutgoingRequestEndpointId(null);
-          void this.restartDiscovery();
-          throw new Error(
-            "Connection is resetting. Please tap again in a moment."
-          );
+
+        for (
+          let attempt = 0;
+          attempt < NetworkingCoordinatorImpl.MAX_BACKOFF_RETRIES;
+          attempt += 1
+        ) {
+          const delayMs =
+            NetworkingCoordinatorImpl.BACKOFF_DELAYS_MS[attempt] ?? 4_000;
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          useConnectionStore
+            .getState()
+            .setOutgoingRequestEndpointId(endpointId);
+          try {
+            await this.transport.requestConnection(
+              endpointId,
+              encodeEndpointName(profile)
+            );
+            this.lastConnectAttemptAt.set(endpointId, Date.now());
+            return;
+          } catch {
+            useConnectionStore.getState().setOutgoingRequestEndpointId(null);
+          }
         }
+
+        void this.restartDiscovery();
+        throw new Error(
+          "Connection is resetting. Please tap again in a moment."
+        );
       }
 
       const friendly = toFriendlyNetworkError(msg);

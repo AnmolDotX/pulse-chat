@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Alert,
   AppState,
@@ -10,8 +10,9 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { StatusBar } from "expo-status-bar";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import NativePulseApisModule from "../../../modules/native-pulse-apis/src/NativePulseApisModule";
+import type { PulseStorageUsage } from "../../../modules/native-pulse-apis/src/NativePulseApis.types";
 import { PermissionManager } from "@/core/permissions/PermissionManager";
 import {
   CURATED_AVATARS,
@@ -19,7 +20,17 @@ import {
   IdentityService,
 } from "@/core/security/IdentityService";
 import { useAppStore, type ThemeMode } from "@/core/state/appStore";
+import { useTransferStore } from "@/core/state/transferStore";
 import { useTheme } from "@/theme/useTheme";
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
 
 const THEME_OPTIONS: { mode: ThemeMode; label: string }[] = [
   { mode: "system", label: "System" },
@@ -28,7 +39,7 @@ const THEME_OPTIONS: { mode: ThemeMode; label: string }[] = [
 ];
 
 export default function ProfileScreen() {
-  const { colors, isDark, mode, setThemeMode } = useTheme();
+  const { colors, mode, setThemeMode } = useTheme();
   const insets = useSafeAreaInsets();
   const profile = useAppStore((s) => s.profile);
   const setProfile = useAppStore((s) => s.setProfile);
@@ -42,16 +53,68 @@ export default function ProfileScreen() {
     profile?.avatarValue ?? CURATED_AVATARS[0]
   );
   const [error, setError] = useState<string | null>(null);
+  const [storageUsage, setStorageUsage] = useState<PulseStorageUsage | null>(
+    null
+  );
+  const [availableBytes, setAvailableBytes] = useState<number | null>(null);
+  const [isClearingCache, setIsClearingCache] = useState(false);
+
+  const refreshStorage = useCallback(async () => {
+    try {
+      const [usage, available] = await Promise.all([
+        NativePulseApisModule.getPulseStorageUsageBytes(),
+        NativePulseApisModule.getAvailableStorageBytes(),
+      ]);
+      setStorageUsage(usage);
+      setAvailableBytes(available);
+    } catch {
+      // Ignore if native storage helper is unavailable on this platform.
+    }
+  }, []);
 
   useEffect(() => {
     void refreshReadiness();
+    void refreshStorage();
     const sub = AppState.addEventListener("change", (state) => {
       if (state === "active") {
         void refreshReadiness();
+        void refreshStorage();
       }
     });
     return () => sub.remove();
-  }, [refreshReadiness]);
+  }, [refreshReadiness, refreshStorage]);
+
+  const handleClearTempCache = async () => {
+    if (isClearingCache) return;
+    setIsClearingCache(true);
+    try {
+      const activeIds = useTransferStore
+        .getState()
+        .files.filter(
+          (f) =>
+            f.transferStatus === "QUEUED" ||
+            f.transferStatus === "PAUSED" ||
+            f.transferStatus === "TRANSFERRING"
+        )
+        .map((f) => f.id);
+      const freed =
+        await NativePulseApisModule.cleanupOrphanedTempFiles(activeIds);
+      await refreshStorage();
+      Alert.alert(
+        "Cache Cleaned",
+        freed > 0
+          ? `Freed ${formatBytes(freed)} of orphaned temporary files.`
+          : "No orphaned temporary files found."
+      );
+    } catch (e) {
+      Alert.alert(
+        "Cleanup Failed",
+        e instanceof Error ? e.message : "Could not clear temporary cache."
+      );
+    } finally {
+      setIsClearingCache(false);
+    }
+  };
 
   const startEditing = () => {
     setDraftName(profile?.displayName ?? "");
@@ -99,7 +162,6 @@ export default function ProfileScreen() {
       edges={["top"]}
       style={[styles.safeArea, { backgroundColor: colors.background }]}
     >
-      <StatusBar style={isDark ? "light" : "dark"} />
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
@@ -349,6 +411,44 @@ export default function ProfileScreen() {
               </Text>
             </Pressable>
           ) : null}
+        </View>
+
+        <View
+          style={[styles.card, { backgroundColor: colors.surface }]}
+        >
+          <View style={styles.sectionHeader}>
+            <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+              Storage
+            </Text>
+            <Pressable onPress={() => void refreshStorage()}>
+              <Text style={[styles.refreshLink, { color: colors.accent }]}>
+                Refresh
+              </Text>
+            </Pressable>
+          </View>
+          <Text style={[styles.statusLine, { color: colors.textSecondary }]}>
+            Pulse storage used:{" "}
+            {storageUsage ? formatBytes(storageUsage.total) : "—"}
+          </Text>
+          <Text style={[styles.statusLine, { color: colors.textSecondary }]}>
+            Available device space:{" "}
+            {availableBytes !== null ? formatBytes(availableBytes) : "—"}
+          </Text>
+          <Pressable
+            onPress={() => void handleClearTempCache()}
+            disabled={isClearingCache}
+            style={({ pressed }) => [
+              styles.inlineButton,
+              { backgroundColor: colors.accentSoft },
+              pressed || isClearingCache ? styles.pressed : null,
+            ]}
+          >
+            <Text
+              style={[styles.inlineButtonText, { color: colors.accent }]}
+            >
+              {isClearingCache ? "Clearing…" : "Clear temp cache"}
+            </Text>
+          </Pressable>
         </View>
       </ScrollView>
     </SafeAreaView>

@@ -58,6 +58,7 @@ class NativePulseApisModule : Module() {
         OnDestroy {
             connectionManager?.stopAllEndpoints()
             connectionManager = null
+            appContext.reactContext?.let { PulseTransferForegroundService.stop(it) }
         }
 
         AsyncFunction("setValueAsync") { value: String ->
@@ -209,6 +210,38 @@ class NativePulseApisModule : Module() {
 
         AsyncFunction("deleteFileArtifacts") { fileId: String ->
             getOrCreateFileStorage().deleteFileArtifacts(fileId)
+        }
+
+        AsyncFunction("getAvailableStorageBytes") {
+            return@AsyncFunction getOrCreateFileStorage().getAvailableStorageBytes().toDouble()
+        }
+
+        AsyncFunction("getPulseStorageUsageBytes") {
+            return@AsyncFunction getOrCreateFileStorage().getPulseStorageUsageBytes()
+                .mapValues { it.value.toDouble() }
+        }
+
+        AsyncFunction("cleanupOrphanedTempFiles") { activeFileIds: List<String> ->
+            return@AsyncFunction getOrCreateFileStorage().cleanupOrphanedTempFiles(activeFileIds)
+                .toDouble()
+        }
+
+        AsyncFunction("startTransferForegroundService") { title: String, subtitle: String, progress: Int ->
+            appContext.reactContext?.let {
+                PulseTransferForegroundService.startOrUpdate(it, title, subtitle, progress)
+            }
+        }
+
+        AsyncFunction("updateTransferForegroundService") { title: String, subtitle: String, progress: Int ->
+            appContext.reactContext?.let {
+                PulseTransferForegroundService.startOrUpdate(it, title, subtitle, progress)
+            }
+        }
+
+        AsyncFunction("stopTransferForegroundService") {
+            appContext.reactContext?.let {
+                PulseTransferForegroundService.stop(it)
+            }
         }
 
         AsyncFunction("disconnect") { endpointId: String ->

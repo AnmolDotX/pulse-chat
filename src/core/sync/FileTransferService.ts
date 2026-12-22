@@ -50,6 +50,100 @@ class FileTransferServiceImpl {
   private inFlightSend = new Set<string>();
   private incomingBuffer = new Map<string, BufferedFileMatch>();
   private lastChunkTime = new Map<string, number>();
+  private foregroundActive = false;
+  private lastForegroundUpdateAt = 0;
+
+  private formatMegabytes(bytes: number): string {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  hasActiveTransfers(): boolean {
+    return useTransferStore
+      .getState()
+      .files.some((f) => f.transferStatus === "TRANSFERRING");
+  }
+
+  private async assertSufficientStorage(
+    requiredFileSize: number
+  ): Promise<void> {
+    const reserveBytes = Math.ceil(requiredFileSize * 1.2) + 50 * 1024 * 1024;
+    const availableBytes = await NativePulseApisModule.getAvailableStorageBytes();
+    if (availableBytes < reserveBytes) {
+      throw new Error(
+        `Not enough storage space. Need at least ${this.formatMegabytes(reserveBytes)} free (${this.formatMegabytes(availableBytes)} available).`
+      );
+    }
+  }
+
+  private syncForegroundService(force = false): void {
+    const activeFiles = useTransferStore
+      .getState()
+      .files.filter((f) => f.transferStatus === "TRANSFERRING");
+
+    if (activeFiles.length === 0) {
+      if (this.foregroundActive) {
+        this.foregroundActive = false;
+        this.lastForegroundUpdateAt = 0;
+        void NativePulseApisModule.stopTransferForegroundService().catch(
+          () => undefined
+        );
+      }
+      return;
+    }
+
+    const now = Date.now();
+    if (
+      this.foregroundActive &&
+      !force &&
+      now - this.lastForegroundUpdateAt < 1000
+    ) {
+      return;
+    }
+    this.lastForegroundUpdateAt = now;
+
+    let totalBytes = 0;
+    let doneBytes = 0;
+    for (const file of activeFiles) {
+      const size = Math.max(file.fileSize, 0);
+      totalBytes += size;
+      if (file.totalChunks > 0) {
+        const ratio = Math.min(1, file.transferredChunks / file.totalChunks);
+        doneBytes += size * ratio;
+      }
+    }
+
+    const progress =
+      totalBytes > 0 ? Math.round((doneBytes / totalBytes) * 100) : -1;
+
+    let title: string;
+    let subtitle: string;
+    if (activeFiles.length === 1) {
+      const single = activeFiles[0];
+      title =
+        single.direction === "OUTGOING"
+          ? `Sending ${single.fileName}`
+          : `Receiving ${single.fileName}`;
+      subtitle = progress >= 0 ? `${progress}% complete` : "Preparing…";
+    } else {
+      title = `Transferring ${activeFiles.length} files`;
+      subtitle = progress >= 0 ? `${progress}% complete` : "In progress…";
+    }
+
+    if (!this.foregroundActive) {
+      this.foregroundActive = true;
+      void NativePulseApisModule.startTransferForegroundService(
+        title,
+        subtitle,
+        progress
+      ).catch(() => undefined);
+    } else {
+      void NativePulseApisModule.updateTransferForegroundService(
+        title,
+        subtitle,
+        progress
+      ).catch(() => undefined);
+    }
+  }
 
   private recordChunkSpeed(fileId: string, chunkSize: number): void {
     const now = Date.now();
@@ -81,7 +175,24 @@ class FileTransferServiceImpl {
       void this.handleFilePayloadReceived(ev);
     });
 
-    void useTransferStore.getState().refreshTransfers();
+    void useTransferStore
+      .getState()
+      .refreshTransfers()
+      .then(() => {
+        const activeIds = useTransferStore
+          .getState()
+          .files.filter(
+            (f) =>
+              f.transferStatus === "QUEUED" ||
+              f.transferStatus === "PAUSED" ||
+              f.transferStatus === "TRANSFERRING"
+          )
+          .map((f) => f.id);
+        void NativePulseApisModule.cleanupOrphanedTempFiles(activeIds).catch(
+          () => undefined
+        );
+        this.syncForegroundService(true);
+      });
   }
 
   stop(): void {
@@ -93,6 +204,13 @@ class FileTransferServiceImpl {
     this.unsubFilePayload = null;
     this.inFlightSend.clear();
     this.incomingBuffer.clear();
+    if (this.foregroundActive) {
+      this.foregroundActive = false;
+      this.lastForegroundUpdateAt = 0;
+      void NativePulseApisModule.stopTransferForegroundService().catch(
+        () => undefined
+      );
+    }
     this.started = false;
   }
 
@@ -118,6 +236,15 @@ class FileTransferServiceImpl {
       input.name,
       DEFAULT_CHUNK_SIZE
     );
+
+    try {
+      await this.assertSufficientStorage(prepared.fileSize);
+    } catch (error) {
+      await NativePulseApisModule.deleteFileArtifacts(fileId).catch(
+        () => undefined
+      );
+      throw error;
+    }
 
     const messageContent = serializeFileMessageContent({
       fileId,
@@ -165,6 +292,9 @@ class FileTransferServiceImpl {
     const existing = await FileRepository.getFileById(fileId);
     const senderId = offer?.senderId ?? existing?.ownerId;
     if (!profile || !senderId) return;
+
+    const requiredSize = offer?.fileSize ?? existing?.fileSize ?? 0;
+    await this.assertSufficientStorage(requiredSize);
 
     if (existing) {
       await FileRepository.updateTransferStatus(fileId, "TRANSFERRING");
@@ -216,6 +346,7 @@ class FileTransferServiceImpl {
     this.lastChunkTime.set(fileId, Date.now());
     useTransferStore.getState().removeIncomingOffer(fileId);
     await useTransferStore.getState().refreshTransfers();
+    this.syncForegroundService(true);
     await useChatStore.getState().loadMessagesForPeer(senderId);
     await useChatStore.getState().refreshConversations();
 
@@ -261,6 +392,7 @@ class FileTransferServiceImpl {
     useTransferStore.getState().clearSpeed(fileId);
     await FileRepository.updateTransferStatus(fileId, "PAUSED");
     await useTransferStore.getState().refreshTransfers();
+    this.syncForegroundService(true);
   }
 
   async resumeTransfer(fileId: string): Promise<void> {
@@ -270,6 +402,7 @@ class FileTransferServiceImpl {
 
     await FileRepository.updateTransferStatus(fileId, "TRANSFERRING");
     await useTransferStore.getState().refreshTransfers();
+    this.syncForegroundService(true);
 
     if (file.direction === "INCOMING") {
       const nextChunkIndex = await FileRepository.getFirstIncompleteChunkIndex(
@@ -299,6 +432,7 @@ class FileTransferServiceImpl {
     if (file) {
       await FileRepository.updateTransferStatus(fileId, "CANCELLED");
       await useTransferStore.getState().refreshTransfers();
+      this.syncForegroundService(true);
       if (profile) {
         const targetPeerId =
           file.direction === "OUTGOING" ? file.recipientId : file.ownerId;
@@ -560,6 +694,7 @@ class FileTransferServiceImpl {
         await FileRepository.resetChunksFrom(fileId, nextChunkIndex);
         await FileRepository.updateTransferStatus(fileId, "TRANSFERRING");
         await useTransferStore.getState().refreshTransfers();
+        this.syncForegroundService(true);
         this.inFlightSend.delete(fileId);
         await this.pumpNextChunk(fileId);
         return;
@@ -574,6 +709,7 @@ class FileTransferServiceImpl {
           "CANCELLED"
         );
         await useTransferStore.getState().refreshTransfers();
+        this.syncForegroundService(true);
         return;
       }
 
@@ -600,6 +736,7 @@ class FileTransferServiceImpl {
           }
           await FileRepository.markChunkCompleted(fileId, chunkIndex);
           await useTransferStore.getState().refreshTransfers();
+          this.syncForegroundService();
         } else {
           await FileRepository.markChunkStatus(fileId, chunkIndex, "PENDING");
         }
@@ -617,6 +754,7 @@ class FileTransferServiceImpl {
         await FileRepository.resetChunksFrom(fileId, nextChunkIndex);
         await FileRepository.updateTransferStatus(fileId, "TRANSFERRING");
         await useTransferStore.getState().refreshTransfers();
+        this.syncForegroundService(true);
         this.inFlightSend.delete(fileId);
         await this.pumpNextChunk(fileId);
         return;
@@ -629,12 +767,26 @@ class FileTransferServiceImpl {
         this.inFlightSend.delete(fileId);
         this.lastChunkTime.delete(fileId);
         useTransferStore.getState().clearSpeed(fileId);
+        let recipientIdToRefresh: string | null = null;
         if (verified) {
           await FileRepository.markFileCompleted(fileId);
+          const completed = await FileRepository.getFileById(fileId);
+          if (completed?.messageId) {
+            await MessageRepository.markDelivered(
+              completed.messageId,
+              envelope.timestamp
+            );
+            recipientIdToRefresh = completed.recipientId;
+          }
         } else {
           await FileRepository.updateTransferStatus(fileId, "FAILED");
         }
         await useTransferStore.getState().refreshTransfers();
+        if (recipientIdToRefresh) {
+          await useChatStore.getState().loadMessagesForPeer(recipientIdToRefresh);
+          await useChatStore.getState().refreshConversations();
+        }
+        this.syncForegroundService(true);
         return;
       }
 
@@ -651,6 +803,7 @@ class FileTransferServiceImpl {
           parsed.data.fileId
         ).catch(() => undefined);
         await useTransferStore.getState().refreshTransfers();
+        this.syncForegroundService(true);
         return;
       }
 
@@ -695,6 +848,7 @@ class FileTransferServiceImpl {
         meta.checksumSha256
       );
       await useTransferStore.getState().refreshTransfers();
+      this.syncForegroundService();
 
       await NetworkingCoordinator.sendEnvelopeToPeer(
         senderId,
@@ -720,6 +874,7 @@ class FileTransferServiceImpl {
           await FileRepository.updateTransferStatus(file.id, "FAILED");
         }
         await useTransferStore.getState().refreshTransfers();
+        this.syncForegroundService(true);
         await useChatStore.getState().loadMessagesForPeer(senderId);
 
         await NetworkingCoordinator.sendEnvelopeToPeer(

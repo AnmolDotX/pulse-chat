@@ -4,6 +4,7 @@ import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { NetworkingCoordinator } from "@/core/networking/NetworkingCoordinator";
 import { useAppStore } from "@/core/state/appStore";
 import { FileTransferService } from "@/core/sync/FileTransferService";
 import { SyncCoordinator } from "@/core/sync/SyncCoordinator";
@@ -29,10 +30,13 @@ export default function RootLayout() {
   }, [isBootstrapped]);
 
   useEffect(() => {
-    if (onboardingCompleted) {
-      SyncCoordinator.start();
-      FileTransferService.start();
-    }
+    if (!onboardingCompleted) return;
+    SyncCoordinator.start();
+    FileTransferService.start();
+    const detachLifecycle = NetworkingCoordinator.attachLifecycleListener(() =>
+      FileTransferService.hasActiveTransfers()
+    );
+    return detachLifecycle;
   }, [onboardingCompleted]);
 
   if (!isBootstrapped) {

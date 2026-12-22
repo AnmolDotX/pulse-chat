@@ -2,6 +2,7 @@ package expo.modules.nativepulseapis
 
 import android.content.Context
 import android.net.Uri
+import android.os.StatFs
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -233,5 +234,65 @@ class NativeFileStorage(private val context: Context) {
         incomingTempDir.listFiles()?.forEach { file ->
             if (file.name.startsWith("${fileId}_")) file.delete()
         }
+    }
+
+    private fun directorySizeBytes(dir: File): Long {
+        var total = 0L
+        dir.listFiles()?.forEach { file ->
+            total += if (file.isDirectory) directorySizeBytes(file) else file.length()
+        }
+        return total
+    }
+
+    fun getAvailableStorageBytes(): Long {
+        return try {
+            val stat = StatFs(context.filesDir.absolutePath)
+            stat.availableBytes
+        } catch (_: Exception) {
+            Long.MAX_VALUE
+        }
+    }
+
+    fun getPulseStorageUsageBytes(): Map<String, Long> {
+        val outgoing = directorySizeBytes(outgoingDir)
+        val staging = directorySizeBytes(stagingDir)
+        val received = directorySizeBytes(receivedDir)
+        val chunks = directorySizeBytes(chunksDir)
+        val incomingTemp = directorySizeBytes(incomingTempDir)
+        val total = outgoing + staging + received + chunks + incomingTemp
+
+        return mapOf(
+            "outgoing" to outgoing,
+            "staging" to staging,
+            "received" to received,
+            "chunks" to chunks,
+            "incomingTemp" to incomingTemp,
+            "total" to total
+        )
+    }
+
+    fun cleanupOrphanedTempFiles(activeFileIds: List<String>): Long {
+        val activeSet = activeFileIds.toSet()
+        var reclaimed = 0L
+
+        fun matchesAnyActive(name: String): Boolean {
+            return activeSet.any { id ->
+                name == "$id.tmp" || name.startsWith("${id}_")
+            }
+        }
+
+        val dirsToPrune = listOf(stagingDir, chunksDir, incomingTempDir)
+        for (dir in dirsToPrune) {
+            dir.listFiles()?.forEach { file ->
+                if (!matchesAnyActive(file.name)) {
+                    val size = file.length()
+                    if (file.delete()) {
+                        reclaimed += size
+                    }
+                }
+            }
+        }
+
+        return reclaimed
     }
 }

@@ -60,6 +60,15 @@ export type FinalizedFileResult = {
   localUri: string;
 };
 
+export type PulseStorageUsage = {
+  outgoing: number;
+  staging: number;
+  received: number;
+  chunks: number;
+  incomingTemp: number;
+  total: number;
+};
+
 export type NetworkErrorEvent = {
   code: string;
   message: string;
