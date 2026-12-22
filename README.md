@@ -35,7 +35,7 @@
 - **Local-First SQLite + Serialized Transaction Queue:** SQLite (`expo-sqlite` in `WAL` mode with `foreign_keys = ON`) is the single source of truth. `DatabaseManager.runInTransaction()` serializes async writes so concurrent network ACKs, read receipts, and file-chunk updates never collide.
 - **Serverless Sync & Idempotency:** Deterministic `conversation_id` (`[a, b].sort().join("::")`), monotonic per-sender `sender_sequence`, `INSERT OR IGNORE` deduplication, and `SYNC_REQUEST` / chunked `SYNC_RESPONSE` catch-up under the 32 KB control payload limit.
 - **TOFU Security & Unpair Protocol:** Every peer pins its public key on first handshake (Trust-On-First-Use) with mismatch warnings. `Forget Device` sends `PEER_UNPAIRED` to revoke trust (`is_trusted = 0`) cleanly on both sides without wiping the remote user's own history.
-- **60–120fps Borderless Tonal UI:** Warm cream (light) and deep forest green (dark) tonal surfaces with subtle elevation, Reanimated UI-thread radar rings, draggable `Gesture.Pan` Connected Devices sheet, and `FlashList` message threads.
+- **60–120fps Borderless Tonal UI:** Monochrome frosted-white (light) and obsidian (dark) bento-tile surfaces, outside-to-inside SVG dot-logo splash animation, floating obsidian dock, Reanimated UI-thread radar rings, draggable `Gesture.Pan` Connected Devices sheet, WhatsApp-style voice notes, and `FlashList` message threads.
 
 ---
 
