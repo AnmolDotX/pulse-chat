@@ -1,0 +1,105 @@
+---
+title: "Stage 5 LLD: Reliability, Foreground Service & Media"
+description: Low-level design for AppState lifecycle management, Android 14+ foreground transfer service, connection throttling/backoff, storage quota checks, coordinator ownership boundaries, and CNG dev suffix plugin.
+---
+
+# Stage 5 LLD: Reliability, Foreground Service & Media
+
+This document records the low-level contracts introduced in **Stage 5** across the native Kotlin module, networking/sync coordinators, media components, and Expo config plugins. For the step-by-step build narrative, see [06-stage-5-reliability-ux-polish](../../implementation-walkthrough/06-stage-5-reliability-ux-polish.mdx).
+
+---
+
+## 1. AppState & Foreground Service Lifecycle
+
+`NetworkingCoordinator.attachLifecycleListener(hasActiveTransfers)` owns radio lifecycle across app transitions, while `FileTransferService` owns the `PulseTransferForegroundService` lifetime.
+
+```mermaid
+flowchart TD
+    Active["App active"] --> CheckPause{"userPaused?"}
+    CheckPause -->|No + radios ready| RunRadios["Advertising & Discovery ON"]
+    CheckPause -->|Yes| Paused["Radios paused by user"]
+
+    Active --> Bg["AppState -> background"]
+    Bg --> Timer["Start 15s grace timer"]
+    Timer --> ActiveReturn{"Returns active < 15s?"}
+    ActiveReturn -->|Yes| CancelTimer["Cancel timer & refresh readiness"]
+    CancelTimer --> Active
+
+    ActiveReturn -->|No| CheckXfer{"hasActiveTransfers()?"}
+    CheckXfer -->|Yes| KeepAlive["Keep radios ON + dataSync Foreground Service (~1 Hz progress)"]
+    CheckXfer -->|No| StopRadios["Stop advertising & discovery (preserve userPaused=false)"]
+```
+
+- **Grace constant:** `BACKGROUND_GRACE_MS = 15_000`.
+- **Notification channel:** `pulse_transfers` (`IMPORTANCE_LOW`, silent, no badge, no vibration), notification ID `4201`.
+- **Foreground service type:** `android:foregroundServiceType="dataSync"` with `ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC` on API 34+.
+- **Update throttling:** `FileTransferService.syncForegroundService(force)` suppresses non-forced updates when `< 1000 ms` have elapsed since the previous IPC call.
+
+---
+
+## 2. Native Bridge Additions (`NativePulseApisModule`)
+
+Six new async methods were added to `NativePulseApisModule.kt` and typed in `modules/native-pulse-apis/src/NativePulseApisModule.ts`:
+
+| Method | Signature | Backing implementation |
+| --- | --- | --- |
+| `startTransferForegroundService` | `(title: string, subtitle: string, progress: number) => Promise<void>` | `PulseTransferForegroundService.startOrUpdate(...)` |
+| `updateTransferForegroundService` | `(title: string, subtitle: string, progress: number) => Promise<void>` | `PulseTransferForegroundService.startOrUpdate(...)` |
+| `stopTransferForegroundService` | `() => Promise<void>` | `PulseTransferForegroundService.stop(...)` |
+| `getAvailableStorageBytes` | `() => Promise<number>` | `StatFs(context.filesDir.absolutePath).availableBytes` |
+| `getPulseStorageUsageBytes` | `() => Promise<PulseStorageUsage>` | Sums `outgoing`, `staging`, `received`, `chunks`, `incomingTemp`, `total` |
+| `cleanupOrphanedTempFiles` | `(activeFileIds: string[]) => Promise<number>` | Deletes unreferenced files in `staging`, `chunks`, `incomingTemp`; returns bytes freed |
+
+`NativePulseApisModule`'s `OnDestroy` also stops `PulseTransferForegroundService` if the module tears down.
+
+---
+
+## 3. Connection Throttling & Bounded Backoff
+
+Inside `src/core/networking/NetworkingCoordinator.ts`:
+
+| Constant | Value | Purpose |
+| --- | --- | --- |
+| `CONNECT_THROTTLE_MS` | `1_500` ms | Per-endpoint minimum cooldown between `requestConnection()` attempts |
+| `MAX_BACKOFF_RETRIES` | `3` | Upper bound for transient error retries |
+| `BACKOFF_DELAYS_MS` | `[1_000, 2_000, 4_000, 8_000]` | Delay schedule for `8009`/`8012` reconnect retries and `restartDiscovery()` |
+
+- **`8003` (`STATUS_ALREADY_CONNECTED`):** ensures session entry exists and re-sends `HELLO`.
+- **`8011` (`STATUS_ENDPOINT_UNKNOWN`):** purges stale endpoint mapping and triggers `restartDiscovery()`.
+- **`8009` / `8012` (`STATUS_OUT_OF_ORDER` / `STATUS_ENDPOINT_IO_ERROR`):** disconnects stale link, retries with bounded exponential backoff, then falls back to `restartDiscovery()` + friendly error message.
+- Backoff counters reset cleanly on discovery success or explicit `stop()`.
+
+---
+
+## 4. Storage Quota & Orphan Pruning Contract
+
+Before sending (after preparing the local copy) or accepting an incoming file offer, `FileTransferService.assertSufficientStorage(fileSize)` enforces:
+
+```text
+requiredFreeBytes = ceil(fileSize * 1.2) + 50 MB
+```
+
+- On send: if `availableBytes < requiredFreeBytes`, the prepared file in `pulse_outgoing` is deleted immediately before throwing an error alert.
+- On incoming offer: throws before transitioning to `TRANSFERRING` or sending `FILE_ACCEPT`.
+- Orphan pruning (run on `FileTransferService.start()` and from **Profile → Storage → Clear temp cache**) preserves every file matching `id.tmp` or `id_*` for files in `QUEUED`, `PAUSED`, or `TRANSFERRING`.
+
+---
+
+## 5. Coordinator Ownership Boundary (Text vs File / Voice)
+
+Both `SyncCoordinator` and `FileTransferService` subscribe to `NetworkingCoordinator.onPeerSessionReady` and share the SQLite `messages` table. To prevent race conditions and type coercion:
+
+| `messages.message_type` | Owner on reconnect | Wire protocol | Delivery tick transition |
+| --- | --- | --- | --- |
+| `"text"`, `"system"` | `SyncCoordinator` | `MESSAGE`, `SYNC_REQUEST`, `SYNC_RESPONSE` | `MESSAGE_ACK` → `DELIVERED` |
+| `"file"` (docs, images, `audio/mp4` voice notes) | `FileTransferService` | `FILE_OFFER`, `FILE_ACCEPT`/`FILE_REJECT`, `FILE_CHUNK_META`, `FILE_ACK`, `FILE_RESUME`, `FILE_COMPLETE` | Verified `FILE_COMPLETE` → `DELIVERED` |
+
+`SyncCoordinator` explicitly skips `msg.messageType === "file"` in both `flushOutboxForPeer()` and `SYNC_REQUEST`.
+
+---
+
+## 6. Voice Notes & CNG Dev Suffix
+
+- **Voice notes (`expo-audio`):** recorded with `RecordingPresets.HIGH_QUALITY` as `.m4a` (`audio/mp4`), detected via `isAudioFile(mimeType, fileName)`, previewed as `🎤 Voice note` in Chats, and played inline with `VoiceNoteBubble` (18-bar waveform progress + replay seek-to-0).
+- **Audio mode hygiene:** `allowsRecording: true` is enabled only while recording; stop/cancel restores `allowsRecording: false` so playback routes cleanly through the speaker.
+- **Dev/Release coexistence (`plugins/withDevAppIdSuffix.js`):** CNG config plugin registered in `app.json` adding `applicationIdSuffix ".dev"` and `resValue "string", "app_name", "Pulse Dev"` inside `android/app/build.gradle`'s `buildTypes.debug` block.

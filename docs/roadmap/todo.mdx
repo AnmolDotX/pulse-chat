@@ -125,21 +125,33 @@ Walkthrough: [05-stage-4-in-chat-file-sharing](../implementation-walkthrough/05-
 
 ---
 
-## Stage 5: Android reliability, UX polish & performance
+## Stage 5: Android reliability, UX polish & performance ✅
 
-- [ ] Smooth 60–120fps tab transitions (eliminate screen flickering when switching tabs)
-- [ ] Post-accept navigation flow (from Alerts, offer a direct **Open Chat** / auto-redirect into the new peer's chat thread instead of staying stranded)
-- [ ] Quick **Message** / **Open Chat** action from the Radar `Connected devices` sheet (tapping a connected peer should jump to chat or offer both Chat + Manage/Forget instead of only opening the Forget/Disconnect sheet)
-- [ ] Lifecycle-aware discovery/advertising (`AppState`) + foreground service for active transfers
-- [ ] Bounded exponential backoff retries + connection throttling
-- [ ] Storage quota checks, memory/battery profiling on physical devices
-- [ ] Side-by-side `applicationIdSuffix ".dev"` so Debug (Metro) and Release (standalone) builds coexist on one phone
-- [ ] Docs: Stage 5 walkthrough
+- [x] Smooth 60–120fps tab transitions (eliminate screen flickering when switching tabs)
+- [x] Post-accept navigation flow (from Alerts, offer a direct **Open Chat** / auto-redirect into the new peer's chat thread instead of staying stranded)
+- [x] Quick **Message** / **Open Chat** action from the Radar `Connected devices` sheet (tapping a connected peer should jump to chat or offer both Chat + Manage/Forget instead of only opening the Forget/Disconnect sheet)
+- [x] Lifecycle-aware discovery/advertising (`AppState`) + foreground service for active transfers
+- [x] Bounded exponential backoff retries + connection throttling
+- [x] Storage quota checks, orphan temp cleanup, and Profile **Storage** card
+- [x] Side-by-side `applicationIdSuffix ".dev"` so Debug (Metro) and Release (standalone) builds coexist on one phone
+- [x] Chat media polish: tap-outside-to-close image lightbox, WhatsApp-style voice note recording & inline playback (`expo-audio`) with receiver Accept/Decline, and offline file/voice-note sync fix
+- [x] Docs: Stage 5 walkthrough + LLD
+
+Walkthrough: [06-stage-5-reliability-ux-polish](../implementation-walkthrough/06-stage-5-reliability-ux-polish.mdx) · LLD: [stage-5-reliability-media](../system-design/lld/stage-5-reliability-media.mdx)
+
+---
+
+## Finishing touches: visual redesign & motion
+
+- [ ] **App visual redesign (Aceternity-inspired):** Redesign the mobile app using upcoming user-supplied design references — modern, elegant, vibrant, micro-interaction-rich design language
+- [ ] **Animated splash screen:** Motion-designed app splash screen featuring SVG logo formation animation
+- [ ] **Companion website redesign (`website/`):** Redesign `https://pulse.zarasana.com` using upcoming user-supplied design references in the same Aceternity-inspired visual language
 
 ---
 
 ## Stage 6: Release readiness
 
 - [x] App icon, adaptive icon, and splash screen (`assets/logo/pulse-chat-logo-tech.webp` → `app.json`)
-- [ ] Crash handling, release signing, Play Store data safety declarations
+- [ ] **Google Play Store & OTA release pipeline:** Study and set up the complete React Native / Expo release workflow — Play Store deployment (`eas build` `.aab`, production keystore signing, `eas submit`, Play Console tracks) and Over-The-Air (OTA) updates (`eas update`, update channels, `runtimeVersion` policy)
+- [ ] Crash handling, Play Store data safety declarations
 - [ ] Docs: release checklist

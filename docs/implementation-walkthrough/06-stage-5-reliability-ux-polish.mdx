@@ -1,0 +1,146 @@
+---
+title: "Stage 5: Android Reliability, UX Polish & Voice Notes"
+description: How we eliminated tab-switch flicker, added a dataSync foreground service, centralized AppState lifecycle and backoff, enforced storage quotas, separated dev/release installs, and shipped WhatsApp-style voice notes.
+---
+
+# Stage 5: Android Reliability, UX Polish & Voice Notes
+
+## Goal
+
+Stage 4 proved resumable, SHA-256-verified chunked transfers inside chat. Stage 5 hardened Pulse for **daily real-world Android use** and polished key UX gaps discovered on physical devices:
+
+1. **Phase 5A — UX polish & dev/release coexistence:** zero-flicker 60–120fps tab transitions, direct post-accept navigation into chat from **Alerts**, tap-to-chat rows in the **Connected devices** sheet, and side-by-side `Pulse Dev` / `Pulse` installs.
+2. **Phase 5B — Android reliability & hardening:** centralized `AppState` lifecycle with a 15-second background grace timer, an Android 14+ `dataSync` foreground service for active transfers, connection throttling + bounded exponential backoff, and `StatFs` storage quota checks + orphan temp pruning.
+3. **Chat media polish & voice notes:** a rounded tap-outside-to-close image lightbox, WhatsApp-style voice note recording and inline waveform playback via `expo-audio` (reusing receiver Accept/Decline), and fixing an offline file/voice-note sync race condition.
+
+For the exact contracts and diagrams, see [stage-5-reliability-media](../system-design/lld/stage-5-reliability-media.mdx).
+
+---
+
+## Phase 5A — UX polish, zero-flicker tabs & dev/release coexistence
+
+### 1. Eliminating tab-switch flicker
+
+Switching between **Radar**, **Chats**, and **Profile** flickered on Android because of three compounding causes:
+
+- `animation: "fade"` in `src/app/(tabs)/_layout.tsx` cross-faded full-screen scenes on Android even with `lazy: false`.
+- Duplicate `<StatusBar />` components were mounted inside all three tab screens even though `src/app/_layout.tsx` already renders a global `<StatusBar />`.
+- `src/components/RadarCanvas.tsx` kept three infinite `withRepeat` `PulsingRing` animations running on the UI thread while the Radar tab was unfocused.
+
+**Fixes:**
+
+- Changed `animation: "fade"` to `animation: "none"` in `src/app/(tabs)/_layout.tsx` (`lazy: false` keeps tabs pre-mounted).
+- Removed the duplicate `<StatusBar />` imports/elements from `src/app/(tabs)/index.tsx`, `src/app/(tabs)/chats.tsx`, and `src/app/(tabs)/profile.tsx`.
+- Tracked focus state in `src/app/(tabs)/index.tsx` using `useFocusEffect` from `expo-router`, passed `isFocused` into `src/components/RadarCanvas.tsx`, and called `cancelAnimation(scale)` / `cancelAnimation(opacity)` whenever `!active` so unfocused tabs consume zero UI-thread animation frames.
+
+### 2. Post-accept navigation in Alerts (`src/app/alerts.tsx`)
+
+Previously, tapping **Accept** removed the card immediately and left the user stranded on the Alerts modal.
+
+- `AlertsScreen` now records accepted requests locally (`connecting` → `ready`) and subscribes to `NetworkingCoordinator.onPeerSessionReady(peerUserId, epId)`.
+- When the handshake completes:
+  - If **no other pending requests** remain, it redirects straight to the new chat via `router.replace('/chat/' + peerUserId)`.
+  - If other requests are still waiting, it keeps the modal open and displays a one-tap **Open Chat →** pill on the accepted card.
+
+### 3. Connected devices sheet (`src/components/ConnectedDevicesSheet.tsx`)
+
+- Primary row tap now navigates straight to `/chat/[id]`.
+- Added a subtle secondary `ellipsis-horizontal` button (`e.stopPropagation()`) that opens `/peer/[id]` for Disconnect, Forget, and TOFU fingerprint details.
+- Preserved the inline **Reconnect** chip for trusted peers that are in range but not yet connected.
+
+### 4. Side-by-side Debug & Release installs (`plugins/withDevAppIdSuffix.js`)
+
+Because Continuous Native Generation (CNG) regenerates `android/` during `expo prebuild`, we avoided editing `android/app/build.gradle` by hand.
+
+- Created `plugins/withDevAppIdSuffix.js` using `withAppBuildGradle` from `@expo/config-plugins` and registered it in `app.json`.
+- On the `debug` buildType, it idempotently injects `applicationIdSuffix ".dev"` and `resValue "string", "app_name", "Pulse Dev"`.
+- Result: `com.zarasana.pulsechat.dev` (**Pulse Dev**, Metro dev client) and `com.zarasana.pulsechat` (**Pulse**, standalone release APK) coexist side-by-side on the same phone without overwriting each other.
+
+---
+
+## Phase 5B — Android reliability, lifecycle, foreground service & storage
+
+### 1. Centralized `AppState` lifecycle (`src/core/networking/NetworkingCoordinator.ts`)
+
+- Moved `AppState` handling out of `src/app/(tabs)/index.tsx` into `NetworkingCoordinator.attachLifecycleListener(hasActiveTransfers)`, attached once inside `src/app/_layout.tsx` when onboarding is complete.
+- Tracked `userPaused` inside `NetworkingCoordinator` so the Radar screen's pause/resume toggle persists cleanly across tab changes and app resumes.
+- **Background:** starts a 15-second grace timer (`BACKGROUND_GRACE_MS = 15_000`). When it fires, discovery and advertising pause cleanly **only** if `FileTransferService.hasActiveTransfers()` is `false`.
+- **Foreground (`active`):** cancels the grace timer, calls `useAppStore.getState().refreshReadiness()`, and resumes advertising/discovery if permissions and radios are on and `!this.userPaused`.
+
+### 2. Android Foreground Service (`PulseTransferForegroundService.kt`)
+
+- Declared `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `POST_NOTIFICATIONS`, and `PulseTransferForegroundService` (`android:foregroundServiceType="dataSync"`, `android:exported="false"`) in `modules/native-pulse-apis/android/src/main/AndroidManifest.xml`.
+- Built `PulseTransferForegroundService.kt` with a silent, low-importance notification channel (`pulse_transfers`) and determinate progress bar. Uses the 3-argument `startForeground(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)` on Android 14+ (API 34+), and wraps `startForegroundService` in `try/catch` so OS background restrictions never crash a transfer.
+- Exposed `startTransferForegroundService`, `updateTransferForegroundService`, and `stopTransferForegroundService` in `NativePulseApisModule.kt` and `NativePulseApisModule.ts`, stopping the service in `OnDestroy`.
+- Wired `src/core/sync/FileTransferService.ts` via `syncForegroundService()` to start on `0 → 1` active `TRANSFERRING` files, throttle updates to ~1 Hz, and stop when active transfers drop back to `0`.
+
+### 3. Connection throttling & bounded exponential backoff
+
+- Added a 1.5-second per-endpoint cooldown (`CONNECT_THROTTLE_MS = 1_500`) in `NetworkingCoordinator.requestConnection(endpointId)` to prevent duplicate rapid taps.
+- Replaced the single hardcoded 400ms retry on transient `8009` / `8012` errors with bounded exponential backoff (`1s → 2s → 4s → 8s`, capped at `MAX_BACKOFF_RETRIES = 3`).
+- Applied the same bounded backoff to `restartDiscovery()` failures (resetting `discoveryRetryCount = 0` on success or `stop()`).
+
+### 4. Storage quota checks & orphan cleanup
+
+- Added three helpers to `NativeFileStorage.kt` (exposed through `NativePulseApisModule.kt` and `NativePulseApisModule.ts`):
+  - `getAvailableStorageBytes()` using `StatFs(context.filesDir.absolutePath).availableBytes`.
+  - `getPulseStorageUsageBytes()` returning byte totals for `outgoing`, `staging`, `received`, `chunks`, `incomingTemp`, and `total`.
+  - `cleanupOrphanedTempFiles(activeFileIds)` removing stale `.tmp` / `.part` artifacts from `stagingDir`, `chunksDir`, and `incomingTempDir` that do not belong to any active transfer.
+- Enforced `availableBytes >= ceil(fileSize * 1.2) + 50 MB` inside `FileTransferService.assertSufficientStorage()` before accepting an incoming offer and before keeping a prepared outgoing copy (deleting the artifact immediately if low).
+- Scheduled startup orphan cleanup inside `FileTransferService.start()`, preserving all `QUEUED`, `PAUSED`, and `TRANSFERRING` IDs.
+- Added a borderless **Storage** card in `src/app/(tabs)/profile.tsx` displaying Pulse usage, available device space, and a **Clear temp cache** button.
+
+---
+
+## Chat media polish & WhatsApp-style voice notes
+
+### 1. Tap-outside-to-close image lightbox (`src/app/chat/[id].tsx`)
+
+- Replaced the harsh full-black edge-to-edge viewer with a centered rounded card (`width: windowWidth - 32`, `height: windowHeight * 0.68`, `borderRadius: 20`) over a dimmed translucent backdrop (`rgba(8, 12, 10, 0.88)`).
+- Tapping anywhere outside the image card closes immediately; tapping the image or the floating `Close` / `Share` controls (`top: insets.top + 10`) calls `e.stopPropagation()`.
+- Added `statusBarTranslucent` and a subtle **Tap outside to close** hint below the card.
+
+### 2. Voice notes with `expo-audio`
+
+- Installed `expo-audio@~58.0.12` via `pnpm exec expo install expo-audio` and registered the config plugin in `app.json` (`microphonePermission`, `recordAudioAndroid: true`).
+- Added `isAudioFile(mimeType, fileName)` to `src/core/networking/protocol/files.ts` and updated `src/app/(tabs)/chats.tsx` to display `🎤 Voice note` in conversation previews.
+- Built `src/components/VoiceNoteBubble.tsx` using `useAudioPlayer` and `useAudioPlayerStatus`:
+  - Play/Pause button (`e.stopPropagation()` so it never opens the OS share sheet).
+  - 18-bar progress waveform filling left-to-right based on playback progress.
+  - Formatted `m:ss` duration/elapsed time, file size, optional transfer status label (`Waiting for accept…`, `Declined`, `Failed`), and automatic `seekTo(0)` on replay after finishing.
+- Updated `src/app/chat/[id].tsx`:
+  - Empty composer shows a **Mic** button instead of Send.
+  - Tapping **Mic** requests microphone permission, configures `setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true })`, and starts `useAudioRecorder(RecordingPresets.HIGH_QUALITY)`.
+  - While recording, the composer swaps to a **Recording bar**: Trash/Cancel · red dot + `Recording · m:ss` · Send.
+  - Sending stops recording, restores `allowsRecording: false` so playback uses the speaker cleanly, and dispatches the `.m4a` (`audio/mp4`) through `FileTransferService.sendFileToPeer()`. Receivers therefore automatically get the **Decline / Accept** card with transfer progress and speed before the playable waveform bubble appears.
+
+---
+
+## Bugs hit and how we fixed them
+
+| Bug / symptom | Root cause | Fix |
+| --- | --- | --- |
+| `TS2307: Cannot find module '@react-navigation/native'` when importing `useIsFocused` | pnpm's strict `node_modules` isolation does not hoist transitive dependencies of `expo-router` | Tracked focus with `useFocusEffect` already exported from `expo-router` |
+| Kotlin `Return type mismatch: expected 'Any?', actual 'Unit'` in `NativePulseApisModule.kt` | Early `return@AsyncFunction` inside `Unit`-returning foreground-service lambdas | Replaced with `appContext.reactContext?.let { ... }` |
+| Offline voice note appeared on Motorola as raw JSON (`{"fileId":...,"fileName":"voice_...m4a",...}`) while live voice note rendered correctly | On reconnect, `SyncCoordinator` ran before `FileTransferService`. Both `flushOutboxForPeer()` and `SYNC_REQUEST` read all `messages` rows and coerced non-`"system"` types to `"text"`. When `FILE_OFFER` arrived next, `INSERT OR IGNORE` kept the `"text"` row | Skipped `msg.messageType === "file"` in both `SyncCoordinator.ts` paths so `FileTransferService` owns re-sending `FILE_OFFER` / `FILE_RESUME`; also marked outgoing file messages `DELIVERED` in `FileTransferService.ts` on verified `FILE_COMPLETE` |
+| `expo lint` prompted interactively | No ESLint config exists in the repo yet | Cancelled rather than adding unrequested packages; tracked separately |
+
+---
+
+## Verification
+
+- `pnpm run typecheck` (`tsc --noEmit`): passed with 0 errors.
+- `pnpm exec expo prebuild --platform android --clean`: passed; confirmed `applicationIdSuffix ".dev"` and `Pulse Dev` in `android/app/build.gradle`, `RECORD_AUDIO` and `PulseTransferForegroundService` in the merged manifest, and `expo-audio` autolinking.
+- `cd android && ./gradlew :native-pulse-apis:compileDebugKotlin :app:processDebugManifest`: passed (`BUILD SUCCESSFUL`).
+- Live verification on physical Android devices (Vivo V2356 + Motorola Edge 60 Pro): zero-flicker tabs, post-accept redirect, voice note recording/playback, and offline sync fix confirmed working.
+
+---
+
+## Interview talking points
+
+1. **Why `dataSync` foreground service on Android 14+?** Android 14 enforces explicit `foregroundServiceType` declarations in both the manifest and `startForeground(id, notification, type)`. Wrapping `startForegroundService` safely and throttling updates to ~1 Hz keeps multi-megabyte P2P transfers alive in the background without IPC spam or OS-restriction crashes.
+2. **Background grace timer instead of immediate stop on `AppState` blur:** Users frequently pull down the notification shade or glance at another app for a few seconds. A 15-second grace timer avoids tearing down Nearby advertising/discovery unnecessarily while still conserving battery when backgrounded with no active transfers.
+3. **Eliminating cross-coordinator ownership races:** In an offline-first system with two coordinators sharing a single `messages` table, every message type needs a single owner on reconnect. Excluding `messageType === "file"` from `SyncCoordinator` prevented it from racing ahead of `FileTransferService` and downgrading `FILE_OFFER` JSON into plain text.
+4. **Zero-flicker React Native tab navigation:** Flicker came from stacking JS/native fade transitions, duplicate per-screen `StatusBar` mounts, and unfocused infinite Reanimated loops. Removing redundant transitions/bars and explicitly calling `cancelAnimation` on blur made switches instant and freed the UI thread.
+5. **CNG config plugins for dev/prod coexistence:** Using `withAppBuildGradle` in `plugins/withDevAppIdSuffix.js` keeps `android/` reproducible via `expo prebuild --clean` while letting Metro debug (`Pulse Dev`) and standalone release APKs (`Pulse`) live side-by-side on one device.
+6. **Reusing the chunked file pipeline for voice notes:** Sending `.m4a` voice notes through `FileTransferService` instead of a parallel audio socket gave voice notes SHA-256 verification, resume support, storage quota protection, and receiver Accept/Decline for free.
