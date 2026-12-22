@@ -949,25 +949,68 @@ button {
   justify-content: center;
 }
 
-.hub-pulse-ring {
+.hub-ambient-glow {
   position: absolute;
-  width: 92px;
-  height: 92px;
-  border-radius: 26px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  animation: pulseRingBreath 3.2s var(--ease) infinite;
+  width: 132px;
+  height: 132px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.04) 48%,
+    transparent 72%
+  );
+  filter: blur(10px);
+  pointer-events: none;
+  animation: pulseRingBreath 3.6s var(--ease) infinite;
 }
 
-.hub-box {
-  width: 74px;
-  height: 74px;
-  border-radius: 20px;
-  background: #f5f6f8;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 0 48px rgba(255, 255, 255, 0.16),
-    0 18px 36px rgba(0, 0, 0, 0.45);
+.hub-logo-svg {
+  position: relative;
+  z-index: 2;
+  width: 108px;
+  height: 108px;
+  overflow: visible;
+  filter: drop-shadow(0 0 16px rgba(255, 255, 255, 0.14));
+}
+
+.hub-dot-ring {
+  transform-box: view-box;
+  transform-origin: 60px 60px;
+  animation: hubRingWave 3.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.hub-dot-ring--0 {
+  animation-delay: 0s;
+}
+
+.hub-dot-ring--1 {
+  animation-delay: 0.11s;
+}
+
+.hub-dot-ring--2 {
+  animation-delay: 0.22s;
+}
+
+.hub-dot-ring--3 {
+  animation-delay: 0.33s;
+}
+
+.hub-dot-ring--4 {
+  animation-delay: 0.44s;
+}
+
+.hub-dot-ring--5 {
+  animation-delay: 0.55s;
+}
+
+.hub-dot-ring--6 {
+  animation-delay: 0.66s;
+}
+
+.hub-dot-ring--7 {
+  animation-delay: 0.77s;
 }
 
 /* ---------- Free Forever (Single Compact Card) ---------- */
@@ -1351,6 +1394,26 @@ button {
   50% {
     transform: scale(1.16);
     opacity: 0.75;
+  }
+}
+
+@keyframes hubRingWave {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+  24% {
+    transform: scale(1.11);
+    opacity: 1;
+  }
+  52% {
+    transform: scale(0.96);
+    opacity: 0.92;
+  }
+  76% {
+    transform: scale(1);
+    opacity: 0.72;
   }
 }
 

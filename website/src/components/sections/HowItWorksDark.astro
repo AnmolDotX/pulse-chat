@@ -1,5 +1,10 @@
 ---
 import { PROCESS_STEPS } from "../../data/content";
+import { PULSE_LOGO_DOTS, RING_COUNT } from "../../data/pulseLogoDots";
+
+const DOTS_BY_RING = Array.from({ length: RING_COUNT }, (_, ringIndex) =>
+  PULSE_LOGO_DOTS.filter((dot) => dot.ring === ringIndex),
+);
 ---
 
 <section id="how-it-works" class="dark-band-wrap">
@@ -25,16 +30,16 @@ import { PROCESS_STEPS } from "../../data/content";
         aria-hidden="true"
       >
         <!-- Base subtle paths -->
-        <path class="connector-base" d="M 318 76 C 374 76, 370 155, 396 155" />
-        <path class="connector-base" d="M 502 76 C 446 76, 450 155, 424 155" />
-        <path class="connector-base" d="M 318 234 C 374 234, 370 155, 396 155" />
-        <path class="connector-base" d="M 502 234 C 446 234, 450 155, 424 155" />
+        <path class="connector-base" d="M 318 76 C 368 76, 362 155, 384 155" />
+        <path class="connector-base" d="M 502 76 C 452 76, 458 155, 436 155" />
+        <path class="connector-base" d="M 318 234 C 368 234, 362 155, 384 155" />
+        <path class="connector-base" d="M 502 234 C 452 234, 458 155, 436 155" />
 
         <!-- Animated light beams -->
-        <path class="connector-beam" d="M 318 76 C 374 76, 370 155, 396 155" />
-        <path class="connector-beam connector-beam--delay1" d="M 502 76 C 446 76, 450 155, 424 155" />
-        <path class="connector-beam connector-beam--delay2" d="M 318 234 C 374 234, 370 155, 396 155" />
-        <path class="connector-beam connector-beam--delay3" d="M 502 234 C 446 234, 450 155, 424 155" />
+        <path class="connector-beam" d="M 318 76 C 368 76, 362 155, 384 155" />
+        <path class="connector-beam connector-beam--delay1" d="M 502 76 C 452 76, 458 155, 436 155" />
+        <path class="connector-beam connector-beam--delay2" d="M 318 234 C 368 234, 362 155, 384 155" />
+        <path class="connector-beam connector-beam--delay3" d="M 502 234 C 452 234, 458 155, 436 155" />
       </svg>
 
       {PROCESS_STEPS.map((step) => (
@@ -44,39 +49,29 @@ import { PROCESS_STEPS } from "../../data/content";
         </div>
       ))}
 
-      <!-- Central monochrome Pulse logo hub with breathing SVG ring -->
+      <!-- Central transparent 261-dot Pulse halftone logo with outside -> inside pulse loop -->
       <div class="process-hub" aria-hidden="true">
-        <div class="hub-pulse-ring"></div>
-        <div class="hub-box">
-          <svg width="44" height="44" viewBox="0 0 64 64" fill="none">
-            <!-- Outer halftone ring dots -->
-            <circle cx="32" cy="8" r="1.6" fill="#B9BEC8" />
-            <circle cx="49" cy="15" r="1.6" fill="#B9BEC8" />
-            <circle cx="56" cy="32" r="1.6" fill="#B9BEC8" />
-            <circle cx="49" cy="49" r="1.6" fill="#B9BEC8" />
-            <circle cx="32" cy="56" r="1.6" fill="#B9BEC8" />
-            <circle cx="15" cy="49" r="1.6" fill="#B9BEC8" />
-            <circle cx="8" cy="32" r="1.6" fill="#B9BEC8" />
-            <circle cx="15" cy="15" r="1.6" fill="#B9BEC8" />
-            <!-- Core speech bubble halftone ring -->
-            <circle cx="32" cy="17" r="2.7" fill="#111214" />
-            <circle cx="42.5" cy="21.5" r="2.7" fill="#111214" />
-            <circle cx="47" cy="32" r="2.7" fill="#111214" />
-            <circle cx="42.5" cy="42.5" r="2.7" fill="#111214" />
-            <circle cx="32" cy="47" r="2.7" fill="#111214" />
-            <circle cx="21.5" cy="42.5" r="2.7" fill="#111214" />
-            <circle cx="17" cy="32" r="2.7" fill="#111214" />
-            <circle cx="21.5" cy="21.5" r="2.7" fill="#111214" />
-            <!-- Bubble tail -->
-            <circle cx="18" cy="46.5" r="2.5" fill="#111214" />
-            <circle cx="15.5" cy="49.5" r="2.2" fill="#111214" />
-            <!-- Inner soft halo dots -->
-            <circle cx="32" cy="25" r="1.9" fill="#9499A3" />
-            <circle cx="39" cy="32" r="1.9" fill="#9499A3" />
-            <circle cx="32" cy="39" r="1.9" fill="#9499A3" />
-            <circle cx="25" cy="32" r="1.9" fill="#9499A3" />
-          </svg>
-        </div>
+        <div class="hub-ambient-glow"></div>
+        <svg
+          class="hub-logo-svg"
+          viewBox="0 0 120 120"
+          width="108"
+          height="108"
+          fill="none"
+        >
+          {DOTS_BY_RING.map((dots, ringIndex) => (
+            <g class={`hub-dot-ring hub-dot-ring--${ringIndex}`}>
+              {dots.map((dot) => (
+                <circle
+                  cx={Number((dot.x * 120).toFixed(2))}
+                  cy={Number((dot.y * 120).toFixed(2))}
+                  r={Number(Math.max(0.95, dot.r * 120).toFixed(2))}
+                  fill={dot.isCore ? "#F5F6F8" : "rgba(245, 246, 248, 0.36)"}
+                />
+              ))}
+            </g>
+          ))}
+        </svg>
       </div>
     </div>
   </div>
