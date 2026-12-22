@@ -1,9 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { AnimatedSplash } from "@/components/AnimatedSplash";
 import { NetworkingCoordinator } from "@/core/networking/NetworkingCoordinator";
 import { useAppStore } from "@/core/state/appStore";
 import { FileTransferService } from "@/core/sync/FileTransferService";
@@ -14,6 +15,7 @@ SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
   const { colors, isDark } = useTheme();
+  const [splashDone, setSplashDone] = useState(false);
   const isBootstrapped = useAppStore((s) => s.isBootstrapped);
   const bootstrapError = useAppStore((s) => s.bootstrapError);
   const onboardingCompleted = useAppStore((s) => s.onboardingCompleted);
@@ -24,10 +26,8 @@ export default function RootLayout() {
   }, [bootstrap]);
 
   useEffect(() => {
-    if (isBootstrapped) {
-      void SplashScreen.hideAsync();
-    }
-  }, [isBootstrapped]);
+    void SplashScreen.hideAsync();
+  }, []);
 
   useEffect(() => {
     if (!onboardingCompleted) return;
@@ -40,7 +40,14 @@ export default function RootLayout() {
   }, [onboardingCompleted]);
 
   if (!isBootstrapped) {
-    return null;
+    return (
+      <GestureHandlerRootView style={styles.flex}>
+        <AnimatedSplash
+          readyToDismiss={false}
+          onFinish={() => setSplashDone(true)}
+        />
+      </GestureHandlerRootView>
+    );
   }
 
   if (bootstrapError) {
@@ -108,6 +115,12 @@ export default function RootLayout() {
           />
         </Stack.Protected>
       </Stack>
+      {!splashDone ? (
+        <AnimatedSplash
+          readyToDismiss={isBootstrapped}
+          onFinish={() => setSplashDone(true)}
+        />
+      ) : null}
     </GestureHandlerRootView>
   );
 }
