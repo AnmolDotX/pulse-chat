@@ -1,0 +1,461 @@
+---
+title: Website Polish Plan
+description: Design and craft blueprint for the Pulse landing page - signature micro-interactions, per-section refinements, new high-value pages, and a phased, performance-guarded rollout.
+---
+
+# Website Polish Plan
+
+This is a **strategy and design blueprint** for the standalone landing page in `website/` (Astro 5 + React 19, static, deployed at `pulse.zarasana.com`). It changes no code. It records what to add so the site feels **more subtle, more tactile, more detailed, and unmistakably premium**, without leaving the calm monochrome look or slowing it down.
+
+> The reference points are restraint, not spectacle: Linear (precision), Family (physical, springy objects), Raycast (keyboard-grade polish), Cron (quiet confidence), and Antigravity (airy light, one idea per screen). Every idea below must pass the same test: **would it still look intentional if the user never noticed the animation?**
+
+---
+
+## 1. What exists today (audit baseline)
+
+| Area | Current state | Opportunity |
+| --- | --- | --- |
+| Design system | `#FAFAFB` and `#111214`, `DM Sans` 400/500, `Instrument Serif` italic accents, `--max-w: 1040px`, tonal shadows, no borders | Already strong. Add **detail**, not new styles. |
+| Motion | Hero stagger (`data-hero-item`) and `IntersectionObserver` fade-up (`data-reveal`) in `index.astro` via the Web Animations API. CSS-only floats, marquee, beams, hub rings. | Solid base. No hover coupling, no pointer response, no state-driven motion. |
+| Hero | One static Radar screenshot in a CSS phone frame, with three floating pills that slide out on hover. | A single frame tells one third of the story. |
+| Bento | Four tiles: Radar and Chat use screenshots, File Sharing uses an HTML transfer card. | Tiles react only with a lift. No live voice-note or transfer behaviour. |
+| How it works | Dark band, four `process-card`s, four SVG beams, a 261-dot halftone logo with 8 breathing rings. | Beams and rings loop forever and are not connected to the cards. |
+| Free forever | Single card with a disabled `Coming soon` pill rendered as a `span`. | The primary conversion path is a dead end. |
+| FAQ | `AccordionGroup.tsx` hydrated with `client:load`. | React ships for a below-the-fold block. Collapsed content is `aria-hidden` but still focusable. |
+| Footer | Brand, links, credit row, giant `Pulse` wordmark with per-letter float. | Good ending. Needs legal and trust links. |
+| Accessibility | `prefers-reduced-motion` block exists in `global.css`. **No `:focus-visible` styles are defined anywhere.** | Keyboard users get the browser default ring on a custom design. |
+| SEO | One page, `SoftwareApplication` and `FAQPage` JSON-LD, sitemap integration. | One URL cannot rank for several intents. |
+
+### Ground rules for every item in this plan
+
+1. `font-weight` stays at 400 or 500. Emphasis comes from size, opacity, and `Instrument Serif` italics.
+2. Color stays monochrome. The only color allowed is the existing live-signal green (`#16a34a`, currently `.eyebrow-dot`), used at most once per viewport.
+3. No borders for structure. Use tonal fills, `--shadow-soft`, and 1px hairlines at `--hairline` only as **light edges** on dark surfaces.
+4. Animate only `transform`, `opacity`, and `filter` on small layers. No layout properties.
+5. Every motion respects `prefers-reduced-motion: reduce` and has a meaningful static end state.
+6. Default to **CSS and a tiny inline script** (the pattern already in `index.astro`). Use a React island only when state is genuinely needed, and hydrate it with `client:visible` or `client:idle`, never `client:load`.
+7. Copy stays plain and non-technical ("Airplane mode", not "Nearby Connections P2P_CLUSTER").
+
+---
+
+## 2. Signature micro-interactions and tactile motion
+
+### 2.1 Interactive hero phone switcher (Radar, Chat, Voice note)
+
+**Idea.** Under the hero phone, a small three-segment control lets visitors flip the screen between **Radar**, **Chat**, and **Voice note**. The visitor learns the whole product in one spot before scrolling.
+
+**Design spec**
+
+- A `segmented-pill` centered below the phone, 3 labels in `DM Sans` 500 at 0.78rem, `--ink-3` when idle, `--ink` when active. Container is a white pill with `--shadow-soft`.
+- A single sliding **thumb** (a second white-on-bg-subtle pill) moves between segments with `transform: translateX()` on a spring curve: `cubic-bezier(0.34, 1.4, 0.64, 1)` over 420ms. Width is measured once and stored in a CSS variable `--seg-w`, so there is no layout work during the move.
+- The phone screen stacks three `Picture` layers in a grid cell. The active layer is `opacity: 1`. Others are `opacity: 0` with `visibility: hidden` after the fade. Crossfade is 320ms with a 4px `scale` settle (1.01 to 1).
+- The three floating pills react to the active tab. Radar shows "Anmol is nearby", Chat shows a delivered tick pill, Voice note shows "Voice note · 0:04". They swap with a 120ms stagger.
+- **Auto-advance** every 5s until the first user interaction, then stop forever. Pause while the tab is hidden. With reduced motion there is no auto-advance and no crossfade scale.
+- Keyboard: roving `tabindex`, left and right arrows, `role="tablist"` with `aria-controls` on each panel and `aria-selected`. Focus ring uses the new shared `:focus-visible` token (see 3.9).
+
+**Performance rules**
+
+- The **Radar image stays the only eager, `fetchpriority="high"` image** (it is the LCP element). Chat and Voice-note layers use `loading="lazy"` plus `decoding="async"`. They are fetched after load, and the crossfade only starts once their `img.decode()` resolves.
+- Reserve the phone's `aspect-ratio` in CSS, so swapping layers cannot shift layout.
+- Implement as a small vanilla `<script>` in `Hero.astro` (about 1 KB), not React.
+
+**Files:** `website/src/components/sections/Hero.astro`, `website/src/styles/global.css`, new assets in `website/src/assets/images/` (`app-voice-preview.png`, plus refreshed Radar and Chat).
+
+### 2.2 "Airplane Mode" live packet playground
+
+**Idea.** The most persuasive claim Pulse makes is "no internet needed". Prove it in three seconds with a quiet interactive widget: two mini monochrome phones, one toggle, one message hopping directly between them.
+
+**Placement.** A full-width light card **between `MarqueeStrip` and `FeaturesBento`**, titled with the existing heading pattern: "Try it. Turn the internet *off*." (`serif-accent` on "off").
+
+**Layout (desktop)**
+
+```
+  [ Phone A ]  . . . . . . . . . . . . . . . . . . [ Phone B ]
+   Wi-Fi  [on]                                        Wi-Fi  [on]
+   Airplane [ ]                                       Airplane [ ]
+                [ Send a message ]  [ Send a voice note ]
+```
+
+- Two phones drawn in pure CSS and inline SVG (no screenshots), 180px wide, `--bg-subtle` bodies, white screens, with a tiny status bar: Wi-Fi glyph, signal bars, and a time.
+- **Cloud node.** A faint outline cloud sits above the phones at 8% opacity, with two hairline dashed lines down to each phone. This represents the "normal" messenger path.
+- **Initial state ("Normal mode").** Pressing Send makes a dot travel **up** the dashed line to the cloud, pause for 500ms, then come **down** to Phone B. Caption: "Normal apps go through a server."
+- **Airplane toggle.** A real `role="switch"` button on each phone. When both are on, the status bar swaps Wi-Fi and signal for a plane glyph, the cloud lines fade to 0 with a soft `filter: blur(2px)`, and a short solid line draws directly between the phones (stroke-dashoffset 600ms).
+- **Pressing Send in Airplane mode.** The bubble leaves A, travels the direct line, and lands in B with a spring settle and a tiny tick that becomes a double tick. Caption cross-fades to: "Straight from phone to phone. No internet, no server."
+- **Voice note variant.** A short 12-bar waveform bubble appears and its bars fill left to right (see 2.4) in 1.2s.
+- **Honest edge case.** If only one phone is in airplane mode, show "Both phones need to be nearby" and keep the cloud path active. That teaches the real requirement and avoids over-promising.
+
+**Implementation**
+
+- One React island, `AirplaneDemo.tsx`, hydrated with `client:visible`. State is 4 booleans plus a `phase` enum. The packet is a single absolutely-positioned element animated with the Web Animations API (`el.animate`) along measured offsets. No motion library.
+- The island renders the **final airplane-mode state as static HTML** on the server, so reduced-motion users and no-JS visitors still see the finished diagram with a caption.
+- Hit areas are 44px minimum. All text is live-region friendly: captions use `aria-live="polite"`.
+- Budget: **under 6 KB gzip** for the island, no new dependency.
+
+**Files:** new `website/src/components/react/AirplaneDemo.tsx`, new `website/src/components/sections/OfflineDemo.astro`, `website/src/pages/index.astro` (insert), `website/src/styles/global.css`.
+
+### 2.3 Hover-coupled "How Pulse works" choreography
+
+**Idea.** Make the dark band feel like one connected instrument instead of four cards plus a decoration.
+
+**Behavior**
+
+- Hovering (or keyboard-focusing) any `process-card--tl`, `--tr`, `--bl`, `--br` lights its matching `connector-beam`:
+  - That beam goes from white at 0.85 to 1.0 with a 2px stroke and a faint `drop-shadow(0 0 6px rgba(255,255,255,.35))`.
+  - The other three beams fall to 30% opacity.
+  - The beam's dash animation speeds up from 3.4s to 1.6s.
+- On arrival, the **hub logo emits a wave**. The existing 8 `hub-dot-ring--N` groups already animate `hubRingWave`. On hover, add a **one-shot** class `hub--ping` that replays the same keyframe once, outside-in, with 40ms ring offsets, then returns to the ambient loop. The core dots (`fill: #F5F6F8`) brighten for 600ms.
+- The hovered card brightens its fill from `rgba(255,255,255,.045)` to `.075` and shows its step number as a large `serif-accent` numeral at 6% opacity behind the text.
+- Implementation uses `:has()` with no JavaScript for the lighting: `.process-stage:has(.process-card--tl:hover) .connector-beam:nth-of-type(1)`. A tiny 20-line script only fires the one-shot `hub--ping` class (restart through `animationend`).
+- **Sequence autoplay.** When the band first enters view, run steps 1 to 4 in order, 900ms apart (card light, beam light, hub ping), once. After that the section is hover-driven. This makes the band read as a story instead of a grid.
+
+**Performance:** pause the always-on loops when the band is offscreen. A single `IntersectionObserver` toggles `data-offscreen="true"` on `.dark-band`, and CSS sets `animation-play-state: paused` on `.connector-beam` and `.hub-dot-ring`. That is a net **CPU win**, since today 4 beams and 8 rings run forever.
+
+**Mobile:** at 960px and below the beams are not meaningful. Skip the coupling and instead highlight the card whose top edge is nearest the viewport center, using the scroll-linked rule from 2.6.
+
+**Files:** `website/src/components/sections/HowItWorksDark.astro`, `website/src/styles/global.css`, `website/src/pages/index.astro` (shared script).
+
+### 2.4 Live voice-note scrubber in the bento
+
+**Idea.** The Chat tile shows a screenshot. Add a real, tiny voice-note bubble beneath it that **plays itself**.
+
+- A 36-bar waveform in `--ink-3` at 40% opacity. Bars are `<i>` elements with fixed heights from a static array (no audio is shipped).
+- On first view of the tile, a progress mask sweeps left to right over 3.2s, turning bars to `--ink`. A time label counts `0:00` to `0:04` in `tabular-nums`.
+- **Hover** scrubs: moving the pointer across the waveform sets the progress, like a real player. Leaving eases it back to autoplay.
+- Implementation is a CSS custom property `--p` (0 to 1) set from `pointermove`, with `mask-image: linear-gradient(90deg, #000 calc(var(--p) * 100%), transparent 0)` on a duplicate bar layer. No canvas, no audio file.
+- This idea can also move into the hero floating pill "Voice note · 0:04".
+
+For the File Sharing tile (`xfer-card`), mirror it: a progress hairline that fills, a speed label that gently changes (`4.2 MB/s` to `4.6 MB/s`), and a one-shot checkmark morph when it completes.
+
+**Files:** `website/src/components/sections/FeaturesBento.astro`, `website/src/styles/global.css`.
+
+### 2.5 Ambient specular cursor glow
+
+**Idea.** A very faint light that follows the cursor across dark cards and bento tiles, like light on glass. It is the single most "premium per byte" effect available.
+
+- A `::before` pseudo-element on `.process-card` and `.bento-tile` uses `background: radial-gradient(240px circle at var(--mx) var(--my), rgba(255,255,255,.07), transparent 60%)` on dark surfaces and `rgba(17,18,20,.035)` on light ones.
+- A **hairline specular edge**: the same gradient used as a `mask` on a 1px `::after` ring, so the card edge lights up only near the cursor.
+- A single delegated `pointermove` listener on the section sets `--mx` and `--my` using `requestAnimationFrame`. Touch devices and `(hover: none)` get nothing. Reduced motion gets a static, centered glow at 0 opacity.
+- Opacity transitions in over 300ms on `pointerenter`. Nothing else moves.
+
+**Files:** `website/src/styles/global.css`, shared script in `website/src/pages/index.astro` (or a new `website/src/scripts/interactions.ts` imported once).
+
+### 2.6 Scroll-linked reveals and typography
+
+The current reveal (opacity 0.4 to 1, 16px rise, once) is correct and CLS-safe. Make it richer without making it louder.
+
+- **Per-line headline reveal.** For `.section-title`, split into two lines at build time (they already use `<br />`). Each line rises 12px and un-blurs (`filter: blur(3px)` to 0) with an 80ms offset. The `serif-accent` word fades in last, which gives the italic a small "arrival" moment.
+- **Scroll-driven progress with CSS only.** Use `animation-timeline: view()` with `animation-range: entry 0% entry 60%` behind `@supports (animation-timeline: view())`. Older browsers keep today's observer path. That removes JS where supported.
+- **Dark band entry.** As `.dark-band-wrap` enters, scale the band from `0.985` to `1` and soften its top radius from 24px to the final value, so the page feels like a surface rising rather than a color block appearing.
+- **Marquee.** Slow to 50% speed on hover, and apply a `mask-image` edge fade if it is not already present.
+- **Counter detail.** In `FreeForever`, count `$0` as a quiet odometer roll (digits 3 to 0) once on first view. Under reduced motion, show `$0` immediately.
+
+### 2.7 Tactile buttons and links
+
+- **Magnetic micro-lift** for `.btn-white` and `.btn-primary` only on pointer devices: the button translates up to 3px toward the cursor inside a 60px radius, with a 250ms spring return. The label moves at 40% of the button's offset for a subtle depth effect.
+- **Press state.** `:active` scales to `0.98` for 90ms. Today `.btn:hover` lifts but nothing answers a press.
+- **Underline links.** Footer and FAQ links draw an underline from left to right using `background-size` (`0 1px` to `100% 1px`) over 300ms.
+- **Nav pill indicator.** A sliding background pill follows the hovered `.nav-links a`, then snaps back to the active section (see 3.1).
+
+### 2.8 Interaction budget
+
+| Effect | Mechanism | JS cost | Reduced motion |
+| --- | --- | --- | --- |
+| Hero phone switcher | Vanilla script | about 1 KB | No auto-advance, instant swap |
+| Airplane playground | React island, `client:visible` | about 6 KB gzip | Static final state |
+| Hover-coupled beams | CSS `:has()` | 0 | Static brightness change only |
+| Hub ping | 20-line script | under 0.5 KB | Skipped |
+| Voice scrubber | CSS variable and `pointermove` | under 0.5 KB | Static at 60% |
+| Cursor glow | One delegated listener | under 0.5 KB | Off |
+| Magnetic buttons | One delegated listener | under 0.5 KB | Off |
+| Scroll reveals | CSS `animation-timeline` with observer fallback | 0 to 1 KB | Off |
+
+Total new JavaScript target: **under 10 KB gzip** across the whole page.
+
+---
+
+## 3. Craft and detail refinements, section by section
+
+### 3.1 Navbar (`Navbar.astro`)
+
+- **Scrolled state.** After 8px of scroll, the floating capsule gains a `backdrop-filter: blur(14px)` surface at 78% white and a slightly stronger `--shadow-soft`. At the top it stays almost invisible. Implementation is a single `data-scrolled` attribute toggled by an observer on a 1px sentinel at the top of `main`.
+- **Scroll-spy.** The active link gets `aria-current="true"` and a sliding pill. Sections already have the ids `features`, `how-it-works`, `free`, and `faq`.
+- **Mobile.** The `.nav-links` rule is switched off at 960px and below, and there is no replacement. Add a small "Menu" button that opens a **sheet of the same 4 links** with a 280ms spring, backdrop at 20% obsidian, focus trap, and `Escape` to close. Do not add a hamburger icon with three bars. Use a two-line glyph that morphs into a cross.
+- **Disabled Play Store pill.** Replace the non-focusable `span` with a real `button` or link that opens the "Get notified" popover (see 4.4). Keep the muted style, add `aria-label="Play Store, coming soon"`.
+- **Logo.** On hover, nudge the brand mark with a 6-degree rotate and spring back. It is a tiny delight and costs nothing.
+
+### 3.2 Hero (`Hero.astro`)
+
+- Add the phone switcher (2.1).
+- **Refresh the screenshots.** `app-radar-preview.png` and `app-chat-preview.png` come from the older green-accented UI. Re-capture them from the current monochrome build using one device, one status-bar state (time `9:41`, full signal, no notifications), and one name set. Export as lossless PNG so Astro can produce AVIF and WebP.
+- **Phone frame realism.** Add an inner 1px highlight on the bezel (top edge `rgba(255,255,255,.7)`), a faint glass reflection (a 6% white diagonal gradient across the top third), and a soft contact shadow ellipse underneath that breathes by 2% while idle. Keep it subtle.
+- **Headline.** Add a 3-word typewriter-free flourish: after load, the italic word "internet." gets a hairline underline that draws in over 700ms.
+- **Spacing.** The hero meta row ("Free forever · Zero ads · Open source") sits tight under the buttons. Add 8px extra top margin and align its baseline with the pill text above. Check the optical balance between the copy column and the phone at 1040px: the phone should be centered on the copy block's vertical midpoint, not the grid's.
+- **CTA.** Show the "Coming soon" button with a tiny pulsing dot at 40% opacity instead of a static disabled look. It reads as "alive and approaching" rather than "broken".
+
+### 3.3 Marquee strip (`MarqueeStrip.astro`)
+
+- Pause on hover and on `:focus-within`, and slow in 400ms rather than stopping dead.
+- Add edge fade masks (`mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent)`).
+- Icons are 15px strokes: unify stroke width to 1.6 and give them `--ink-3`, with the text at `--ink-2`.
+- The label ("Built for every offline moment") is two lines. Hide the `<br />` at narrow widths and let it wrap naturally.
+- Add `aria-hidden="true"` to the duplicated second `marquee-group` so screen readers read the list once.
+
+### 3.4 Features bento (`FeaturesBento.astro`)
+
+- Add the voice scrubber, transfer progress, and cursor glow (2.4, 2.5).
+- **Tile kicker numbers** (`01 · Discovery`): set them in `tabular-nums` and add a short 14px hairline before the numeral.
+- **Radar tile.** Add a faint concentric ring SVG behind the phone that expands slowly (6s, 8% opacity), echoing the Pulse logo.
+- **Optical alignment.** Phone screenshots should be cropped to the same visible height across tiles so the bottoms of the tiles align when the grid is two-column. Verify the 36px padding looks equal on all sides in the compact tile.
+- **Hover.** The lift (`translateY(-3px)`) is good. Add a 0.3deg phone tilt in the screenshot toward the cursor (max 2px parallax) on pointer devices.
+- **Add a fifth, wide tile (optional).** "Private by design" as a one-line strip: three tiny icons (on-device storage, no account, you accept first). Closes the loop with the FAQ without a new section.
+
+### 3.5 How it works (`HowItWorksDark.astro`)
+
+- Coupled hover and autoplay (2.3).
+- **Dark-band transitions.** The band currently starts and ends on a hard color edge. Add a 120px gradient seam above and below (`--bg` to transparent over the rounded corners) and a very subtle noise-free dither: `background-image: radial-gradient(rgba(255,255,255,.025) 1px, transparent 1px)` at 24px size over the band, at 40% opacity. It gives the black some grain without a texture file.
+- **Step numerals.** The step titles are "1. Spot nearby phones". Move the numeral into a small circular chip (22px, `rgba(255,255,255,.08)`) and keep the title in plain type. It scans faster.
+- **Mobile.** Below 960px, replace the hidden beams with a **vertical hairline timeline** connecting the four cards, with a dot that fills as each card passes center. This keeps the "connected" story on phones.
+- **Hub.** `aria-hidden` is right. Add `contain: paint` to `.process-hub` and set `will-change` only during the one-shot ping.
+
+### 3.6 Free forever (`FreeForever.astro`)
+
+- Replace the dead "Coming soon" with a two-part action: a primary **Get notified** (see 4.4) and a ghost **Follow on GitHub**.
+- Add a single-line **"What you'd pay elsewhere"** whisper under the price: "Typical messengers: your data. Pulse: nothing." Plain, not smug.
+- The checklist ticks (`check-dot`) draw themselves one by one on first view with 90ms offsets (stroke-dashoffset on a 12px SVG tick). Use SVG instead of the `✓` text glyph so every OS renders the same shape.
+- Add the odometer on `$0` (2.6).
+
+### 3.7 FAQ (`AccordionGroup.tsx`, `FaqSection.astro`)
+
+Implementation and accessibility gaps worth fixing, and note the component lives at `website/src/components/react/AccordionGroup.tsx`:
+
+- **Hydration.** Switch `client:load` to `client:visible`. React is not needed until the FAQ approaches the viewport. Combined with static server-rendered markup, the first paint is identical.
+- **Semantics.** Add `id` and `aria-controls` on each trigger and `role="region"` with `aria-labelledby` on each panel. Replace `aria-hidden` on collapsed panels with the `inert` attribute so links inside closed answers are not tabbable.
+- **Motion.** The open and close should animate `grid-template-rows` (0fr to 1fr), plus a 160ms body fade delayed by 60ms. The `+` icon rotates 45 degrees to a cross with the spring curve.
+- **Keyboard.** `ArrowDown` and `ArrowUp` move focus between triggers, `Home` and `End` jump to the first and last.
+- **Detail.** The trigger gets a 4% tonal fill on hover instead of a color change. The opened item's number turns `--ink` while the others stay `--ink-3`.
+- **No-JS fallback.** Optionally render with native `details` and `summary` on the server and enhance later. This also makes the FAQ copy visible to crawlers without relying on the JSON-LD alone.
+- **Question 05** ("When is Pulse launching on Play Store?") should link to the Get notified flow, not only GitHub.
+
+### 3.8 Footer (`Footer.astro`)
+
+- Add a tidy legal row: **Privacy**, **Changelog**, and **Open source (MIT)**. They are the same restraint level as the existing links.
+- The "Developed by" credit row is long. On mobile, stack into two lines and keep the Zarasana logo at 28px for optical alignment with the text x-height.
+- The giant `Pulse` wordmark: add a gentle scroll-linked rise (`translateY(24px)` to `0`) and fade the lower 30% into the page background with a mask, so it reads as a signature and not as clip-art.
+- On wordmark hover, each letter lifts 2px with a 40ms cascade (the `pulse-letter--N` classes already exist).
+- Add a quiet latest-version pill (see 4.2) next to "Open source under MIT".
+
+### 3.9 Global craft
+
+- **Shared focus ring.** Define one token: `:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: inherit; }` and on dark surfaces `outline-color: #fff`. This is the single most important accessibility fix because the site currently has none.
+- **Skip link.** First element in `BaseLayout.astro`: "Skip to content" that appears on focus as a white pill.
+- **Selection color.** `::selection { background: var(--obsidian); color: #fff; }`.
+- **Smooth scroll offset.** `html { scroll-padding-top: 88px; }` so anchor jumps are not hidden behind the floating nav. (`scroll-behavior: smooth` is already set; wrap it in `@media (prefers-reduced-motion: no-preference)`.)
+- **Color scheme.** Add `<meta name="color-scheme" content="light">` and `theme-color` so mobile browser chrome matches `#FAFAFB`.
+- **Text rendering.** `text-wrap: balance` on headings, `text-wrap: pretty` on paragraphs. Zero cost, fewer orphans.
+- **Numbers.** `font-variant-numeric: tabular-nums` on timers, speeds, and version text.
+- **Cursor affordance.** `.btn-disabled` should use `cursor: not-allowed` only if it stays disabled. If it becomes the notify trigger, use a pointer.
+- **Image decoding.** Add `decoding="async"` on all non-LCP images.
+- **Print.** Skip. Not worth the weight.
+
+---
+
+## 4. High-value new sections and pages (without clutter)
+
+### 4.1 "Why offline-first?" comparison strip
+
+A scannable, **three-column** strip placed after `FeaturesBento` and before the dark band. It answers "why not WhatsApp or Nearby Share?" in about five seconds.
+
+| | Pulse | Cloud messengers | Nearby Share |
+| --- | --- | --- | --- |
+| Works with no signal | Yes | No | Partly (files only) |
+| Needs an account or number | No | Yes | Google account |
+| Chat, voice notes, and files | All three | All three | Files only |
+| Your messages stored on a server | Never | Yes | No |
+| Cost | Free forever | Free with data | Free |
+
+**Design.** No grid lines. The Pulse column sits on a raised white surface with `--shadow-soft`. The other two columns are flat `--bg-subtle`. Cells use a small SVG tick or dash (a dot at 30% for "No") rather than words where possible. On mobile it collapses to a swipeable 3-card snap row, each with the same five rows.
+
+**Accuracy rule.** Every claim must be verifiable and fair. Review "Partly" and "Google account" entries against current vendor behavior before publishing, and word it "As of 2026" in a small footnote.
+
+**Files:** new `website/src/components/sections/WhyOffline.astro`, `website/src/data/content.ts` (add `COMPARE_ROWS`), `website/src/pages/index.astro`, `website/src/styles/global.css`.
+
+### 4.2 Built in public: latest-version pill and `/changelog`
+
+- **Pill.** In the hero meta row and footer: "v1.0.0 · Release notes" with a tiny live dot. Version string is read at build time from one constant, `APP_VERSION`, in `content.ts` (later from the GitHub Releases API at build, with a fallback constant).
+- **Page `/changelog`.** A single narrow column (`max-width: 640px`) of release entries: version in `serif-accent`, date in `--ink-3`, 3 to 5 plain-language bullets. A sticky left rail with the version on desktop. Source of truth is a `CHANGELOG` array in `content.ts`, or a content collection of `.md` files if it grows.
+- **Feeds.** Emit `/changelog.xml` (Atom) through a static endpoint. Free distribution to people who follow quietly.
+- **Tone.** "Voice notes now keep playing when the screen turns off." Not "Fixed AudioFocus regression."
+
+**Files:** new `website/src/pages/changelog.astro`, `website/src/pages/changelog.xml.ts`, `website/src/data/content.ts`, `website/src/components/ui/VersionPill.astro`.
+
+### 4.3 `/privacy` and high-intent SEO landing pages
+
+Create a shared `PageLayout.astro` that reuses `BaseLayout.astro` (with `title`, `description`, and canonical props **made path-aware**, since `canonicalUrl` is currently hard-coded to the root), the same Navbar and Footer, and a narrow prose container.
+
+| Route | Intent | Primary keyword | Notes |
+| --- | --- | --- | --- |
+| `/privacy` | Required for Play Store listing | privacy policy | Plain-language: what is collected (nothing leaves the phone), permissions and why (Bluetooth, nearby devices, microphone, storage, notifications), data deletion, contact. Link it in the footer and Play Console. |
+| `/offline-chat-android` | Informational and download | offline chat app android | Hero plus the Airplane demo variant, use cases, FAQ subset. |
+| `/bluetooth-chat-app` | Comparison | bluetooth chat app | Explains Bluetooth plus Wi-Fi Direct simply, range, and honest limits. |
+| `/file-sharing-without-internet` | Problem-aware | share files without internet | Transfer card demo, resumable transfers, no size cap messaging (only claim what is true). |
+
+**Structured data (JSON-LD), per page**
+
+- `/privacy`: `WebPage` with `isPartOf` the site.
+- Landing pages: `WebPage`, `BreadcrumbList` (Home to page), `FAQPage` with 3 to 4 page-specific questions, and a reused `SoftwareApplication` (extract the object from `BaseLayout.astro` into `website/src/data/schema.ts`).
+- Home: add `Organization` (Zarasana) and `WebSite`, so the entity graph is complete.
+- Add `sameAs` for GitHub, and the Play Store URL once live. Change `downloadUrl` and `offers` accordingly.
+
+**Content rules.** Each landing page needs **at least 400 words of genuinely distinct copy**, not a template with a swapped keyword. Same design system, one diagram per page, internal links between the three siblings, and a single CTA. Add them to `NAV_LINKS` only as a footer "Guides" group, to keep the nav calm.
+
+**Files:** new `website/src/layouts/PageLayout.astro`, new `website/src/pages/privacy.astro`, `website/src/pages/offline-chat-android.astro`, `website/src/pages/bluetooth-chat-app.astro`, `website/src/pages/file-sharing-without-internet.astro`, `website/src/data/schema.ts`; edit `website/src/layouts/BaseLayout.astro` and `website/src/components/sections/Footer.astro`. The sitemap integration picks the pages up automatically. Because `vercel.json` already sets `cleanUrls`, the routes are extensionless.
+
+### 4.4 "Get notified" and desktop "Scan to install" QR
+
+**Before launch: Get notified.** Clicking the Coming soon pill opens a small **popover** (not a modal) anchored to the button, with three quiet options: **Watch releases on GitHub**, **Copy link to share**, and **Add a reminder**. There is no email capture. Pulse promises no accounts and no tracking, so asking for email would be off-brand.
+
+**After launch: Scan to install.** The primary CTA becomes **Get it on Google Play**.
+- On **mobile**, the button links straight to the Play Store listing.
+- On **desktop** (detected by `(pointer: fine)` plus a user-agent check done at runtime, never at build), the button opens a centered **modal sheet** (max 360px) with a monochrome QR, the headline "Scan with your phone", and a secondary link "Or copy the link".
+- The QR is generated **at build time** into an inline SVG (use a tiny QR encoder in a build script or an Astro component, so there is no client library). Dots in `--ink`, background white, a 3-module quiet zone, and the Pulse mark in the center at 18% of the width (error correction level Q or H).
+- Modal is a native `dialog` with `showModal()`, so focus trap, `Escape`, and backdrop come free. It enters with a 220ms scale from 0.96 and fade, and exits faster. Under reduced motion, no scale.
+- The `?utm_source=website&utm_medium=qr` parameters are attached to the QR target so install sources are measurable without any tracker on the site.
+
+**Files:** new `website/src/components/ui/GetAppButton.astro`, new `website/src/components/ui/QrModal.astro`, edits to `Navbar.astro`, `Hero.astro`, `FreeForever.astro`, `content.ts` (`PLAY_STORE_URL`, `APP_STATUS` switch from `coming-soon` to `live`).
+
+### 4.5 Community, support, and studio presence (tasteful integration)
+
+The site must stay quiet, so these live **in the footer and one soft moment**, never as banners or sticky widgets.
+
+| Element | Where | Visual spec |
+| --- | --- | --- |
+| **Buy Me a Coffee** | Footer link row, and one line under the Free forever checklist | Text link "Support the project" with a small outline cup glyph at 1.5 stroke, `--ink-2`. No yellow button. Opens in a new tab with `rel="noreferrer"`. On hover the cup steams with two tiny 2s rising dots (CSS only). |
+| **Product Hunt, Peerlist, and similar badges** | A single "Featured on" micro row above the footer bottom line, shown only after launch day | Use **monochrome SVG variants** (filter: `grayscale(1) contrast(.9)`, 60% opacity, full color at 100% on hover is **not** allowed, so only opacity changes). Max 3 badges, 28px height, equal optical weight. Never load third-party badge scripts. Self-host static SVGs. |
+| **Open-source cue** | Hero meta ("Open source") | Make "Open source" link to GitHub, with a GitHub star count chip fetched at build time and cached (no client request). |
+| **Crafted by Zarasana Studio** | Footer credit row (exists) plus a new subtle `/case-study` link | Keep the current credit. Add "Read the case study" as a quiet underline link, pointing to an external case study on `zarasana.com` first. A local `/case-study` page is optional later. The label stays short and does not use sales language. |
+| **Developer note** | Footer, one line | A 2-line, `serif-accent` note: "Made by one person who got tired of losing signal." Only if it is true and the owner agrees. A personal line is the strongest premium signal available for free. |
+
+### 4.6 Smaller high-value additions (optional, ranked)
+
+1. **Trust microcopy under the CTA.** "No account. No ads. Messages never leave your phone." A single 0.78rem line.
+2. **Open Graph per page.** Reuse the cover but overlay the page title using a build-time image generator. Not needed until SEO pages ship.
+3. **404 page.** A single-screen `404.astro` with the Pulse dots dispersing. It is cheap and memorable.
+4. **Keyboard shortcut hint.** Pressing `g` then `h` for GitHub, `?` for a shortcut sheet. A fun Raycast-style Easter egg for developers. Strictly optional and last.
+5. **Reduced-data mode.** Respect `(prefers-reduced-data: reduce)` by skipping the ambient loops and lazy screenshots.
+
+---
+
+## 5. Implementation roadmap
+
+```mermaid
+flowchart LR
+    A["Phase A: Quick visual wins"] --> B["Phase B: Signature interactive demos"]
+    B --> C["Phase C: Launch and SEO pages"]
+    A -. "gates" .-> G["Lighthouse 98-100, CLS 0"]
+    B -. "gates" .-> G
+    C -. "gates" .-> G
+```
+
+Effort scale: **S** under half a day, **M** about one day, **L** two to three days.
+
+### Phase A: Quick visual and micro-interaction wins
+
+Goal: the site *feels* finished. Mostly CSS, almost no new JavaScript.
+
+| # | Item | Effort | Files |
+| --- | --- | --- | --- |
+| A1 | Shared `:focus-visible` ring, skip link, selection color, `scroll-padding-top`, `text-wrap`, `theme-color` | S | `global.css`, `BaseLayout.astro` |
+| A2 | Active press state, underline-draw links, button spring | S | `global.css` |
+| A3 | Cursor specular glow on bento and process cards | S | `global.css`, `index.astro` script |
+| A4 | Hover-coupled beams and one-shot hub ping, offscreen pause | M | `HowItWorksDark.astro`, `global.css`, `index.astro` |
+| A5 | Navbar scrolled state and scroll-spy pill | S | `Navbar.astro`, `global.css` |
+| A6 | Mobile nav sheet | M | `Navbar.astro`, `global.css` |
+| A7 | Marquee edge masks, hover slow-down, `aria-hidden` duplicate | S | `MarqueeStrip.astro`, `global.css` |
+| A8 | FAQ: `client:visible`, `aria-controls`, `inert`, arrow-key nav, grid-rows animation | M | `AccordionGroup.tsx`, `FaqSection.astro`, `global.css` |
+| A9 | Refresh Radar and Chat screenshots to the monochrome UI | M | `src/assets/images/*`, `Hero.astro`, `FeaturesBento.astro` |
+| A10 | Per-line headline reveal and dark-band entry, with `animation-timeline` progressive enhancement | M | `global.css`, `index.astro` |
+| A11 | Free forever tick draw and `$0` odometer, plus footer legal row | S | `FreeForever.astro`, `Footer.astro`, `global.css` |
+
+### Phase B: Signature interactive demos
+
+Goal: the two things people screenshot and share.
+
+| # | Item | Effort | Files |
+| --- | --- | --- | --- |
+| B1 | Hero phone switcher with spring thumb and auto-advance | M | `Hero.astro`, `global.css`, new `app-voice-preview.png` |
+| B2 | Live voice-note scrubber and transfer progress in bento | M | `FeaturesBento.astro`, `global.css` |
+| B3 | Airplane Mode packet playground (`AirplaneDemo.tsx` plus `OfflineDemo.astro`) | L | `components/react/`, `components/sections/`, `index.astro`, `global.css` |
+| B4 | Comparison strip "Why offline-first?" | M | `WhyOffline.astro`, `content.ts`, `index.astro` |
+| B5 | Magnetic button micro-lift (pointer devices only) | S | `index.astro` script, `global.css` |
+| B6 | Mobile vertical timeline for the process section | M | `HowItWorksDark.astro`, `global.css` |
+
+### Phase C: Launch and SEO pages
+
+Goal: be findable and be installable. Ship alongside the Play Store release.
+
+| # | Item | Effort | Files |
+| --- | --- | --- | --- |
+| C1 | `PageLayout.astro`, path-aware canonical and OG, extract schema into `schema.ts` | M | `layouts/`, `data/schema.ts` |
+| C2 | `/privacy` page, linked in footer and Play Console | S | `pages/privacy.astro` |
+| C3 | Three SEO landing pages with distinct copy and JSON-LD | L | `pages/*.astro` |
+| C4 | `/changelog`, version pill, Atom feed | M | `pages/changelog.astro`, `changelog.xml.ts`, `VersionPill.astro` |
+| C5 | Get notified popover, then Play Store CTA and QR install modal | M | `GetAppButton.astro`, `QrModal.astro`, `Navbar.astro`, `Hero.astro`, `FreeForever.astro` |
+| C6 | Buy Me a Coffee, launch badges, and studio case-study link | S | `Footer.astro`, `FreeForever.astro`, `public/images/badges/` |
+| C7 | 404 page and Organization and WebSite JSON-LD | S | `pages/404.astro`, `BaseLayout.astro` |
+
+### Suggested order
+
+1. **Do all of A1 before anything else.** It is the only accessibility gap and takes under an hour.
+2. A3, A4, and A5 give the biggest perceived-quality jump per hour.
+3. B1 and B3 are the signature demos. Build B3 after B1 so the phone styling is shared.
+4. Do C2 early if the Play Store review needs the privacy URL. It does not have to wait for Phase B.
+
+---
+
+## 6. Performance and quality guardrails
+
+These apply to **every** pull request that touches `website/`.
+
+### Targets
+
+| Metric | Target | How to check |
+| --- | --- | --- |
+| Lighthouse Performance, Accessibility, Best Practices, SEO | **98 to 100** (mobile profile, throttled) | `lighthouse` against `astro preview`, and Vercel preview URLs |
+| CLS | **0** | Lighthouse and the `layout-shift` observer in DevTools |
+| LCP | under 1.6s on mobile, LCP element is the hero Radar image | Lighthouse trace |
+| INP | under 100ms | DevTools Performance panel on hover-heavy sections |
+| Total JS (page, gzip) | under 55 KB including React runtime for the FAQ, and under 10 KB of new custom code | `astro build` output and the network panel |
+| Third-party requests | **None** beyond the existing font host. Self-host badge SVGs. No analytics script. | Network panel |
+
+### Rules that keep us there
+
+1. **Reserve space for everything.** Any image, phone layer, QR, or demo gets an explicit `width` and `height` or `aspect-ratio`. The hero phone and Airplane widget must be the same height before and after hydration.
+2. **One LCP image.** Only the hero Radar image is eager and `fetchpriority="high"`. Every other screenshot is `loading="lazy"` with `decoding="async"`.
+3. **Islands hydrate late.** `client:visible` for the demo and FAQ, `client:idle` for the nav sheet if it needs state. Never `client:load` for below-the-fold UI.
+4. **No layout animation.** Only `transform`, `opacity`, `filter`, `stroke-dashoffset`, and CSS variables on small, isolated layers. Use `will-change` only while an animation is running.
+5. **Offscreen means paused.** Ambient loops (beams, rings, marquee, floats) pause when their section is out of view.
+6. **Pointer effects are opt-in by capability.** Wrap in `@media (hover: hover) and (pointer: fine)`.
+7. **Reduced motion is a first-class design.** For each effect, the static end state must already look finished. Do not rely on the global `0.01ms` override alone, since scripted `el.animate` calls must check `matchMedia` (the existing pattern in `index.astro`).
+8. **Fonts.** Keep two families and 400 and 500 only. Do not add Instrument Serif roman, or a mono. Use `font-display: swap` with the existing preload, and subset if the fonts are not already subset.
+9. **Images.** New screenshots go through `astro:assets` `Picture` with AVIF and WebP and capped `widths`, as today. Target under 40 KB per mobile variant.
+10. **No new dependencies by default.** Anything bigger than 3 KB gzip needs a written reason. Motion libraries are out. The Web Animations API and CSS are enough.
+11. **Static first.** Every interactive widget renders a meaningful static state on the server. The page must read well with JavaScript disabled.
+12. **Weight check.** Add a one-line CI grep that fails on `font-weight: 600`, `700`, `800`, `900`, or `bold` in `website/src`.
+
+### Definition of done for each item
+
+- Works at 390px, 768px, 1040px, and 1440px widths.
+- Works with keyboard only, with a visible focus ring and logical tab order.
+- Works with `prefers-reduced-motion: reduce` and with JavaScript disabled.
+- Lighthouse scores unchanged or better, and zero new layout shifts.
+- The screenshot of the section looks calm. If it looks busy, remove an effect before shipping.
+
+---
+
+## 7. Open questions for the owner
+
+1. Should the pre-launch CTA collect nothing (current recommendation: GitHub watch, copy link) or is a no-account email waitlist acceptable?
+2. Are the "Nearby Share" comparison claims acceptable for public use once fact-checked, or should the strip compare only against "Cloud messengers"?
+3. Is the "made by one person" developer note true to how the owner wants to present the project?
+4. Does the owner want the SEO pages under their own routes (as above) or grouped under `/guides/`?
+5. Do we want the QR modal to exist before Play Store goes live, pointing to the latest APK on GitHub Releases?

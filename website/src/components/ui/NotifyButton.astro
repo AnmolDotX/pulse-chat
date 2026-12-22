@@ -1,0 +1,68 @@
+---
+import { RELEASES_URL } from "../../data/content";
+
+interface Props {
+  label?: string;
+  size?: "sm" | "md";
+  align?: "left" | "right";
+}
+
+const {
+  label = "Coming soon",
+  size = "md",
+  align = "left",
+} = Astro.props;
+
+const popoverId = `notify-popover-${Math.random().toString(36).slice(2, 8)}`;
+---
+
+<div class={`notify-wrap notify-wrap--${align}`} data-notify>
+  <button
+    type="button"
+    class={`btn btn-primary notify-trigger ${size === "sm" ? "btn-sm" : ""}`}
+    aria-expanded="false"
+    aria-controls={popoverId}
+    aria-haspopup="dialog"
+  >
+    <span class="notify-live-dot" aria-hidden="true"></span>
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M3.609 1.814L13.792 12 3.61 22.186a1.99 1.99 0 0 1-.61-1.434V3.248c0-.56.23-1.066.609-1.434zm10.89 10.893l2.302 2.302-10.937 6.333 8.635-8.635zm3.199-3.198l2.807 1.626a1 1 0 0 1 0 1.73l-2.808 1.626L15.206 12l2.492-2.491zM5.864 2.658L16.8 8.99l-2.302 2.302-8.634-8.634z" />
+    </svg>
+    <span>{label}</span>
+  </button>
+
+  <div
+    id={popoverId}
+    class="notify-popover"
+    role="dialog"
+    aria-label="Play Store release updates"
+    hidden
+  >
+    <a
+      href={RELEASES_URL}
+      target="_blank"
+      rel="noreferrer"
+      class="notify-option"
+    >
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+        <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+      </svg>
+      <span>Watch releases on GitHub</span>
+    </a>
+
+    <button
+      type="button"
+      class="notify-option"
+      data-copy-link="https://pulse.zarasana.com"
+    >
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+      </svg>
+      <span data-copy-label>Copy link to share</span>
+    </button>
+
+    <p class="notify-whisper">Play Store launch in prep · Free &amp; open source</p>
+  </div>
+</div>

@@ -1,5 +1,6 @@
 ---
 import { GITHUB_URL } from "../../data/content";
+import NotifyButton from "../ui/NotifyButton.astro";
 ---
 
 <section id="free" class="section-pad section-pad--tight">
@@ -21,17 +22,13 @@ import { GITHUB_URL } from "../../data/content";
         <div>
           <div class="free-card-label">Pulse for Android</div>
           <div>
-            <span class="free-price">$0</span>
+            <span class="free-price">$<span data-odometer>0</span></span>
             <span class="free-unit">/ forever</span>
           </div>
+          <p class="free-whisper">No servers to run. Nothing to sell.</p>
         </div>
         <div class="free-single-actions">
-          <span class="btn btn-sm btn-primary btn-disabled" aria-disabled="true">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M3.609 1.814L13.792 12 3.61 22.186a1.99 1.99 0 0 1-.61-1.434V3.248c0-.56.23-1.066.609-1.434zm10.89 10.893l2.302 2.302-10.937 6.333 8.635-8.635zm3.199-3.198l2.807 1.626a1 1 0 0 1 0 1.73l-2.808 1.626L15.206 12l2.492-2.491zM5.864 2.658L16.8 8.99l-2.302 2.302-8.634-8.634z" />
-            </svg>
-            <span>Coming soon · Play Store</span>
-          </span>
+          <NotifyButton label="Coming soon · Play Store" size="sm" align="left" />
           <a
             href={GITHUB_URL}
             target="_blank"
@@ -48,10 +45,38 @@ import { GITHUB_URL } from "../../data/content";
 
       <div class="free-single-right">
         <ul class="free-list">
-          <li><span class="check-dot" aria-hidden="true">✓</span> Unlimited offline texts &amp; voice notes</li>
-          <li><span class="check-dot" aria-hidden="true">✓</span> Full-quality photo &amp; file sharing</li>
-          <li><span class="check-dot" aria-hidden="true">✓</span> No ads, accounts, or tracking</li>
-          <li><span class="check-dot" aria-hidden="true">✓</span> 100% open source &amp; on-device</li>
+          <li>
+            <span class="check-dot" aria-hidden="true">
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3.5 8.5 6.8 11.8 12.8 4.8" />
+              </svg>
+            </span>
+            Unlimited offline texts &amp; voice notes
+          </li>
+          <li>
+            <span class="check-dot" aria-hidden="true">
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3.5 8.5 6.8 11.8 12.8 4.8" />
+              </svg>
+            </span>
+            Full-quality photo &amp; file sharing
+          </li>
+          <li>
+            <span class="check-dot" aria-hidden="true">
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3.5 8.5 6.8 11.8 12.8 4.8" />
+              </svg>
+            </span>
+            No ads, accounts, or tracking
+          </li>
+          <li>
+            <span class="check-dot" aria-hidden="true">
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3.5 8.5 6.8 11.8 12.8 4.8" />
+              </svg>
+            </span>
+            100% open source &amp; on-device
+          </li>
         </ul>
       </div>
     </article>

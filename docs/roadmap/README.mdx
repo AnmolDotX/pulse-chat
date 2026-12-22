@@ -9,6 +9,7 @@ Pulse is built in **independently testable stages**. Each stage has a clear exit
 
 - **Live checklist:** [todo.mdx](./todo.mdx)
 - **Beyond the MVP:** [future-scope.mdx](./future-scope.mdx)
+- **Strategy docs:** [star-features-plan.mdx](./star-features-plan.mdx) · [monetization-plan.mdx](./monetization-plan.mdx) · [website-polish-plan.mdx](./website-polish-plan.mdx)
 
 ---
 
@@ -22,7 +23,8 @@ flowchart LR
     S2 --> S3["Stage 3 ✅ Messaging + sync"]
     S3 --> S4["Stage 4 ✅ File sharing"]
     S4 --> S5["Stage 5 ✅ Reliability & polish"]
-    S5 --> S6["Stage 6 ⏳ Release & redesign"]
+    S5 --> S6["Stage 6 ⏳ Star features & mesh"]
+    S6 --> S7["Stage 7 ⏳ Final: Play Store & OTA"]
 ```
 
 | Stage | Goal | Exit criteria | Status |
@@ -34,7 +36,8 @@ flowchart LR
 | 3 | Reliable offline 1-to-1 chat | Messages persist and are never duplicated. Outbox syncs on reconnect. Delivery and read ticks are correct. | ✅ |
 | 4 | Large file transfer with resume | Transfers survive disconnects and resume from checkpoints. SHA-256 verified. | ✅ |
 | 5 | Real-world robustness | Zero-flicker tabs, foreground transfers, lifecycle & storage guards, voice notes, dev/release coexistence | ✅ |
-| 6 | Shippable Android release | Signed release build, Play Store/OTA pipeline, visual redesign, declarations accurate | ⏳ Next |
+| 6 | Star features & mesh exploration | Pulse Web Drop (local Wi-Fi browser bridge), Live Walkie-Talkie (`Payload.Type.STREAM`), Offline Group Chat (accurate multi-device sync), and E2EE + multi-hop relay prototype | ⏳ Next |
+| 7 | Final: Shippable Android release | Signed release build, Play Store policies/closed testing, OTA pipeline, privacy page, public launch | ⏳ Planned |
 
 ---
 

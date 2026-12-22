@@ -43,8 +43,16 @@ const DOTS_BY_RING = Array.from({ length: RING_COUNT }, (_, ringIndex) =>
       </svg>
 
       {PROCESS_STEPS.map((step) => (
-        <div class={`process-card process-card--${step.id}`} data-reveal>
-          <h3 class="process-step-title">{step.title}</h3>
+        <div
+          class={`process-card process-card--${step.id}`}
+          data-process-card={step.id}
+          data-reveal
+          tabindex="0"
+        >
+          <div class="process-card-head">
+            <span class="process-step-chip" aria-hidden="true">{step.stepNum}</span>
+            <h3 class="process-step-title">{step.title}</h3>
+          </div>
           <p class="process-step-desc">{step.desc}</p>
         </div>
       ))}

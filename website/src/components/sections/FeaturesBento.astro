@@ -1,7 +1,12 @@
 ---
 import { Picture } from "astro:assets";
-import radarPreview from "../../assets/images/app-radar-preview.png";
-import chatPreview from "../../assets/images/app-chat-preview.png";
+import radarPreview from "../../assets/images/app-radar-preview.jpg";
+import chatPreview from "../../assets/images/app-chat-preview.jpg";
+
+const SCRUB_BARS = [
+  26, 44, 68, 38, 86, 62, 34, 94, 72, 48, 80, 56, 30, 64,
+  90, 52, 74, 42, 66, 84, 40, 58, 76, 36, 60, 46, 70, 32,
+];
 ---
 
 <section id="features" class="section-pad">
@@ -24,14 +29,27 @@ import chatPreview from "../../assets/images/app-chat-preview.png";
       <!-- Tile 1: Nearby Radar -->
       <article class="bento-tile" data-reveal>
         <div>
-          <div class="bento-kicker">01 · Discovery</div>
+          <div class="bento-kicker">
+            <span class="kicker-rule" aria-hidden="true"></span>
+            <span>01 · Discovery</span>
+          </div>
           <h3 class="bento-title">Find people around you</h3>
           <p class="bento-desc">
             See nearby Pulse users instantly and tap once to connect. People
             you've paired with reconnect with a tap.
           </p>
         </div>
-        <div class="bento-phone-wrap">
+        <div class="bento-phone-wrap bento-phone-wrap--radar">
+          <svg
+            class="bento-radar-echo"
+            viewBox="0 0 320 220"
+            aria-hidden="true"
+            fill="none"
+          >
+            <circle cx="160" cy="180" r="88" stroke="rgba(17,18,20,0.06)" stroke-width="1" />
+            <circle cx="160" cy="180" r="126" stroke="rgba(17,18,20,0.045)" stroke-width="1" class="echo-ring echo-ring--1" />
+            <circle cx="160" cy="180" r="160" stroke="rgba(17,18,20,0.03)" stroke-width="1" class="echo-ring echo-ring--2" />
+          </svg>
           <div class="bento-phone">
             <div class="bento-phone-screen">
               <Picture
@@ -41,21 +59,47 @@ import chatPreview from "../../assets/images/app-chat-preview.png";
                 widths={[260, 448]}
                 sizes="224px"
                 loading="lazy"
+                decoding="async"
               />
             </div>
           </div>
         </div>
       </article>
 
-      <!-- Tile 2: Chat & Voice Notes -->
+      <!-- Tile 2: Chat & Voice Notes with interactive waveform scrubber -->
       <article class="bento-tile" data-reveal>
         <div>
-          <div class="bento-kicker">02 · Messaging</div>
+          <div class="bento-kicker">
+            <span class="kicker-rule" aria-hidden="true"></span>
+            <span>02 · Messaging</span>
+          </div>
           <h3 class="bento-title">Chat &amp; voice notes</h3>
           <p class="bento-desc">
             Send texts, photos, and quick voice notes offline. Messages wait on
             your phone and deliver when you're back in range.
           </p>
+
+          <!-- Interactive Voice-Note Scrubber -->
+          <div class="bento-voice-strip" data-voice-scrubber style="--p: 0.42;">
+            <span class="bvs-play" aria-hidden="true">
+              <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor">
+                <polygon points="6 4 20 12 6 20 6 4" />
+              </svg>
+            </span>
+            <div class="bvs-track" aria-label="Voice note waveform preview">
+              <div class="bvs-bars bvs-bars--base" aria-hidden="true">
+                {SCRUB_BARS.map((h) => (
+                  <i style={`height:${h}%`} />
+                ))}
+              </div>
+              <div class="bvs-bars bvs-bars--fill" aria-hidden="true">
+                {SCRUB_BARS.map((h) => (
+                  <i style={`height:${h}%`} />
+                ))}
+              </div>
+            </div>
+            <span class="bvs-time" data-voice-time>0:02</span>
+          </div>
         </div>
         <div class="bento-phone-wrap">
           <div class="bento-phone">
@@ -67,6 +111,7 @@ import chatPreview from "../../assets/images/app-chat-preview.png";
                 widths={[260, 448]}
                 sizes="224px"
                 loading="lazy"
+                decoding="async"
               />
             </div>
           </div>
@@ -76,7 +121,10 @@ import chatPreview from "../../assets/images/app-chat-preview.png";
       <!-- Tile 3: File Sharing -->
       <article class="bento-tile bento-tile--compact" data-reveal>
         <div>
-          <div class="bento-kicker">03 · File Sharing</div>
+          <div class="bento-kicker">
+            <span class="kicker-rule" aria-hidden="true"></span>
+            <span>03 · File Sharing</span>
+          </div>
           <h3 class="bento-title">Share large photos &amp; files</h3>
           <p class="bento-desc">
             Send full-quality videos, docs, and albums with zero mobile data. If
@@ -94,7 +142,7 @@ import chatPreview from "../../assets/images/app-chat-preview.png";
               </span>
               <div>
                 <div class="xfer-name">trip_album.zip · 48 MB</div>
-                <div class="xfer-meta">72% · 4.2 MB/s · Auto-resume</div>
+                <div class="xfer-meta">4.2 MB/s · Auto-resume</div>
               </div>
             </div>
             <div class="xfer-bar-track">
@@ -111,7 +159,10 @@ import chatPreview from "../../assets/images/app-chat-preview.png";
       <!-- Tile 4: Privacy -->
       <article class="bento-tile bento-tile--compact" data-reveal>
         <div>
-          <div class="bento-kicker">04 · Privacy</div>
+          <div class="bento-kicker">
+            <span class="kicker-rule" aria-hidden="true"></span>
+            <span>04 · Privacy</span>
+          </div>
           <h3 class="bento-title">Stays only on your phone</h3>
           <p class="bento-desc">
             No phone number, no email, and no cloud servers. Your messages never

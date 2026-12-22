@@ -1,0 +1,277 @@
+---
+title: Star Features & Viral Growth Roadmap
+description: Post-launch product strategy for Pulse — solving the 2-phone cold-start problem, category-defining offline star features, website-to-app bridges, and a prioritized v1.1–v2.0 roadmap.
+---
+
+# Star Features & Viral Growth Roadmap
+
+> **Baseline (Stages 0–5 already shipped):** Pulse already ships animated Radar discovery, Alerts with auth-code confirmation, hardware-backed Android Keystore EC P-256 identity (TOFU), offline 1-to-1 SQLite chat with delta sync, resumable 256 KB chunked file/image/camera/contact transfers with SHA-256 verification, inline WhatsApp-style voice notes (`expo-audio`) with receiver Accept/Decline, a `dataSync` foreground transfer service, and a monochrome white & obsidian UI with an animated halftone splash screen.
+>
+> This document defines **what makes Pulse unforgettable after Stage 6 launches** — turning a rock-solid offline messenger into a product people actively demo to friends on flights, treks, campuses, and group chats.
+>
+> Related docs: [Roadmap Overview](./README.mdx) · [Implementation Checklist](./todo.mdx) · [Future Scope](./future-scope.mdx) · [High-Level Design](../system-design/03-hld.mdx)
+
+---
+
+## 1. Solving the 2-Phone Cold-Start Problem
+
+Every peer-to-peer app faces the same day-one cliff: **a solo user installs the app, opens Radar, sees an empty screen, and closes it.** Cloud apps cheat with contact-list network effects; offline P2P apps must turn *the single user holding one phone* into a self-contained distribution node.
+
+```mermaid
+flowchart LR
+    V["Curious Visitor on pulse.zarasana.com"] --> Q["60s Airplane Mode QR Kit"]
+    Q --> P1["User A Installs Pulse"]
+    P1 --> C1["No Friend Has Pulse Yet"]
+    C1 --> W["Pulse Web Drop (Local Wi-Fi/Hotspot)"]
+    C1 --> A["Share Pulse Offline (QR + Local APK / Quick Share)"]
+    W --> D1["Instant Proof on Any Laptop or iPhone Browser"]
+    A --> P2["Friend B Installs in 10s (Zero Cell Signal)"]
+    P2 --> P2P["Radar -> Pair -> Voice / Walkie-Talkie / Files"]
+```
+
+### 1.1 "Share Pulse Offline" — Zero-Internet App Handoff
+- **The hook:** You are already on a flight, subway, or trek with zero reception. Your friend asks, "Wait, how do I get it?" You tap **Share Pulse** on Radar or Profile and hand it over *offline*.
+- **How it works cleanly on Android:**
+  1. **Zero-data QR Local Server (same Wi-Fi or Android Mobile Hotspot):** An embedded tiny HTTP server inside `modules/native-pulse-apis/` serves a minimal monochrome landing page (`http://192.168.x.x:4821/get`) with a one-tap APK download button and a high-contrast QR code on Phone A's screen. Friend scans with their stock camera and downloads in ~5 seconds.
+  2. **OS Quick Share / Bluetooth Share Fallback:** When neither Wi-Fi nor hotspot is on, launch Android's native share sheet via `FileProvider` so the user can beam the APK via Android Quick Share or Bluetooth.
+  3. **Important Play Store / AAB engineering caveat:** Google Play distributes **Split APKs** (App Bundles), so copying `applicationInfo.publicSourceDir` alone can miss ABI/density split APKs on another OEM device. Two clean ways to handle this without breaking installs:
+     - **Option A (Play Store native):** Deep-link to Google Play's built-in offline **Share apps** flow when Play Store is present, OR
+     - **Option B (Universal APK cache):** Offer an optional one-tap **"Cache Offline Installer (~25 MB)"** toggle in Profile (downloads the signed universal release APK from GitHub Releases while online, verified by SHA-256) so hikers, travelers, and event teams always carry a guaranteed-installable universal APK in `filesDir`.
+- **Why it wins:** Turns every existing user into a zero-friction offline distribution tower.
+
+### 1.2 "Zero-Install Guest Mode" via Pulse Web Drop
+- **The hook:** Solve the 2-phone problem by making Pulse insanely useful with **1 phone + any nearby browser** (laptop, tablet, or an iPhone friend).
+- **How it works:** Phone A taps **Pulse Drop → Web** while on the same Wi-Fi or Phone A's personal hotspot (no internet required on the hotspot). A monochrome QR opens a sleek local web app hosted directly from Phone A's Kotlin module. The guest browser can immediately receive/send files and quick text snippets — with a quiet footer link: *"Want zero-Wi-Fi Bluetooth/P2P chat? Get Pulse for Android."*
+- **Why it wins:** Eliminates the dead-end "nobody near me has the app" moment on Day 1 and makes solo users open Pulse *every week* (beaming photos/PDFs from Android to Mac/Windows).
+
+### 1.3 "60-Second Airplane Mode Challenge" on `pulse.zarasana.com`
+- **The hook:** Give visitors a concrete party trick instead of passive marketing copy.
+- **How it works:** A dedicated **"Try it with a friend in 60 seconds"** modal/section on the website displays a scannable install QR alongside a 3-step test script: *(1) Install on two Android phones → (2) Turn ON Airplane Mode (keep Wi-Fi + Bluetooth on) → (3) Send a voice note or 20 MB video.*
+- **Why it wins:** People on Product Hunt, Peerlist, and Reddit immediately grab a second phone or a coworker's phone to test if the "Airplane Mode" claim is real — and the instant it works, they tweet about it.
+
+---
+
+## 2. Viral & High-Utility App Star Features
+
+Each proposal below is evaluated specifically against Pulse's real architecture (`NearbyConnectionManager.kt`, `NearbyPayloadManager.kt`, `Strategy.P2P_CLUSTER`, `endpointCodec.ts`, `PulseEnvelope` Zod schemas, `PulseTransferForegroundService.kt`, and `expo-sqlite`) and its calm monochrome brand.
+
+### 2.1 Live Walkie-Talkie / Push-to-Talk (PTT)
+> **"Hold to talk live across a campsite, road-trip convoy, or concert — zero cell towers."**
+
+- **Why people tell friends:** Voice notes (already shipped in Stage 5) are asynchronous; **live Push-to-Talk** is visceral and theatrical. Handing a friend a phone, walking into another room or down a trail, holding a big obsidian circular button, and hearing your voice play *instantly* out of their speaker creates an immediate "wait, try that again!" moment.
+- **UX & monochrome craft:**
+  - Dedicated Walkie-Talkie toggle inside an active 1-to-1 chat (or quick-launch chip for a connected peer).
+  - Full-thumb obsidian press-and-hold disc with haptic click (`onPressIn` / `onPressOut`), concentric halftone audio rings driven by mic amplitude, and optional **Hardware Volume-Up PTT** support.
+  - **Consent-first guardrail (matching Pulse's ethos):** Receiver must enable **"Live Speaker"** mode for the session (prevents random noise blasting in a quiet library or airplane cabin).
+- **Technical fit with Pulse's stack:**
+  - `NearbyPayloadManager.kt` already branches on `Payload.Type.BYTES` and `Payload.Type.FILE`, with `else -> Unit` waiting for `Payload.Type.STREAM`!
+  - Sender captures low-latency 16 kHz mono PCM (or Opus-encoded frames) via Android `AudioRecord`, writes to a `ParcelFileDescriptor.createPipe()` output stream, and passes the read end to `Payload.fromStream(...)`.
+  - Receiver reads `payload.asStream()?.asInputStream()` on a dedicated Kotlin IO coroutine and feeds Android `AudioTrack` (`PERFORMANCE_MODE_LOW_LATENCY`).
+  - Control envelopes `PTT_START`, `PTT_STOP`, and `PTT_BUSY` (half-duplex floor control so both sides don't talk over each other) ride over existing `sendBytes()` in `PulseEnvelope`.
+  - Uses `PulseTransferForegroundService` (upgraded with `microphone` foreground service type only while active) so PTT survives screen-lock on treks.
+
+### 2.2 Nearby Ephemeral Rooms ("Pulse Rooms")
+> **"Drop into a local room for your flight, lecture, hackathon, or trek — no 1-to-1 pairing."**
+
+- **Why people tell friends:** Pairing 6 friends one-by-one via Radar + Alerts + auth codes is tedious for temporary groups. Ephemeral Rooms unlock high-density social moments: `Flight 6E-204`, `CS-301 Back Row`, `Kheerganga Trek`, `ETHIndia Table 12`.
+- **UX & monochrome craft:**
+  - Second segmented mode on Radar (`People` | `Rooms`) or a clean obsidian chip bar at the top of Radar.
+  - Anyone taps **Create Room** → enters a room name + optional 4-digit PIN + auto-expiry (`2h`, `12h`, `When I leave`).
+  - Nearby users see the room pulse on Radar with live member count (`4 nearby`), tap **Join**, enter PIN if locked, and land in a crisp monochrome group chat.
+  - Leaving range cleanly marks the room **Archived (Local Read-Only)** or auto-purges it if ephemeral.
+- **Technical fit with Pulse's stack:**
+  - **No multi-hop mesh required for v1!** Use a pragmatic **Host-Relayed Cluster** on top of existing `Strategy.P2P_CLUSTER` (supports up to ~6–8 simultaneous reliable links per host device on Android hardware).
+  - Extend `endpointCodec.ts` with a room advertisement prefix: `p1r|<roomId8>|<pinFlag>|<memberCount>|<roomName>`.
+  - Add `ROOM_JOIN`, `ROOM_STATE`, `ROOM_MESSAGE`, and `ROOM_LEAVE` envelopes to `PulseEnvelope` (all well under the 32 KB `MAX_CONTROL_PAYLOAD_BYTES` limit).
+  - Add lightweight `rooms` and `room_messages` tables to `DatabaseManager.ts` (SQLite migration `v2`).
+  - If the host leaves, display a clear banner (`Host left — tap "Take over room"` to elect a new host) rather than silently hanging.
+
+### 2.3 Emergency SOS Beacon & Offline GPS Compass Pin
+> **"Your phone's GPS works in Airplane Mode with zero SIM. Share your exact pin and find friends with a live compass."**
+
+- **Why people tell friends:** Most people *do not realize* their phone's GPS chip receives satellite signals passively with zero cellular or Wi-Fi connection. Showing a live monochrome compass arrow pointing to a lost friend at a packed festival or foggy mountain ridge — with **Airplane Mode turned on** — blows people's minds and earns massive organic shares in hiking, travel, preparedness, and Android communities.
+- **Two tightly paired capabilities:**
+  1. **Offline Location Pin + Compass Finder (in-chat):**
+     - Tap `+` tray in chat → **Location Pin** (joins Gallery, Camera, File, Contact).
+     - Captures offline GPS fix (`latitude`, `longitude`, `altitudeMeters`, `accuracyMeters`, `capturedAt`) via `LocationManager.GPS_PROVIDER` / `expo-location` and sends a `LOCATION_PIN` envelope (`< 300 bytes`).
+     - Receiver taps the monochrome coordinate card → opens **Compass Finder**: calculates Haversine distance (`142 m`) and bearing (`NE 48°`) against the receiver's own GPS + magnetometer heading, rendering a crisp minimal obsidian arrow + elevation delta (`+18 m`). Zero map tiles or internet required!
+     - Optional **"Copy coordinates / Open in offline maps"** (`geo:lat,lng` intent for Organic Maps / OsmAnd / Google Maps offline areas).
+  2. **Emergency SOS Beacon (Zero-Pairing Broadcast):**
+     - Accessible from Profile or a deliberate 3-second hold on an SOS shortcut (with confirmation so it is never triggered accidentally).
+     - Switches `endpointName` advertisement to a dedicated high-priority prefix: `p1s|<batteryPct>|<lat5>,<lng5>|<shortNote>` (e.g., `p1s|24|32.2432,77.1892|Sprained ankle`).
+     - Any nearby Pulse user running Radar immediately sees a high-contrast pulsing red/obsidian **SOS Banner** at the top of Radar — *even without pairing* — showing distance, bearing, battery level, and a one-tap **Connect & Assist** button.
+- **Technical fit with Pulse's stack:**
+  - `ACCESS_FINE_LOCATION` is **already declared and granted** in Pulse's permission flow!
+  - Uses native Android `LocationManager` + `SensorManager` (rotation vector / magnetometer) or `expo-sensors` — zero cloud SDKs, negligible binary size.
+  - Fits cleanly into `endpointCodec.ts`, `PulseEnvelope`, and `PulseTransferForegroundService` (low-duty-cycle beacon while screen is locked).
+
+### 2.4 Pulse Drop: Android Share Sheet + Cross-Device Local Wi-Fi Web Bridge
+> **"AirDrop for Android — plus instant, cable-free transfer to any Mac, Windows, Linux, or iPhone browser."**
+
+- **Why people tell friends:** People don't go hiking every day, but they **constantly** need to move a screenshot, APK, PDF, or 4K video from their Android phone to a laptop or a friend's iPhone without emailing it to themselves or compressing it through WhatsApp.
+- **Two halves of Pulse Drop:**
+  1. **Android Share Sheet Target (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`):**
+     - Register an intent filter via an Expo config plugin (`plugins/withPulseShareTarget.js`).
+     - User shares any photo/video/PDF from Gallery, Chrome, or Files → selects **Pulse** → opens a compact modal showing connected/nearby peers → 1 tap sends straight through existing `FileTransferService` (256 KB chunks + SHA-256 + resume).
+  2. **Local Wi-Fi Web Bridge (Android → Any Browser):**
+     - Tap **Pulse Drop → Send to Laptop / iPhone** inside the app.
+     - Kotlin native module starts an ephemeral local HTTP server (`NanoHTTPD` or `ktor-server-cio` — ~300 KB dependency, bound strictly to the local Wi-Fi/hotspot interface, auto-stops after 10 minutes idle or on tap).
+     - Displays a monochrome QR code + local URL (`http://192.168.1.42:4821`) + 4-digit PIN.
+     - Laptop/iPhone opens the URL → gets a sleek, zero-external-asset monochrome web UI (served straight from Android `assets/web-drop/index.html`) supporting:
+       - **Download** selected files from Android at full local Wi-Fi speed (30–80 MB/s, zero compression).
+       - **Drag-and-drop Upload** from laptop straight into Pulse's received folder.
+       - **Quick Text / Clipboard Drop** (paste a link or code snippet between phone and laptop instantly).
+- **Technical fit with Pulse's stack:**
+  - Reuses `NativeFileStorage.kt` and `PulseTransferForegroundService.kt`.
+  - Runs 100% locally on LAN/Hotspot — **never touches `pulse.zarasana.com` or any external server**, keeping Pulse's zero-server promise airtight.
+  - Pragmatically solves the #1 requested feature ("Does it work with my Mac / iPhone?") months before a native iOS P2P transport exists.
+
+### 2.5 Privacy & Trust Power Features
+> **"Verifiable cryptography, zero metadata, and total control when privacy actually matters."**
+
+Privacy-focused communities (`r/privacy`, `r/foss`, Hacker News, journalists, event organizers) are Pulse's highest-leverage early adopters. Stage 1–2 already built hardware-backed EC P-256 keys and TOFU mismatch warnings; these four upgrades complete the trust story:
+
+| Feature | User Hook | Implementation Fit |
+| --- | --- | --- |
+| **QR Safety-Number Verification** | Scan a friend's screen in person to upgrade their badge from `Unverified (TOFU)` to `Verified ✓` | Compute SHA-256 over sorted `(localPubKey, peerPubKey)` → render 12 numeric groups + monochrome QR in `src/app/peer/[id].tsx`. Store `verified_at` in SQLite `users`. Zero native changes. |
+| **Disappearing / Burn-After-Reading Messages** | Set a thread or single message to self-destruct (`30s`, `5m`, `1h`, or `After reading`) | Add optional `ttlSeconds` / `burnAfterRead` to `MESSAGE` in `PulseEnvelope` + `expires_at` column in SQLite `messages` + periodic local sweep & attachment unlink. Optional `FLAG_SECURE` toggle per thread to block screenshots. |
+| **Stealth / Invisible Radar Mode** | Stay hidden from strangers on Radar while remaining reachable by already-trusted peers (or full radio off) | Add a 3-state Radar pill (`Visible to All` · `Friends Only` · `Stealth`) in `NetworkingCoordinator`. `Friends Only` strips display name/avatar from `endpointCodec.ts` (`p1h|<saltedHash>`) so only peers who already hold your `userId` recognize you. |
+| **Panic Wipe / Quick Nuke** | Wipe all local chats, media, and rotate identity key in under 1 second | Profile → Security → **Erase Everything** (confirm gesture): drops SQLite tables, wipes `pulse_outgoing`/`pulse_received`/`pulse_incoming`, calls `KeystoreIdentityManager.kt` to delete & regenerate EC P-256 alias, and resets to Onboarding. |
+| **App-Layer E2EE (v1.2+)** | True end-to-end encryption independent of Google Nearby's transport layer (prerequisite for multi-hop relays) | Use audited primitives (e.g., Google Tink / Libsodium / Noise `XX` handshake) bound to existing Keystore identity keys — never custom crypto. |
+
+### 2.6 Delightful Offline-Moment Utilities
+> **"Small, joyful touches that make people keep Pulse open when the Wi-Fi dies."**
+
+1. **Radar Status / Mood Ping ("Broadcast Tag"):**
+   - Let users attach a 24-character ephemeral tag on Radar (`"Seat 14A ✈️"`, `"Extra powerbank 🔋"`, `"Coffee break?"`, `"Hiking to summit"`).
+   - **Zero protocol cost:** Append an optional 5th pipe-delimited field to `endpointCodec.ts`: `p1|<idHint>|<avatar>|<displayName>|<statusTag>` (stays within Android Nearby's endpoint name byte budget). Makes Radar feel alive before anyone even taps Connect.
+2. **Batch Trip Photo Drop ("Album Burst"):**
+   - At the end of a hike or concert, select 15–30 photos once → sends a single grouped `ALBUM_OFFER` card (`"Manali Day 2 · 18 photos · 46 MB"`) with a 3-thumbnail preview strip and one **Accept All** button.
+   - Underneath, it simply queues individual transfers through the existing resumable 256 KB `FileTransferService` with unified batch progress on `PulseTransferForegroundService`.
+3. **Offline Group Polls (for Trips & Rooms):**
+   - Lightweight `POLL_CREATE` + `POLL_VOTE` envelopes (`< 1 KB`) inside 1-to-1 chats or Pulse Rooms (`"Camp here or push 2 km?"`). Renders as a clean monochrome progress-bar card with live vote tallies stored in SQLite.
+4. **Zero-Latency Monochrome P2P Mini-Games (Flight & Subway Mode):**
+   - Built-in 2-player **Tic-Tac-Toe** or **Connect 4** played directly inside a chat bubble via tiny `GAME_INVITE` / `GAME_MOVE` JSON envelopes (`< 256 bytes`).
+   - Why this isn't gimmick bloat: it weighs under 15 KB of React Native code, needs zero native changes, and creates an **absurdly shareable 15-second Reel/TikTok/X clip** ("Playing Connect 4 across the aisle at 35,000 ft in Airplane Mode with zero Wi-Fi").
+
+### 2.7 Platform Expansion (Long-Term Moonshots)
+- **Non-GMS / F-Droid Open-Source Transport (`WifiDirectBleTransport`):**
+  - Pulse's `P2PTransport` interface was explicitly designed for transport independence (`docs/system-design/03-hld.mdx`). Swapping Google Nearby Connections for a pure AOSP **BLE Advertising + Wi-Fi Direct / Wi-Fi Aware** Kotlin transport lets Pulse publish on **F-Droid** and run on GrapheneOS / de-Googled Android phones. Huge credibility multiplier in the FOSS community.
+- **iOS Companion App + Cross-Platform Strategy:**
+  - *Honest architectural reality:* Google Nearby Connections does **not** offer clean, zero-friction Android ↔ iOS interoperability out of the box, and Apple's `MultipeerConnectivity` is Apple-only.
+  - **Pragmatic 2-step path:**
+    1. **Today (`v1.1`):** **Pulse Web Drop** gives iPhone/Mac users instant file + text exchange with Android Pulse over local Wi-Fi/hotspot with zero App Store gatekeeping.
+    2. **v2.0:** Build a Swift adapter inside `modules/native-pulse-apis/ios/` implementing `P2PTransport` over **BLE GATT discovery + Local Wi-Fi / Wi-Fi Aware (or Multipeer for iOS ↔ iOS)** so both platforms speak the exact same `PulseEnvelope` v1/v2 wire protocol.
+- **Multi-Hop Store-and-Forward Mesh Relay (`v2.0`):**
+  - Extend `PulseEnvelope` with a `RoutedEnvelope` wrapper (`originId`, `destId`, `hopCount`, `maxHops`, `ttl`, `seenBloomFilter`) **only after app-layer E2EE is shipped**, so intermediate phones can blindly relay encrypted packets across a festival field, campus, or disaster zone without reading them.
+
+---
+
+## 3. Website-to-App Feature Bridges (`pulse.zarasana.com`)
+
+Rather than treating `pulse.zarasana.com` as a passive brochure, build **product-led conversion bridges** that turn curious visitors into active testers and advocates (keeping the static Astro 5 + monochrome aesthetic fast and zero-tracker):
+
+| Website Bridge | Where It Lives | Product & Growth Mechanism |
+| --- | --- | --- |
+| **Interactive Offline Scenario Explorer** | Homepage section (`website/`) | Visitor clicks a real-world pill (`Airplane`, `Mountain Trek`, `Festival`, `Power Outage`, `Campus`, `Laptop Drop`) → updates a crisp monochrome card showing the exact Pulse feature combo (e.g., *Mountains → Walkie-Talkie + Offline GPS Compass + SOS Beacon*), realistic range (~30–100 m line-of-sight), and zero-SIM proof. |
+| **"60-Second Airplane Mode Test Kit" Modal** | Hero CTA / Desktop QR trigger | Desktop visitors can't install an Android app in one click. Clicking **Try on Android** opens a quiet monochrome modal with a scannable Play Store / GitHub APK QR + the 3-step Airplane Mode test challenge to run with a friend immediately. |
+| **Printable "Offline & Emergency Readiness Card"** | Dedicated `/offline-kit` page | A minimal monochrome, print-CSS-ready one-pager (and saveable PDF/image) for travelers, trekkers, and storm prep: pre-flight checklist ("Install Pulse + cache offline APK + enable GPS"), QR code, and SOS instructions. Highly shareable on Reddit (`r/hiking`, `r/solotravel`, `r/preppers`) and newsletters. |
+| **Pulse Web Drop Utility Explainer** | Dedicated `/drop` guide or section | Explains how any laptop or iPhone pairs with Android Pulse over local Wi-Fi/hotspot in 3 seconds — with an explicit architectural trust badge: *"Your files never touch `pulse.zarasana.com`. Transfers run strictly on your local `192.168.x.x` network."* |
+| **Public Roadmap & Feature Voting Bridge** | `/roadmap` page + Footer link | Static Astro page generated from Pulse's public milestones (`Shipped`, `Next up`, `Exploring`) with one-click **"Upvote on GitHub Discussions"** links per star feature (Walkie-Talkie, Ephemeral Rooms, SOS Compass, Web Drop, iOS). Zero third-party scripts, drives GitHub stars and community ownership. |
+
+---
+
+## 4. Prioritized Roadmap Tiers & Decision Matrix
+
+### Architecture Integration Map
+
+```mermaid
+flowchart TB
+    subgraph EXISTING["Already Shipped (Stages 0–5)"]
+        EC["endpointCodec.ts (p1|...)"]
+        ENV["PulseEnvelope (Zod v4)"]
+        NPM["NearbyPayloadManager.kt (BYTES + FILE)"]
+        FGS["PulseTransferForegroundService.kt"]
+        DB["SQLite (users, messages, files)"]
+        PT["P2PTransport interface"]
+    end
+
+    subgraph T1["Tier 1 — v1.1 Quick Viral Wins"]
+        DROP["Pulse Web Drop (Local HTTP Server)"]
+        SHARE["Share Pulse Offline + Android Share Target"]
+        PRIV["QR Safety Verify + Disappearing + Stealth + Panic Wipe"]
+        TAG["Radar Status Ping + Batch Album Burst"]
+    end
+
+    subgraph T2["Tier 2 — v1.2 Category Differentiators"]
+        PTT["Live Walkie-Talkie (Payload.Type.STREAM)"]
+        GPS["Offline GPS Compass + SOS Beacon"]
+        ROOMS["Nearby Ephemeral Rooms"]
+        GAMES["Offline Polls + P2P Mini-Games"]
+    end
+
+    subgraph T3["Tier 3 — v2.0 Moonshots"]
+        E2EE["App-Layer E2EE (Noise / Tink)"]
+        FDROID["Non-GMS F-Droid Transport"]
+        IOS["iOS Swift Transport"]
+        MESH["Multi-Hop Mesh Relay"]
+    end
+
+    EC --> TAG
+    EC --> GPS
+    EC --> ROOMS
+    NPM --> PTT
+    FGS --> DROP
+    FGS --> PTT
+    FGS --> GPS
+    ENV --> PRIV
+    ENV --> ROOMS
+    ENV --> GAMES
+    DB --> PRIV
+    DB --> ROOMS
+    PT --> FDROID
+    PT --> IOS
+    E2EE --> MESH
+```
+
+### Priority Matrix
+
+| Tier | Feature | User Hook ("Why people tell friends") | Technical Fit (Kotlin / Nearby / SQLite) | Effort | Target Release |
+| --- | --- | --- | --- | --- | --- |
+| **Tier 1** | **Pulse Web Drop (Local Wi-Fi Web Bridge)** | "I beamed a 500 MB video from my Android to my MacBook with zero cables, cloud, or app install on Mac." Solves 1-phone utility & iOS/desktop gap on Day 1. | **High:** Small embedded HTTP server (`NanoHTTPD`/`Ktor`) in `modules/native-pulse-apis/` + static monochrome `index.html` + existing `PulseTransferForegroundService`. | **Medium** (1–2 wks) | **`v1.1`** |
+| **Tier 1** | **Share Pulse Offline + Android Share Sheet Target** | "I installed it on my friend's phone mid-flight with zero internet" + instant AirDrop-style share from Gallery. | **High:** Reuses `FileTransferService` + `withPulseShareTarget.js` config plugin + local QR server / universal APK cache. | **Low–Med** (1 wk) | **`v1.1`** |
+| **Tier 1** | **Privacy Power Pack (QR Verify, Burn-After-Read, Stealth, Panic Wipe)** | "Scan your friend's QR to verify hardware Keystore keys, hide from strangers, or wipe everything in 1 second." | **Very High:** Uses existing Keystore EC P-256 keys, `users.public_key`, SQLite TTL column, and `endpointCodec.ts`. Mostly TypeScript. | **Low–Med** (1 wk) | **`v1.1`** |
+| **Tier 1** | **Radar Status Ping + Batch Trip Photo Drop** | Radar feels alive ("Seat 14A ✈️") and sending 20 trek photos is a single "Accept All" tap. | **Very High:** 1 extra field in `endpointCodec.ts`; batch queue wrapper over existing 256 KB `FileTransferService`. | **Low** (3–5 days) | **`v1.1`** |
+| **Tier 1** | **Website Bridges (60s Airplane Mode QR Kit + Scenario Explorer + `/roadmap`)** | Turns landing-page visitors into live 2-phone testers and GitHub star/discussion contributors. | **Very High:** Pure static Astro components + zero external trackers in `website/`. | **Low** (3–4 days) | **`v1.1`** |
+| **Tier 2** | **Live Walkie-Talkie / Push-to-Talk (PTT)** | "Hold the button — my phone is literally a zero-signal walkie-talkie!" Unbeatable live demo for video & word-of-mouth. | **High:** Plugs straight into `Payload.Type.STREAM` in `NearbyPayloadManager.kt` + native `AudioRecord`/`AudioTrack` + half-duplex control envelopes. | **Med–High** (2–3 wks) | **`v1.2`** |
+| **Tier 2** | **Offline GPS Compass Pin + Emergency SOS Beacon** | "Found my friend at a festival with Airplane Mode on using a live compass arrow." Huge outdoor/travel/prep organic reach. | **High:** `ACCESS_FINE_LOCATION` already granted; passive GPS + magnetometer + `p1s` SOS beacon prefix in `endpointCodec.ts`. | **Medium** (1.5–2 wks) | **`v1.2`** |
+| **Tier 2** | **Nearby Ephemeral Rooms ("Pulse Rooms")** | "Whole cabin / lecture hall / trek group chatting in one local room without pairing 1-by-1." | **Medium:** Host-relayed cluster over `Strategy.P2P_CLUSTER`, `p1r` room beacon, new `rooms` SQLite tables. Needs careful host-handoff UX. | **Med–High** (2–3 wks) | **`v1.2`** |
+| **Tier 2** | **Offline Polls + Monochrome P2P Mini-Games (Connect 4 / Tic-Tac-Toe)** | "Played Connect 4 with my friend at 35,000 ft in Airplane Mode." Viral short-form demo magnet. | **Very High:** Pure JS/TS `PulseEnvelope` payloads (`< 1 KB`), zero native code, tiny bundle footprint. | **Low** (4–6 days) | **`v1.2`** |
+| **Tier 3** | **App-Layer E2EE (Noise `XX` / Tink)** | True cryptographically verifiable E2EE independent of Google Nearby — required foundation for mesh relays. | **Medium:** Audited crypto library bound to existing Keystore EC P-256 identity + `HELLO` key exchange upgrade. | **High** (3–4 wks) | **`v2.0`** |
+| **Tier 3** | **Non-GMS / F-Droid Open-Source Transport** | "100% Google-free offline P2P messenger on F-Droid & GrapheneOS." Unlocks the hardcore FOSS ecosystem. | **Medium:** Cleanly isolated behind `P2PTransport` via a new Kotlin `WifiDirectBleTransport`, but OEM Wi-Fi Direct quirks require heavy hardware QA. | **High** (4–6 wks) | **`v2.0`** |
+| **Tier 3** | **iOS Companion App & Cross-Platform Interop** | Doubles addressable audience ("My iPhone friend can finally join Radar!"). | **Low–Med:** Swift side of `modules/native-pulse-apis/ios/` behind `P2PTransport`; cross-platform Android ↔ iOS needs custom BLE + Wi-Fi/LAN transport. | **Very High** (2–3 mos) | **`v2.0`** |
+| **Tier 3** | **Multi-Hop Store-and-Forward Mesh Relay** | "Send a message across an entire festival or neighborhood outage hopping phone-to-phone." | **Low:** Requires app-layer E2EE first, routing/dedupe (`hopCount`, `ttl`, bloom filters), and strict Android background battery budgeting. | **Very High** (2–3 mos) | **`v2.0`** |
+
+---
+
+## 5. Opinionated Execution Order: If You Only Build 4 Features Next
+
+To maximize organic growth per engineering week right after Play Store launch, ship in this exact sequence:
+
+1. **Pulse Web Drop (Local Wi-Fi Web Bridge) — `v1.1`:** Immediately eliminates the 2-phone cold-start wall, makes Pulse useful *every single day* (Android ↔ Mac/Windows/iPhone), and gives solo users an instant "whoa, that's faster than AirDrop" hook.
+2. **Share Pulse Offline + Privacy Power Pack (QR Verify, Burn-After-Read, Stealth) — `v1.1`:** Low implementation cost, turns every offline user into a distributor, and wins instant credibility with `r/privacy`, Hacker News, and Peerlist engineers.
+3. **Live Walkie-Talkie (PTT) — `v1.2`:** Pulse's signature **hero viral feature**. No other monochrome, free, zero-account Android messenger makes your phone feel like a real tactical walkie-talkie over `Payload.Type.STREAM` with zero internet.
+4. **Offline GPS Compass Pin + Emergency SOS Beacon — `v1.2`:** Unlocks an entirely new organic audience (trekkers, travelers, cyclists, festival-goers, disaster-preparedness communities) who keep Pulse permanently installed "just in case" — driving high long-term retention and word-of-mouth.
+
+---
+
+## 6. Viral Demo Playbook ("Show Your Friend Right Now" Clips)
+
+Design every Tier 1 and Tier 2 feature around a **15-second screen-recorded proof** for Product Hunt, Peerlist, Reddit, and X:
+
+| Channel | 15-Second Hook Script | Star Feature Highlighted |
+| --- | --- | --- |
+| **Product Hunt / Peerlist** | Both phones swipe down Quick Settings → **Airplane Mode ON** → tap Radar → send a voice note + play a move of Connect 4 → beam a 50 MB video to a MacBook via QR. | Core P2P + Pulse Web Drop + P2P Mini-Game |
+| **X / Reels / Shorts** | Two friends walk to opposite ends of a park or house in Airplane Mode, hold the obsidian Walkie-Talkie button, and talk live with zero signal. | Live Walkie-Talkie (`Payload.Type.STREAM`) |
+| **Reddit (`r/hiking`, `r/travel`, `r/Android`)** | Phone in Airplane Mode locks GPS, sends a pin to a second phone, and the live monochrome compass arrow guides you straight to the friend (`85 m NE ↗`). | Offline GPS Compass + SOS Beacon |
+| **Hacker News / `r/privacy` / `r/selfhosted`** | Open-source MIT repo + zero servers + Android Keystore EC P-256 QR safety-number scan + burn-after-reading message + 1-tap Panic Wipe. | Privacy Power Pack + Open Architecture |

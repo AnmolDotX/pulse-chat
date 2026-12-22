@@ -1,0 +1,308 @@
+---
+title: Monetization & Value-Capture Plan
+description: An ethical, Play-policy-safe strategy for sustaining Pulse through tips, the Zarasana studio funnel, sponsorships, grants, and optional non-core revenue, without ads, tracking, or paywalls.
+---
+
+# Monetization & Value-Capture Plan
+
+Pulse is **free forever, MIT-licensed, ad-free, account-free, and server-free**. This doc explains how the project can still **pay for itself**, mostly by **capturing value around the app** instead of charging inside it.
+
+- **Where we are:** Stages 0–5 are done. Stage 6 (Play Store + OTA release) is next. See the [roadmap](./README.mdx) and the [checklist](./todo.mdx).
+- **Related:** [future-scope.mdx](./future-scope.mdx). Its iOS, E2EE, and non-GMS items are also good material for grant applications.
+
+> **Bottom line:** Tips will never fund Pulse on their own. The money is in **(1) Pulse as flagship proof of work for Zarasana Design & Development Studio**, **(2) grants for offline and internet-freedom tech**, and **(3) paid B2B deployments of the open-source core**. Tips and merch are nice to have. Their real job is to signal community goodwill.
+
+---
+
+## 1. Non-negotiables (the promise)
+
+These rules come before any revenue idea. If an idea breaks one of them, we drop the idea.
+
+| # | Rule | What it means in practice |
+| --- | --- | --- |
+| 1 | **Core is free forever** | Discovery, chat, voice notes, file transfer, resume, history, and export are never gated, limited, metered, or degraded. |
+| 2 | **Zero ads** | No ad SDKs, no house ads inside chats, no promoted content. |
+| 3 | **Zero tracking** | No analytics, attribution, or crash SDKs that phone home. No device IDs on outbound links. The app never needs a server. |
+| 4 | **Zero accounts** | Supporter status (if we ever ship it) comes from the Play purchase record and is stored locally. No Pulse login. |
+| 5 | **No nagging** | No pop-ups, no "you've sent 100 messages, donate?" prompts, no usage counters, no countdowns. |
+| 6 | **Perks are purely cosmetic** | Any paid perk is visual only (icon, theme, badge). It never makes the app faster or adds capacity or features. |
+| 7 | **Open by default** | The source stays MIT. Commercial work is services, support, and new optional modules. We never relicense existing code. |
+
+---
+
+## 2. Value-capture map
+
+```mermaid
+flowchart LR
+    U["Pulse users (free app)"] --> W["pulse.zarasana.com"]
+    U --> GH["GitHub repo + docs"]
+    DEV["Engineers / founders reading launch posts"] --> GH
+    DEV --> W
+    W --> T["Voluntary tips: GitHub Sponsors / BMC / UPI"]
+    GH --> T
+    W --> Z["Zarasana studio: case study + 'Need an offline app?' CTA"]
+    GH --> Z
+    Z --> C["Paid client work: design, mobile, offline-first engineering"]
+    GH --> G["Grants: FOSS United, FLOSS/fund, OTF, GitHub SOSF"]
+    Z --> B2B["B2B: event kits, white-label, field-ops deployments"]
+    U -. "optional, Play Billing only" .-> SP["Supporter Pack (cosmetic)"]
+    W --> E["Ebook / workshop / merch"]
+```
+
+| Stream | Realistic upside | Effort | Brand fit | Priority |
+| --- | --- | --- | --- | --- |
+| Zarasana studio funnel | **Highest.** One client contract (roughly USD 3k–30k) can be worth years of tips. | Low to medium | Excellent | **P0** |
+| Grants | High. Single grants run from about USD 5k to 200k, but they're lumpy and slow. | Medium (writing) | Excellent | **P0–P1** |
+| Voluntary tips (web/GitHub) | Low. At 1k–10k users, expect anywhere from nothing to a few hundred USD a month. | Very low | Excellent | **P0** (set up once) |
+| B2B deployments / event kits | Medium to high per deal | High (sales + support) | Good | P2 |
+| Ethical single-slot sponsor | Low to medium (about USD 50–500 a month) | Low | Good if curated | P1–P2 |
+| Ebook / workshop | Low to medium | Medium | Good (teaches the craft) | P2 |
+| Cosmetic Supporter Pack (Play Billing) | Low | Medium (billing + policy) | Neutral to good | P2, optional |
+| Merch / stickers | Very low; mostly marketing | Low | Good | P1 (for events) |
+
+---
+
+## 3. Google Play policy: what goes where
+
+This section matters most for Stage 6. The website and GitHub can do almost anything. **The Play build has to be conservative.**
+
+### 3.1 The policy
+
+From the Play [Payments policy](https://support.google.com/googleplay/android-developer/answer/9858738):
+
+- **Digital goods and features sold inside the app must go through Google Play Billing**, or through an approved alternative-billing program. In India that's User Choice Billing, which takes 4% off the service fee and requires reporting APIs.
+- **Play Billing must not be used for** peer-to-peer payments or **tax-exempt donations**.
+- If a "donation" unlocks **anything** digital (a badge, theme, icon, or ad removal), **Google treats it as a purchase**, and Play Billing becomes mandatory.
+- Reviewers judge what the user actually gets, not what the button says. If a "Donate" button leads to a reward, Google will treat it as a disguised sale.
+- **What other FOSS apps do:** several (for example Organic Maps, Tusky, and others in the Fossify style) strip direct donation links from their Play builds, or move support into a separate paid "Thank You" companion app. Even indirect links to pages with prominent donate buttons have occasionally been flagged.
+
+> [!IMPORTANT]
+> **Stage 6 decision:** the Play build of Pulse ships with **no donate, tip, sponsor, or payment links and no "Support" wording**. Tips live only on the website and GitHub. This takes the risk to zero at the cost of a little conversion, which is worth it.
+
+### 3.2 Allowed / not allowed, by surface
+
+| Surface | Donation / tip links | Studio (Zarasana) link | Sponsor logos | Paid perks |
+| --- | --- | --- | --- | --- |
+| **Website** `pulse.zarasana.com` | ✅ Yes (GitHub Sponsors, BMC, Ko-fi, UPI QR) | ✅ Yes | ✅ One curated slot | ❌ Don't sell in-app unlocks on the web (anti-steering) |
+| **GitHub** (README, `.github/FUNDING.yml`) | ✅ Yes | ✅ Yes | ✅ One slot | n/a |
+| **GitHub Releases APK** (sideload build) | ✅ Allowed (Play policy doesn't apply) | ✅ Yes | ❌ Not in the app | ❌ |
+| **Play Store app** (Profile → About) | ❌ **No** | ✅ "Crafted by Zarasana" link to a services site (not a payment flow) | ❌ No | ⚠️ Only via **Play Billing**, cosmetic only |
+| **Play Store listing** (description, screenshots) | ❌ No payment solicitation | ✅ Developer name + website field | ❌ No | n/a |
+| **Launch posts** (blog, LinkedIn, X, HN, Reddit) | ✅ One line at the end | ✅ Yes | ✅ Thank-you mention | n/a |
+
+### 3.3 Low-risk links that are fine in the Play build
+
+- **"Source code"** linking to the GitHub repo. Very common, and it's informational.
+- **"Website"** linking to the `pulse.zarasana.com` home page. Don't deep-link to a `/support` anchor.
+- **"Crafted by Zarasana Design & Development Studio"** linking to `zarasana.com`. This is a professional-services site, not a payment flow for digital goods.
+- Plain URLs with at most a static, non-personal tag such as `?ref=pulse-app`. Never device or user identifiers.
+
+### 3.4 Separate build for sideloading (optional)
+
+- **F-Droid's main repo is not a realistic channel today.** Pulse depends on Google Nearby Connections, which is proprietary GMS, and F-Droid rejects non-free dependencies. IzzyOnDroid flags them too. This only changes if the non-GMS transport from [future-scope](./future-scope.mdx) ships.
+- **GitHub Releases APKs** can carry an in-app "Support Pulse" link. Under CNG, do this through an env-driven config (for example `EXPO_PUBLIC_DISTRIBUTION=play|github` read in `app.config` / JS), **not** by hand-editing `android/`.
+- Keep the two builds identical apart from that one link, so users never get a worse app depending on the store.
+
+### 3.5 Account and listing implications
+
+- A **Play organization account under Zarasana** (needs a D-U-N-S number) shows **"Zarasana"** as the developer name. That's a funnel touchpoint (§5). It also avoids the closed-testing requirement for new personal accounts. **Verify** the current rule in the Play Console help.
+- Once you sell **anything** (for example a Supporter Pack), Play shows a **public developer address**. Use the studio's business address, not a home address.
+- Adding Play Billing changes the **Data safety** form (purchase history handled by Google Play) and adds the `com.android.vending.BILLING` permission. Re-check both before submitting.
+
+---
+
+## 4. Voluntary tips & patronage
+
+Set these up once and link them from the website and GitHub. **Never from the Play app.**
+
+| Platform | Platform fee | India payouts | Global payers | Best for | Notes |
+| --- | --- | --- | --- | --- | --- |
+| **GitHub Sponsors** | 0% on personal sponsors; up to about 6% on org sponsors | ✅ via Stripe Connect (individual onboarding works) | ✅ | Developers, companies | Native "Sponsor" button through `.github/FUNDING.yml`. Recurring tiers. Highest trust with the dev audience. **Primary.** |
+| **Buy Me a Coffee** | 5% + processing | **Verify** India payout support for your account type | ✅ | Casual users from the website | Lowest-friction one-off tips; the coffee framing suits a solo maker. |
+| **Ko-fi** | 0% on tips (Gold is optional) | Via PayPal (India: auto-withdraw, purpose codes) or Stripe, **verify** | ✅ | Casual, global | Good BMC alternative. PayPal India can be painful for small sums. |
+| **Open Collective** (Open Source Collective host) | About 10% host fee + processing | Reimbursement-based | ✅ | Transparent project funds, corporate invoices | Public ledger. Keeps project money separate from personal money. Useful once there are co-maintainers or grants. |
+| **Liberapay** | 0% (donation-funded) | Via Stripe / PayPal, **verify** | ✅ (mainly EU) | Privacy-minded FOSS users | Optional extra. Low volume. |
+| **UPI QR / Razorpay Payment Page** | UPI QR ~0%; Razorpay ~2% | ✅ Native INR | ❌ (India only) | Indian users | **Biggest conversion win for Indian users.** Show a static UPI QR on the website. Razorpay needs KYC; route it through Zarasana as the business entity. |
+
+**Recommended stack:** GitHub Sponsors (global and dev audience) + a UPI QR (India) + Buy Me a Coffee **or** Ko-fi (casual global). Add Open Collective only once grants or co-maintainers make a public ledger useful.
+
+**Copy (calm, monochrome, one line):**
+
+- Website: *"Pulse is free forever. No ads, no accounts, no servers. If it helped you, you can help keep it that way."* → `Sponsor on GitHub` · `UPI` · `Buy me a coffee`
+- README: *"Pulse is built and maintained by Anmol Kumar at Zarasana. Sponsoring keeps it free and independent."*
+
+> [!NOTE]
+> **Tax and FX:** foreign tips arrive as export-of-services or other income. Keep FIRA/FIRC records and use the right purpose codes. Check GST treatment with a CA if tips go to the Zarasana entity. This is not legal advice.
+
+---
+
+## 5. Agency & studio funnel (the main revenue engine)
+
+Pulse shows exactly what clients pay for: **custom Kotlin native modules under Expo, offline-first architecture, SQLite sync, resumable transfers, Keystore crypto, and a premium monochrome UI**. The plan is to make that easy to see and easy to act on, without a hard sell.
+
+### 5.1 Touchpoints
+
+| Touchpoint | What to show | CTA | Tone |
+| --- | --- | --- | --- |
+| **Website footer** (already credits babacreates.in + Zarasana) | Keep it as is | Add: `Need a custom offline or mobile app? → Zarasana` | One quiet text line, monochrome |
+| **zarasana.com case study** | "Pulse: offline P2P messaging, from research to Play Store." Problem, architecture diagram, stack, results (devices tested, transfer resume, zero servers) | `Start a project` | The studio's flagship case study |
+| **babacreates.in portfolio** | Personal angle: what was learned, key decisions, links to `docs/system-design/` | `Work with me` → Zarasana | First person, craft-focused |
+| **GitHub README** | A short "Built by" section at the bottom | `Hire the team that built this → zarasana.com` | One line, after the docs links |
+| **Play developer profile** | Developer name **Zarasana**, website, other studio apps | (none, the profile itself is the badge) | Passive |
+| **In-app Profile → About** | "Crafted by Zarasana Design & Development Studio" | Tap opens `zarasana.com` | Small caption, no icon badge |
+| **Technical launch posts** | Deep dives: Nearby Connections under Expo, resumable chunked transfer, Keystore identity, zero-flicker tabs | Last line: "We build offline-first and mobile products at Zarasana." | Teach first, pitch last |
+| **Docs site** | `docs/system-design/` is already interview-grade. Link it from the case study. | (none) | Credibility through depth |
+| **Talks / meetups** | IndiaFOSS, FOSS United city meetups, React Native / Expo meetups, Android dev groups | Last slide: studio contact | Community-first |
+
+### 5.2 Productized offers (make buying easy)
+
+| Offer | Scope | Indicative price (verify against market) |
+| --- | --- | --- |
+| **Offline-first audit** | Review an app's sync, storage, and connectivity edge cases; written report | USD 1k–3k / ₹75k–2.5L |
+| **Expo native-module sprint** | 2–4 weeks building a Kotlin/Swift Expo module (BLE, Nearby, camera, background) | USD 4k–12k |
+| **P2P / offline prototype** | Working 2-device prototype of local comms for a niche (events, field-ops) | USD 5k–15k |
+| **Design + build MVP** | Full Zarasana design + mobile build | Custom |
+
+### 5.3 Funnel hygiene
+
+- Measure **only on the studio side**, with cookieless, privacy-friendly analytics on `zarasana.com` and static `ref` tags. **Never** in the app.
+- Add one intake question to the studio contact form: "How did you hear about us?" with "Pulse" as an option.
+- **Goal:** two or three qualified studio leads a month from Pulse surfaces within 6 months of launch.
+
+---
+
+## 6. Ethical sponsorships & grants
+
+### 6.1 Sponsor policy
+
+| Rule | Detail |
+| --- | --- |
+| **One slot only** | One "Supported by" slot on the website (near the "Free forever" section or the footer) and one in the README. Never in the app. |
+| **Who qualifies** | Privacy, local-first, and developer-tool brands whose products match Pulse's values: privacy-respecting email/VPN/DNS, device-testing labs, dev tooling, FOSS infra |
+| **Who never qualifies** | Ad-tech, data brokers, surveillance, gambling, crypto speculation, anything that needs tracking |
+| **Format** | Static monochrome SVG logo + one line. `rel="sponsored noopener"`. No pixels, scripts, or affiliate trackers. |
+| **Indicative tiers** | Community USD 50 / mo (README text link) · Partner USD 250 / mo (website + README logo) · Founding USD 500+ / mo (logo + one co-authored technical post). Raise prices as traffic grows. |
+| **Via** | GitHub Sponsors org tiers, so it's invoiceable and transparent |
+
+### 6.2 Grants and funds
+
+Pulse's strongest pitch is **communication when the internet is down or shut off**: festivals, mountains, disasters, and internet shutdowns. India has repeatedly ranked among the countries with the most shutdowns (Access Now #KeepItOn reports).
+
+| Program | Fit | Amount | Status / notes |
+| --- | --- | --- | --- |
+| **FOSS United Grants** (India) | ✅ Indian FOSS consumer app | Varies (project, fellowship, and event grants) | Active, rolling. Uses a `funding.json` manifest. **Apply first.** |
+| **FLOSS/fund** (Zerodha) | ✅ Any FOSS project, global | About USD 10k–100k per project; up to USD 1M a year in total | Active. 2025 tranches funded apps like Ente, F-Droid, Kiwix, and Rethink DNS. Needs `funding.json` in the repo. |
+| **OTF Internet Freedom Fund** | ✅✅ Best thematic fit (offline comms, shutdown resilience) | USD 10k–900k (sweet spot 50k–200k) | Rolling concept notes. **Verify current funding status** (OTF's US-government funding was disrupted in 2025). Strongest if paired with E2EE + an audit from [future-scope](./future-scope.mdx). |
+| **GitHub Secure Open Source Fund** | ⚠️ Needs traction + security focus | USD 10k + security cohort | Cohort-based. Apply once there are real users and a security roadmap (E2EE, peer verification). |
+| **GitHub Accelerator** | ⚠️ Recent cohorts were AI-focused | About USD 20k (past cohorts) | **Verify** if and when a new cohort opens. |
+| **NLnet / NGI** | ⚠️ Needs a European dimension | EUR 5k–50k | NGI Zero Commons' final call closed June 2026. **Verify** successor calls. Lower priority. |
+| **Mozilla** (MOSS / Builders) | ❓ | n/a | MOSS is no longer an open program. **Verify** before spending time. |
+| **Prototype Fund / Sovereign Tech Agency** | ❌ | n/a | German residents or critical infra only. Not eligible. |
+| **Digital Public Goods Alliance registry** | ✅ (recognition, not cash) | n/a | Listing as a DPG strengthens NGO B2B and grant applications. |
+
+**Grant prep, done once and reused:** a 1-page project brief, `funding.json` (FOSS United + FLOSS/fund), a budget split (maintenance / E2EE + audit / iOS / non-GMS transport), and impact metrics (installs, countries, devices tested). The `docs/` folder already makes Pulse unusually easy to evaluate.
+
+---
+
+## 7. Optional non-core & ecosystem revenue
+
+### 7.1 Cosmetic Supporter Pack (Play Billing)
+
+| Aspect | Decision |
+| --- | --- |
+| **What** | Alternate monochrome app icons, extra monochrome themes, and a small "Supporter" mark on your own Profile (local only, never broadcast as status) |
+| **What it never does** | Unlock any feature, speed, limit, or capability. Free users lose nothing. |
+| **Billing** | **Google Play Billing only** (it's a digital good). Call it "Supporter Pack", **never "donation"**. Optional India User Choice Billing is not worth the reporting overhead at this scale. |
+| **Price** | One-time tiers, for example ₹99 / ₹299 / ₹799 (with Play's regional pricing), all unlocking the same pack |
+| **Offline** | Purchase and restore need the Play Store. Cache the entitlement locally so cosmetics keep working offline. |
+| **Implementation options** | **(A) Separate "Pulse Supporter" key app**, a paid app the main app detects (the Fossify Thank You pattern). The core APK stays free of billing code and permissions. **(B)** In-app IAP through a billing library, which needs a dev build. **Verify** library compatibility with Expo SDK 58 docs before choosing. |
+| **Recommendation** | **Defer to the Growth phase.** If we ship it, prefer **(A)** to protect the zero-server, minimal-permission story. |
+
+### 7.2 B2B / white-label / event kits
+
+The code is MIT, so anyone can fork it. **What we sell is the service around it:** branding, deployment, custom features, devices, training, and support SLAs. New proprietary modules can be offered under commercial terms, but **existing code is never relicensed**.
+
+| Segment | Use case | Package |
+| --- | --- | --- |
+| **Festivals & conferences** | Crowd and staff comms where cell networks collapse | Branded build, private distribution (managed Google Play), on-site setup, event-day support |
+| **Trekking & expedition operators** | Group comms on Himalayan routes (Ladakh, Spiti, and similar) with no coverage | Guide/group pairing presets, voice-note-first UX, pre-trip training |
+| **Campus & field-ops** (construction, mining, agriculture surveys) | Crew messaging and file handoff off-grid | MDM-ready build, export/audit logs, annual support contract |
+| **Disaster-response NGOs** | Comms after infrastructure fails | Discounted or pro-bono deployments (feeds grant applications and DPG status) |
+| **SDK / transport licensing** | Other apps needing local P2P | Package the transport layer (`modules/native-pulse-apis`) as an open SDK, then charge for integration and support. Don't paywall the SDK itself. |
+
+Indicative pricing: pilot about ₹1–3L (USD 1.5k–5k) plus annual support. Run these through Zarasana contracts.
+
+### 7.3 Architecture ebook / course
+
+- **Source:** `docs/system-design/` (HLD, LLDs, transport research) and `docs/implementation-walkthrough/`.
+- **Product:** *"Building Offline P2P Apps with Expo + Kotlin"*, a polished ebook with diagrams, exercises, and video walkthroughs, sold on Gumroad or Leanpub (INR + USD).
+- **Rule:** the repo docs **stay free**. The paid version sells curation, polish, video, and support, not access.
+- **Extension:** paid team workshops (half or full day) for companies adopting Expo native modules. These feed the studio funnel.
+
+### 7.4 Merch & stickers
+
+- Monochrome Pulse dot-logo stickers, tees, and enamel pins through print-on-demand (Printrove/Qikink in India, Printful globally).
+- Treat it as marketing, not revenue: hand out at meetups, give to sponsors and contributors, sell near break-even on the website.
+
+---
+
+## 8. Placement & aesthetic guardrails
+
+| Surface | Allowed | Placement | Never |
+| --- | --- | --- | --- |
+| **Website** | Tip links, UPI QR, one sponsor slot, studio CTA, merch link | One "Support Pulse" block near "Free forever" + the footer. Text-first, monochrome, no gradients or emoji. | Pop-ups, sticky bars, countdowns, "X people donated" counters, third-party embeds that track |
+| **App (Profile → About)** | Version, licenses, "Source code", "Website", "Crafted by Zarasana" | Bottom of Profile, small secondary text | Donate/tip buttons (Play build), sponsor logos, banners, badges on chats, any prompt or modal |
+| **App (Supporter Pack, if shipped)** | One quiet "Supporter Pack" row in Profile → Appearance | Only shown in Appearance settings | Showing it during onboarding, chats, or transfers. Locked-feature teasers. |
+| **GitHub** | `FUNDING.yml` Sponsor button, README "Support" + "Built by" sections, one sponsor slot | Bottom of the README, after docs | Sponsor walls above the fold, giant badges |
+| **Play listing** | Developer name Zarasana, website field | Store metadata | Payment or donation solicitation in the description or screenshots |
+| **Launch posts** | One closing line each for support and the studio | Last paragraph | Opening with a pitch, affiliate links |
+
+**Visual rules:** black/white/grey only. Same type scale as the site. Links read as plain text with an underline or arrow (`→`). No coloured payment-brand logos; use text labels or monochrome glyphs. **At most one call to action per surface.**
+
+---
+
+## 9. Phased rollout matrix
+
+| Phase | Users | Actions | Effort | Upside | Play policy safety | Brand fit |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Launch day** | 0–1k | Play build with no payment links. "Crafted by Zarasana" in About. GitHub Sponsors + `FUNDING.yml`. UPI QR + BMC/Ko-fi on the website. README "Built by" section. zarasana.com case study. 3–4 technical launch posts. `funding.json` + FOSS United application. | Low | Studio leads (high), tips (low) | ✅ Safe | ✅ |
+| **Growth** | 1k–10k | One curated sponsor slot. FLOSS/fund + GitHub SOSF applications. Stickers for meetups. Talks. Decide on the Supporter Pack (prefer the separate key app). Ebook draft from `docs/`. Productized studio offers live. | Medium | Studio (high), grants (medium), sponsor (low to medium) | ✅ Safe (Supporter Pack via Play Billing only) | ✅ |
+| **Scale** | 10k+ / B2B | OTF concept note (paired with E2EE + audit roadmap). B2B pilots (festivals, trekking, NGOs). SDK packaging + integration services. Open Collective for a transparent ledger. Workshops. DPG listing. | High | Grants + B2B (high) | ✅ Safe (B2B builds use private / managed Play) | ✅ if the core stays MIT and free |
+
+### Launch-day checklist (Stage 6)
+
+- [ ] Grep the Play build: no `donate`, `tip`, `sponsor`, `coffee`, `upi`, `razorpay`, `ko-fi`, or `patreon` strings or URLs in app code
+- [ ] Profile → About: only Source code / Website / Crafted by Zarasana links
+- [ ] Play listing text: no payment solicitation; website field set to `https://pulse.zarasana.com`
+- [ ] Decide between a Play personal and organization (Zarasana) account
+- [ ] Website "Support Pulse" block + UPI QR live
+- [ ] `.github/FUNDING.yml` + README "Support" and "Built by" sections
+- [ ] `funding.json` in the repo root
+- [ ] Case study published on zarasana.com
+
+---
+
+## 10. Red lines (never do)
+
+| Never | Why |
+| --- | --- |
+| Ads of any kind, including "ethical" ad networks | Breaks rule 2 and the brand |
+| Analytics, attribution, or crash SDKs that phone home | Breaks rule 3; Data safety form gets messy |
+| Pro tier, feature limits, file-size caps, or "unlimited history" upsells | Breaks rule 1 |
+| Labelling a Play Billing product as a "donation" | Against Play policy (donations must not use Play Billing) |
+| External donation links in the Play build | Policy risk to the whole listing |
+| Selling in-app unlocks on the website | Anti-steering risk |
+| Relicensing existing MIT code | Breaks community trust; legally can't revoke granted rights anyway |
+| Selling or brokering user data | There is none, and it stays that way |
+
+---
+
+## 11. Open questions for the owner
+
+1. **Play account type:** personal (Anmol) or organization (Zarasana)? Affects developer name, public address, and testing requirements.
+2. **Tip entity:** personal (Anmol) or business (Zarasana)? Affects Razorpay KYC, GST, and GitHub Sponsors onboarding.
+3. **Supporter Pack:** ship in the Growth phase as a separate key app, or never?
+4. **Sideload build:** maintain a GitHub Releases APK with a support link, or keep one Play-only build?
+5. **Grant ambition:** commit to the E2EE + audit roadmap needed for OTF-scale funding?
+
+> Update this doc in the same PR that changes any monetization surface, and mirror the decisions in [todo.mdx](./todo.mdx). See [docs/README.mdx](../README.mdx#how-to-maintain-these-docs).

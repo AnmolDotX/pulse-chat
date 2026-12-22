@@ -31,22 +31,26 @@ export const MARQUEE_ITEMS = [
 export const PROCESS_STEPS = [
   {
     id: "tl",
-    title: "1. Spot nearby phones",
+    stepNum: "1",
+    title: "Spot nearby phones",
     desc: "Open Pulse and see people around you on the Radar — no internet or Wi-Fi network needed.",
   },
   {
     id: "tr",
-    title: "2. Tap to connect",
+    stepNum: "2",
+    title: "Tap to connect",
     desc: "Send a quick request and confirm the code on both phones. You only need to pair once.",
   },
   {
     id: "bl",
-    title: "3. Text & voice notes",
+    stepNum: "3",
+    title: "Text & voice notes",
     desc: "Chat freely with read receipts and voice notes. Offline messages deliver as soon as you're near each other again.",
   },
   {
     id: "br",
-    title: "4. Send photos & files",
+    stepNum: "4",
+    title: "Send photos & files",
     desc: "Share photos, videos, or documents directly at high speed — receivers always choose whether to accept.",
   },
 ];

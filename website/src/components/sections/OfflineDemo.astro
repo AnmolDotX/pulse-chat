@@ -1,0 +1,24 @@
+---
+import { AirplaneDemo } from "../react/AirplaneDemo";
+---
+
+<section id="demo" class="section-pad section-pad--demo">
+  <div class="container">
+    <div class="section-header" data-reveal>
+      <div class="eyebrow-pill">
+        <span class="eyebrow-dot" aria-hidden="true"></span>
+        <span>Live Demo</span>
+      </div>
+      <h2 class="section-title">
+        Try it. Turn the internet <span class="serif-accent">off.</span>
+      </h2>
+      <p class="section-subtitle">
+        Flip both phones into airplane mode and send a message directly.
+      </p>
+    </div>
+
+    <div data-reveal>
+      <AirplaneDemo client:visible />
+    </div>
+  </div>
+</section>

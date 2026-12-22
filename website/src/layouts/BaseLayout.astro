@@ -87,6 +87,7 @@ const faqJsonLd = {
       content="bluetooth chat app, offline chat app, chat app without internet, messaging app without internet, offline messaging app, peer to peer chat android, offline file sharing app, no internet messenger, nearby connections chat"
     />
     <meta name="robots" content="index, follow" />
+    <meta name="color-scheme" content="light" />
     <meta name="theme-color" content="#FAFAFB" />
     <link rel="canonical" href={canonicalUrl} />
     <link rel="icon" type="image/png" href="/favicon.png" />
@@ -138,6 +139,7 @@ const faqJsonLd = {
     <script type="application/ld+json" set:html={JSON.stringify(faqJsonLd)} />
   </head>
   <body>
+    <a href="#top" class="skip-link">Skip to content</a>
     <slot />
   </body>
 </html>

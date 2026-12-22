@@ -3,6 +3,7 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 import Navbar from "../components/sections/Navbar.astro";
 import Hero from "../components/sections/Hero.astro";
 import MarqueeStrip from "../components/sections/MarqueeStrip.astro";
+import OfflineDemo from "../components/sections/OfflineDemo.astro";
 import FeaturesBento from "../components/sections/FeaturesBento.astro";
 import HowItWorksDark from "../components/sections/HowItWorksDark.astro";
 import FreeForever from "../components/sections/FreeForever.astro";
@@ -16,6 +17,7 @@ import Footer from "../components/sections/Footer.astro";
   <main id="top">
     <Hero />
     <MarqueeStrip />
+    <OfflineDemo />
     <FeaturesBento />
     <HowItWorksDark />
     <FreeForever />
@@ -28,19 +30,23 @@ import Footer from "../components/sections/Footer.astro";
     const reducedMotion = window.matchMedia(
       "(prefers-reduced-motion: reduce)"
     ).matches;
+    const finePointer = window.matchMedia(
+      "(hover: hover) and (pointer: fine)"
+    ).matches;
     const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 
+    // 1. Hero entrance & scroll reveal
     if (!reducedMotion && "animate" in Element.prototype) {
       const heroItems = document.querySelectorAll<HTMLElement>("[data-hero-item]");
       heroItems.forEach((el, index) => {
         el.animate(
           [
-            { opacity: 0, transform: "translateY(16px)" },
+            { opacity: 0, transform: "translateY(14px)" },
             { opacity: 1, transform: "translateY(0)" },
           ],
           {
-            duration: 620,
-            delay: 50 + index * 70,
+            duration: 580,
+            delay: 40 + index * 65,
             easing: EASE,
             fill: "backwards",
           }
@@ -54,7 +60,6 @@ import Footer from "../components/sections/Footer.astro";
         const belowFold = revealItems.filter(
           (el) => el.getBoundingClientRect().top > window.innerHeight * 0.96
         );
-
         if (belowFold.length > 0) {
           const observer = new IntersectionObserver(
             (entries) => {
@@ -67,18 +72,368 @@ import Footer from "../components/sections/Footer.astro";
                     { opacity: 0.4, transform: "translateY(16px)" },
                     { opacity: 1, transform: "translateY(0)" },
                   ],
-                  { duration: 540, easing: EASE }
+                  { duration: 520, easing: EASE }
                 );
               }
             },
             { threshold: 0.06 }
           );
-
-          for (const el of belowFold) {
-            observer.observe(el);
-          }
+          for (const el of belowFold) observer.observe(el);
         }
       }
+    }
+
+    // 2. Navbar scrolled state + scroll-spy pill + mobile sheet
+    const navEl = document.querySelector<HTMLElement>("[data-nav]");
+    const navLinksWrap = document.querySelector<HTMLElement>(".nav-links");
+    const navIndicator = document.querySelector<HTMLElement>(".nav-indicator");
+    const navLinks = Array.from(
+      document.querySelectorAll<HTMLAnchorElement>("[data-nav-link]")
+    );
+
+    const updateNavScrolled = () => {
+      if (!navEl) return;
+      navEl.dataset.scrolled = window.scrollY > 8 ? "true" : "false";
+    };
+    updateNavScrolled();
+    window.addEventListener("scroll", updateNavScrolled, { passive: true });
+
+    let activeNavLink: HTMLAnchorElement | null = null;
+    const placeIndicator = (target: HTMLAnchorElement | null) => {
+      if (!navIndicator || !navLinksWrap || !target) {
+        if (navIndicator) navIndicator.style.opacity = "0";
+        return;
+      }
+      const wrapRect = navLinksWrap.getBoundingClientRect();
+      const linkRect = target.getBoundingClientRect();
+      navIndicator.style.width = `${linkRect.width + 16}px`;
+      navIndicator.style.transform = `translate3d(${linkRect.left - wrapRect.left - 8}px, 0, 0)`;
+      navIndicator.style.opacity = "1";
+    };
+
+    navLinks.forEach((link) => {
+      link.addEventListener("mouseenter", () => placeIndicator(link));
+      link.addEventListener("focus", () => placeIndicator(link));
+    });
+    navLinksWrap?.addEventListener("mouseleave", () => placeIndicator(activeNavLink));
+
+    if ("IntersectionObserver" in window && navLinks.length > 0) {
+      const sectionMap = new Map<Element, HTMLAnchorElement>();
+      for (const link of navLinks) {
+        const href = link.getAttribute("href");
+        if (!href?.startsWith("#")) continue;
+        const sec = document.querySelector(href);
+        if (sec) sectionMap.set(sec, link);
+      }
+
+      const spy = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            const link = sectionMap.get(entry.target);
+            if (!link) continue;
+            navLinks.forEach((l) => l.removeAttribute("aria-current"));
+            link.setAttribute("aria-current", "true");
+            activeNavLink = link;
+            placeIndicator(link);
+          }
+        },
+        { rootMargin: "-30% 0px -55% 0px" }
+      );
+      sectionMap.forEach((_, sec) => spy.observe(sec));
+    }
+
+    // Mobile nav toggle
+    const mobileToggle = document.querySelector<HTMLButtonElement>("[data-mobile-toggle]");
+    const mobileSheet = document.querySelector<HTMLElement>("[data-mobile-sheet]");
+    const mobileBackdrop = document.querySelector<HTMLElement>("[data-mobile-backdrop]");
+
+    const setMobileMenu = (open: boolean) => {
+      if (!mobileToggle || !mobileSheet || !mobileBackdrop) return;
+      mobileToggle.setAttribute("aria-expanded", open ? "true" : "false");
+      mobileSheet.hidden = !open;
+      mobileBackdrop.hidden = !open;
+      if (navEl) navEl.dataset.menuOpen = open ? "true" : "false";
+    };
+
+    mobileToggle?.addEventListener("click", () => {
+      const isOpen = mobileToggle.getAttribute("aria-expanded") === "true";
+      setMobileMenu(!isOpen);
+    });
+    mobileBackdrop?.addEventListener("click", () => setMobileMenu(false));
+    mobileSheet?.querySelectorAll("a").forEach((a) => {
+      a.addEventListener("click", () => setMobileMenu(false));
+    });
+
+    // 3. NotifyButton popovers (all instances)
+    const notifyWraps = Array.from(document.querySelectorAll<HTMLElement>("[data-notify]"));
+    const closeAllPopovers = () => {
+      notifyWraps.forEach((wrap) => {
+        const btn = wrap.querySelector<HTMLButtonElement>(".notify-trigger");
+        const pop = wrap.querySelector<HTMLElement>(".notify-popover");
+        if (btn) btn.setAttribute("aria-expanded", "false");
+        if (pop) pop.hidden = true;
+      });
+    };
+
+    notifyWraps.forEach((wrap) => {
+      const btn = wrap.querySelector<HTMLButtonElement>(".notify-trigger");
+      const pop = wrap.querySelector<HTMLElement>(".notify-popover");
+      const copyBtn = wrap.querySelector<HTMLButtonElement>("[data-copy-link]");
+      const copyLabel = wrap.querySelector<HTMLElement>("[data-copy-label]");
+
+      btn?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const isOpen = btn.getAttribute("aria-expanded") === "true";
+        closeAllPopovers();
+        if (!isOpen && pop) {
+          btn.setAttribute("aria-expanded", "true");
+          pop.hidden = false;
+        }
+      });
+
+      copyBtn?.addEventListener("click", async () => {
+        const url = copyBtn.dataset.copyLink || "https://pulse.zarasana.com";
+        try {
+          await navigator.clipboard.writeText(url);
+        } catch {
+          // fallback ignored
+        }
+        if (copyLabel) {
+          const prev = copyLabel.textContent;
+          copyLabel.textContent = "Link copied ✓";
+          window.setTimeout(() => {
+            copyLabel.textContent = prev || "Copy link to share";
+          }, 1800);
+        }
+      });
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!(e.target as HTMLElement)?.closest?.("[data-notify]")) {
+        closeAllPopovers();
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        closeAllPopovers();
+        setMobileMenu(false);
+      }
+    });
+
+    // 4. Hero 3-segment switcher
+    const heroTabsWrap = document.querySelector<HTMLElement>("[data-hero-tabs]");
+    const heroVisual = document.querySelector<HTMLElement>("[data-hero-visual]");
+    const segThumb = document.querySelector<HTMLElement>("[data-seg-thumb]");
+    const heroTabs = Array.from(
+      document.querySelectorAll<HTMLButtonElement>("[data-hero-tab]")
+    );
+    const pillTr = document.querySelector<HTMLElement>("[data-pill-tr]");
+    const pillMl = document.querySelector<HTMLElement>("[data-pill-ml]");
+    const pillBottom = document.querySelector<HTMLElement>("[data-pill-bottom]");
+
+    const PILL_COPY = [
+      { tr: "Voice note · 0:04", ml: "Anmol is nearby", bottom: "trip_photo.jpg · 4.2 MB/s" },
+      { tr: "Delivered · Direct", ml: "No server used", bottom: "Read · Just now" },
+    ];
+
+    let heroIdx = 0;
+    let userPickedHero = false;
+    let heroTimer: number | null = null;
+
+    const positionSegThumb = (idx: number) => {
+      if (!segThumb || !heroTabsWrap || !heroTabs[idx]) return;
+      const wrapRect = heroTabsWrap.getBoundingClientRect();
+      const tabRect = heroTabs[idx].getBoundingClientRect();
+      segThumb.style.width = `${tabRect.width}px`;
+      segThumb.style.transform = `translate3d(${tabRect.left - wrapRect.left - 4}px, 0, 0)`;
+    };
+
+    const setHeroMode = (idx: number, fromUser = false) => {
+      heroIdx = idx;
+      if (fromUser) {
+        userPickedHero = true;
+        if (heroTimer !== null) {
+          window.clearInterval(heroTimer);
+          heroTimer = null;
+        }
+      }
+      if (heroVisual) heroVisual.dataset.activeMode = String(idx);
+
+      heroTabs.forEach((btn, i) => {
+        const active = i === idx;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-selected", active ? "true" : "false");
+        btn.tabIndex = active ? 0 : -1;
+        const panel = document.getElementById(`hero-panel-${i}`);
+        if (panel) {
+          panel.classList.toggle("is-active", active);
+          panel.setAttribute("aria-hidden", active ? "false" : "true");
+        }
+      });
+
+      const copy = PILL_COPY[idx];
+      if (copy) {
+        if (pillTr) pillTr.textContent = copy.tr;
+        if (pillMl) pillMl.textContent = copy.ml;
+        if (pillBottom) pillBottom.textContent = copy.bottom;
+      }
+      positionSegThumb(idx);
+    };
+
+    if (heroTabs.length > 0) {
+      requestAnimationFrame(() => positionSegThumb(0));
+      window.addEventListener("resize", () => positionSegThumb(heroIdx), { passive: true });
+
+      heroTabs.forEach((btn, i) => {
+        btn.addEventListener("click", () => setHeroMode(i, true));
+        btn.addEventListener("keydown", (e) => {
+          if (e.key === "ArrowRight") {
+            e.preventDefault();
+            const next = (i + 1) % heroTabs.length;
+            setHeroMode(next, true);
+            heroTabs[next].focus();
+          } else if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            const prev = (i - 1 + heroTabs.length) % heroTabs.length;
+            setHeroMode(prev, true);
+            heroTabs[prev].focus();
+          }
+        });
+      });
+
+      if (!reducedMotion) {
+        heroTimer = window.setInterval(() => {
+          if (userPickedHero || document.hidden) return;
+          setHeroMode((heroIdx + 1) % heroTabs.length, false);
+        }, 5500);
+      }
+    }
+
+    // 5. Bento voice-note waveform auto-sweep + pointer scrub
+    const scrubber = document.querySelector<HTMLElement>("[data-voice-scrubber]");
+    const scrubTime = document.querySelector<HTMLElement>("[data-voice-time]");
+    if (scrubber) {
+      let hovering = false;
+      let progress = 0.42;
+      const updateScrub = (p: number) => {
+        progress = Math.max(0, Math.min(1, p));
+        scrubber.style.setProperty("--p", progress.toFixed(3));
+        if (scrubTime) {
+          const secs = Math.round(progress * 4);
+          scrubTime.textContent = `0:0${secs}`;
+        }
+      };
+
+      const track = scrubber.querySelector<HTMLElement>(".bvs-track");
+      track?.addEventListener("pointerenter", () => {
+        hovering = true;
+      });
+      track?.addEventListener("pointerleave", () => {
+        hovering = false;
+      });
+      track?.addEventListener("pointermove", (e) => {
+        const rect = track.getBoundingClientRect();
+        updateScrub((e.clientX - rect.left) / rect.width);
+      });
+
+      if (!reducedMotion) {
+        let dir = 1;
+        window.setInterval(() => {
+          if (hovering || document.hidden) return;
+          let next = progress + 0.025 * dir;
+          if (next >= 1) {
+            next = 0;
+          }
+          updateScrub(next);
+        }, 120);
+      }
+    }
+
+    // 6. Specular cursor glow + subtle magnetic lift (pointer devices only)
+    if (finePointer && !reducedMotion) {
+      const glowCards = document.querySelectorAll<HTMLElement>(
+        ".bento-tile, .process-card"
+      );
+      glowCards.forEach((card) => {
+        let rafId = 0;
+        card.addEventListener("pointermove", (e) => {
+          if (rafId) cancelAnimationFrame(rafId);
+          rafId = requestAnimationFrame(() => {
+            const rect = card.getBoundingClientRect();
+            card.style.setProperty("--mx", `${e.clientX - rect.left}px`);
+            card.style.setProperty("--my", `${e.clientY - rect.top}px`);
+          });
+        });
+      });
+
+      const magButtons = document.querySelectorAll<HTMLElement>(
+        ".btn-primary, .btn-white"
+      );
+      magButtons.forEach((btn) => {
+        btn.addEventListener("pointermove", (e) => {
+          const rect = btn.getBoundingClientRect();
+          const dx = ((e.clientX - rect.left) / rect.width - 0.5) * 5;
+          const dy = ((e.clientY - rect.top) / rect.height - 0.5) * 4;
+          btn.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+        });
+        btn.addEventListener("pointerleave", () => {
+          btn.style.transform = "";
+        });
+      });
+    }
+
+    // 7. HowItWorksDark: one-shot hub ping + offscreen animation pause
+    const darkBand = document.querySelector<HTMLElement>(".dark-band");
+    const processHub = document.querySelector<HTMLElement>(".process-hub");
+    const processCards = document.querySelectorAll<HTMLElement>("[data-process-card]");
+
+    if (processHub && !reducedMotion) {
+      const triggerPing = () => {
+        processHub.classList.remove("hub--ping");
+        void processHub.offsetWidth;
+        processHub.classList.add("hub--ping");
+      };
+      processCards.forEach((card) => {
+        card.addEventListener("mouseenter", triggerPing);
+        card.addEventListener("focus", triggerPing);
+      });
+      processHub.addEventListener("animationend", () => {
+        processHub.classList.remove("hub--ping");
+      });
+    }
+
+    if (darkBand && "IntersectionObserver" in window) {
+      const bandObs = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            darkBand.dataset.offscreen = entry.isIntersecting ? "false" : "true";
+          }
+        },
+        { threshold: 0.02 }
+      );
+      bandObs.observe(darkBand);
+    }
+
+    // 8. Quiet $0 odometer roll on Free Forever card
+    const odo = document.querySelector<HTMLElement>("[data-odometer]");
+    if (odo && !reducedMotion && "IntersectionObserver" in window) {
+      const odoObs = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            odoObs.unobserve(odo);
+            const steps = ["3", "2", "1", "0"];
+            steps.forEach((val, idx) => {
+              window.setTimeout(() => {
+                odo.textContent = val;
+              }, idx * 95);
+            });
+          }
+        },
+        { threshold: 0.5 }
+      );
+      odoObs.observe(odo);
     }
   </script>
 </BaseLayout>

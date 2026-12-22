@@ -1,6 +1,9 @@
 ---
 import { Picture } from "astro:assets";
-import radarPreview from "../../assets/images/app-radar-preview.png";
+import radarPreview from "../../assets/images/app-radar-preview.jpg";
+import chatPreview from "../../assets/images/app-chat-preview.jpg";
+import { GITHUB_URL } from "../../data/content";
+import NotifyButton from "../ui/NotifyButton.astro";
 ---
 
 <section class="hero">
@@ -14,7 +17,7 @@ import radarPreview from "../../assets/images/app-radar-preview.png";
       <h1 class="hero-title" data-hero-item>
         Message nearby.
         <br />
-        Zero <span class="serif-accent">internet.</span>
+        Zero <span class="serif-accent hero-underline">internet.</span>
       </h1>
 
       <p class="hero-subtitle" data-hero-item>
@@ -24,12 +27,7 @@ import radarPreview from "../../assets/images/app-radar-preview.png";
 
       <div class="hero-actions" data-hero-item>
         <a href="#how-it-works" class="btn btn-white">How it works</a>
-        <span class="btn btn-primary btn-disabled" aria-disabled="true">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M3.609 1.814L13.792 12 3.61 22.186a1.99 1.99 0 0 1-.61-1.434V3.248c0-.56.23-1.066.609-1.434zm10.89 10.893l2.302 2.302-10.937 6.333 8.635-8.635zm3.199-3.198l2.807 1.626a1 1 0 0 1 0 1.73l-2.808 1.626L15.206 12l2.492-2.491zM5.864 2.658L16.8 8.99l-2.302 2.302-8.634-8.634z" />
-          </svg>
-          <span>Coming soon · Play Store</span>
-        </span>
+        <NotifyButton label="Coming soon · Play Store" size="md" align="left" />
       </div>
 
       <div class="hero-meta" data-hero-item>
@@ -37,60 +35,128 @@ import radarPreview from "../../assets/images/app-radar-preview.png";
         <span class="hero-meta-dot" aria-hidden="true"></span>
         <span>Zero ads</span>
         <span class="hero-meta-dot" aria-hidden="true"></span>
-        <span>Open source</span>
+        <a href={GITHUB_URL} target="_blank" rel="noreferrer" class="hero-meta-link">
+          Open source
+        </a>
       </div>
     </div>
 
-    <div class="hero-visual" data-hero-item>
-      <div class="hero-glow" aria-hidden="true"></div>
+    <div class="hero-visual-col" data-hero-item>
+      <div class="hero-visual" data-hero-visual data-active-mode="0">
+        <div class="hero-glow" aria-hidden="true"></div>
 
-      <!-- Hidden behind phone; glides out top-right on hover -->
-      <div class="float-card float-card--reveal-tr" aria-hidden="true">
-        <span class="float-icon">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-          </svg>
-        </span>
-        <span class="float-title">Voice note · 0:04</span>
-      </div>
+        <!-- Hidden behind phone; glides out top-right on hover -->
+        <div class="float-card float-card--reveal-tr" aria-hidden="true">
+          <span class="float-icon">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+            </svg>
+          </span>
+          <span class="float-title" data-pill-tr>Voice note · 0:04</span>
+        </div>
 
-      <!-- Hidden behind phone; glides out middle-left on hover -->
-      <div class="float-card float-card--reveal-ml" aria-hidden="true">
-        <span class="float-icon">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="2" />
-            <path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49" />
-          </svg>
-        </span>
-        <span class="float-title">Anmol is nearby</span>
-      </div>
+        <!-- Hidden behind phone; glides out middle-left on hover -->
+        <div class="float-card float-card--reveal-ml" aria-hidden="true">
+          <span class="float-icon">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="2" />
+              <path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49" />
+            </svg>
+          </span>
+          <span class="float-title" data-pill-ml>Anmol is nearby</span>
+        </div>
 
-      <!-- Center Phone Frame -->
-      <div class="phone-frame">
-        <div class="phone-notch" aria-hidden="true"></div>
-        <div class="phone-screen">
-          <Picture
-            src={radarPreview}
-            alt="Pulse Android app Radar screen discovering nearby offline phones"
-            formats={["avif", "webp"]}
-            widths={[320, 560]}
-            sizes="280px"
-            loading="eager"
-            fetchpriority="high"
-          />
+        <!-- Soft contact shadow underneath phone -->
+        <div class="phone-shadow" aria-hidden="true"></div>
+
+        <!-- Center Phone Frame -->
+        <div class="phone-frame">
+          <div class="phone-bezel-sheen" aria-hidden="true"></div>
+          <div class="phone-notch" aria-hidden="true"></div>
+          <div class="phone-screen phone-screen--stack">
+            <!-- Panel 0: Radar (LCP eager image) -->
+            <div
+              id="hero-panel-0"
+              class="hero-screen-layer is-active"
+              role="tabpanel"
+              aria-labelledby="hero-tab-0"
+            >
+              <Picture
+                src={radarPreview}
+                alt="Pulse Android app Radar screen discovering nearby offline phones"
+                formats={["avif", "webp"]}
+                widths={[320, 560]}
+                sizes="280px"
+                loading="eager"
+                fetchpriority="high"
+              />
+            </div>
+
+            <!-- Panel 1: Chat (lazy image) -->
+            <div
+              id="hero-panel-1"
+              class="hero-screen-layer"
+              role="tabpanel"
+              aria-labelledby="hero-tab-1"
+              aria-hidden="true"
+            >
+              <Picture
+                src={chatPreview}
+                alt="Pulse Android app chat screen with direct offline messaging"
+                formats={["avif", "webp"]}
+                widths={[320, 560]}
+                sizes="280px"
+                loading="lazy"
+                decoding="async"
+              />
+            </div>
+          </div>
+        </div>
+
+        <!-- Always-visible compact pill centered half-overlapping bottom border -->
+        <div class="float-card float-card--bottom" aria-label="Live file transfer preview">
+          <span class="float-icon">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
+              <polyline points="14 2 14 8 20 8" />
+            </svg>
+          </span>
+          <span class="float-title" data-pill-bottom>trip_photo.jpg · 4.2 MB/s</span>
         </div>
       </div>
 
-      <!-- Always-visible compact pill centered half-overlapping bottom border -->
-      <div class="float-card float-card--bottom" aria-label="Live file transfer preview">
-        <span class="float-icon">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
-            <polyline points="14 2 14 8 20 8" />
-          </svg>
-        </span>
-        <span class="float-title">trip_photo.jpg · 4.2 MB/s</span>
+      <!-- Compact 2-segment monochrome preview switcher -->
+      <div
+        class="segmented-pill"
+        role="tablist"
+        aria-label="App screen preview"
+        data-hero-tabs
+      >
+        <span class="segmented-thumb" aria-hidden="true" data-seg-thumb></span>
+        <button
+          id="hero-tab-0"
+          type="button"
+          role="tab"
+          class="segmented-btn is-active"
+          aria-selected="true"
+          aria-controls="hero-panel-0"
+          data-hero-tab="0"
+        >
+          Radar
+        </button>
+        <button
+          id="hero-tab-1"
+          type="button"
+          role="tab"
+          class="segmented-btn"
+          aria-selected="false"
+          aria-controls="hero-panel-1"
+          tabindex="-1"
+          data-hero-tab="1"
+        >
+          Chat
+        </button>
       </div>
     </div>
   </div>
