@@ -1,96 +1,96 @@
 ---
 import { Picture } from "astro:assets";
-import { SITE_LINKS } from "../../data/content";
-import heroLandscape from "../../assets/images/hero-landscape.jpg";
-import appRadarPreview from "../../assets/images/app-radar-preview.png";
+import radarPreview from "../../assets/images/app-radar-preview.png";
 ---
 
-<section class="hero-shell">
-  <div class="hero-card">
-    <Picture
-      src={heroLandscape}
-      formats={["avif", "webp"]}
-      widths={[640, 1024, 1440, 1920]}
-      sizes="100vw"
-      quality={78}
-      alt="Sunlit green valley and sky representing direct offline communication with Pulse"
-      class="hero-bg"
-      loading="eager"
-      fetchpriority="high"
-      decoding="sync"
-    />
-    <div class="hero-scrim" aria-hidden="true"></div>
+<section class="hero">
+  <div class="container hero-grid">
+    <div class="hero-copy">
+      <div class="eyebrow-pill" data-hero-item>
+        <span class="eyebrow-dot" aria-hidden="true"></span>
+        <span>100% Free · Offline chat for Android</span>
+      </div>
 
-    <!-- Minimal Device Preview with subtle wireless & botanical accents -->
-    <div class="hero-device-stage" data-hero-item>
-      <svg
-        class="device-accent-arcs"
-        viewBox="0 0 220 120"
-        fill="none"
-        aria-hidden="true"
-      >
-        <path
-          d="M52 96 C62 56 158 56 168 96"
-          stroke="rgba(255,255,255,0.48)"
-          stroke-width="1.5"
-          stroke-linecap="round"
-        />
-        <path
-          d="M28 96 C46 30 174 30 192 96"
-          stroke="rgba(255,255,255,0.28)"
-          stroke-width="1.3"
-          stroke-dasharray="4 6"
-          stroke-linecap="round"
-        />
-        <circle cx="110" cy="24" r="3" fill="#4ADE80" />
-        <circle cx="48" cy="54" r="2.2" fill="rgba(255,255,255,0.75)" />
-        <circle cx="174" cy="48" r="2.2" fill="rgba(255,255,255,0.75)" />
-        {/* Delicate sprout sprigs around top corners */}
-        <path
-          d="M16 106 C10 88 18 74 30 68 C26 84 22 96 16 106 Z"
-          fill="rgba(232,243,236,0.72)"
-        />
-        <path
-          d="M204 106 C210 88 202 74 190 68 C194 84 198 96 204 106 Z"
-          fill="rgba(232,243,236,0.72)"
-        />
-      </svg>
+      <h1 class="hero-title" data-hero-item>
+        Message nearby.
+        <br />
+        Zero <span class="serif-accent">internet.</span>
+      </h1>
 
-      <div class="device-frame">
-        <div class="device-speaker" aria-hidden="true"></div>
-        <div class="device-screen">
-          <Picture
-            src={appRadarPreview}
-            formats={["avif", "webp"]}
-            widths={[240, 480]}
-            sizes="240px"
-            quality={82}
-            alt="Pulse Android app Radar discovery screen showing active scanning and Connected devices sheet"
-            loading="eager"
-            decoding="async"
-          />
-        </div>
+      <p class="hero-subtitle" data-hero-item>
+        Text, send voice notes, and share photos directly with people nearby —
+        no Wi-Fi router, SIM card, or account needed.
+      </p>
+
+      <div class="hero-actions" data-hero-item>
+        <a href="#how-it-works" class="btn btn-white">How it works</a>
+        <span class="btn btn-primary btn-disabled" aria-disabled="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M3.609 1.814L13.792 12 3.61 22.186a1.99 1.99 0 0 1-.61-1.434V3.248c0-.56.23-1.066.609-1.434zm10.89 10.893l2.302 2.302-10.937 6.333 8.635-8.635zm3.199-3.198l2.807 1.626a1 1 0 0 1 0 1.73l-2.808 1.626L15.206 12l2.492-2.491zM5.864 2.658L16.8 8.99l-2.302 2.302-8.634-8.634z" />
+          </svg>
+          <span>Coming soon · Play Store</span>
+        </span>
+      </div>
+
+      <div class="hero-meta" data-hero-item>
+        <span>Free forever</span>
+        <span class="hero-meta-dot" aria-hidden="true"></span>
+        <span>Zero ads</span>
+        <span class="hero-meta-dot" aria-hidden="true"></span>
+        <span>Open source</span>
       </div>
     </div>
 
-    <div class="hero-content">
-      <span class="hero-eyebrow" data-hero-item>Offline · Android APK Coming Soon</span>
-      <h1 data-hero-item>
-        No internet needed.
-        <br />
-        Just nearby devices.
-      </h1>
-      <p data-hero-item>
-        Direct Bluetooth &amp; Wi-Fi messaging for Android. Zero accounts,
-        zero servers.
-      </p>
-      <div class="hero-actions" data-hero-item>
-        <a class="btn-white" href={SITE_LINKS.releases} target="_blank" rel="noreferrer">
-          Download APK · Coming Soon
-        </a>
-        <a class="btn-frosted" href="#discover">
-          How it works
-        </a>
+    <div class="hero-visual" data-hero-item>
+      <div class="hero-glow" aria-hidden="true"></div>
+
+      <!-- Hidden behind phone; glides out top-right on hover -->
+      <div class="float-card float-card--reveal-tr" aria-hidden="true">
+        <span class="float-icon">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+          </svg>
+        </span>
+        <span class="float-title">Voice note · 0:04</span>
+      </div>
+
+      <!-- Hidden behind phone; glides out middle-left on hover -->
+      <div class="float-card float-card--reveal-ml" aria-hidden="true">
+        <span class="float-icon">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="2" />
+            <path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49" />
+          </svg>
+        </span>
+        <span class="float-title">Anmol is nearby</span>
+      </div>
+
+      <!-- Center Phone Frame -->
+      <div class="phone-frame">
+        <div class="phone-notch" aria-hidden="true"></div>
+        <div class="phone-screen">
+          <Picture
+            src={radarPreview}
+            alt="Pulse Android app Radar screen discovering nearby offline phones"
+            formats={["avif", "webp"]}
+            widths={[320, 560]}
+            sizes="280px"
+            loading="eager"
+            fetchpriority="high"
+          />
+        </div>
+      </div>
+
+      <!-- Always-visible compact pill centered half-overlapping bottom border -->
+      <div class="float-card float-card--bottom" aria-label="Live file transfer preview">
+        <span class="float-icon">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
+            <polyline points="14 2 14 8 20 8" />
+          </svg>
+        </span>
+        <span class="float-title">trip_photo.jpg · 4.2 MB/s</span>
       </div>
     </div>
   </div>

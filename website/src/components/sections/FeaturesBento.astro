@@ -1,0 +1,138 @@
+---
+import { Picture } from "astro:assets";
+import radarPreview from "../../assets/images/app-radar-preview.png";
+import chatPreview from "../../assets/images/app-chat-preview.png";
+---
+
+<section id="features" class="section-pad">
+  <div class="container">
+    <div class="section-header" data-reveal>
+      <div class="eyebrow-pill">
+        <span>Features</span>
+      </div>
+      <h2 class="section-title">
+        Everything you need
+        <br />
+        without a <span class="serif-accent">signal</span>
+      </h2>
+      <p class="section-subtitle">
+        Simple, fast, and private — even in airplane mode.
+      </p>
+    </div>
+
+    <div class="bento-grid">
+      <!-- Tile 1: Nearby Radar -->
+      <article class="bento-tile" data-reveal>
+        <div>
+          <div class="bento-kicker">01 · Discovery</div>
+          <h3 class="bento-title">Find people around you</h3>
+          <p class="bento-desc">
+            See nearby Pulse users instantly and tap once to connect. People
+            you've paired with reconnect with a tap.
+          </p>
+        </div>
+        <div class="bento-phone-wrap">
+          <div class="bento-phone">
+            <div class="bento-phone-screen">
+              <Picture
+                src={radarPreview}
+                alt="Pulse live nearby Radar screen"
+                formats={["avif", "webp"]}
+                widths={[260, 448]}
+                sizes="224px"
+                loading="lazy"
+              />
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- Tile 2: Chat & Voice Notes -->
+      <article class="bento-tile" data-reveal>
+        <div>
+          <div class="bento-kicker">02 · Messaging</div>
+          <h3 class="bento-title">Chat &amp; voice notes</h3>
+          <p class="bento-desc">
+            Send texts, photos, and quick voice notes offline. Messages wait on
+            your phone and deliver when you're back in range.
+          </p>
+        </div>
+        <div class="bento-phone-wrap">
+          <div class="bento-phone">
+            <div class="bento-phone-screen">
+              <Picture
+                src={chatPreview}
+                alt="Pulse chat screen with inline voice note and image sharing"
+                formats={["avif", "webp"]}
+                widths={[260, 448]}
+                sizes="224px"
+                loading="lazy"
+              />
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- Tile 3: File Sharing -->
+      <article class="bento-tile bento-tile--compact" data-reveal>
+        <div>
+          <div class="bento-kicker">03 · File Sharing</div>
+          <h3 class="bento-title">Share large photos &amp; files</h3>
+          <p class="bento-desc">
+            Send full-quality videos, docs, and albums with zero mobile data. If
+            a transfer drops, it resumes right where it left off.
+          </p>
+        </div>
+        <div class="bento-ui-stage" aria-hidden="true">
+          <div class="xfer-card">
+            <div class="xfer-top">
+              <span class="xfer-icon">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
+                  <polyline points="14 2 14 8 20 8" />
+                </svg>
+              </span>
+              <div>
+                <div class="xfer-name">trip_album.zip · 48 MB</div>
+                <div class="xfer-meta">72% · 4.2 MB/s · Auto-resume</div>
+              </div>
+            </div>
+            <div class="xfer-bar-track">
+              <div class="xfer-bar-fill"></div>
+            </div>
+            <div class="xfer-actions">
+              <span class="mini-pill">Decline</span>
+              <span class="mini-pill mini-pill--dark">Accept</span>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- Tile 4: Privacy -->
+      <article class="bento-tile bento-tile--compact" data-reveal>
+        <div>
+          <div class="bento-kicker">04 · Privacy</div>
+          <h3 class="bento-title">Stays only on your phone</h3>
+          <p class="bento-desc">
+            No phone number, no email, and no cloud servers. Your messages never
+            leave your device.
+          </p>
+        </div>
+        <div class="bento-ui-stage" aria-hidden="true">
+          <div class="privacy-row">
+            <span class="privacy-label">Account required</span>
+            <span class="privacy-value">None</span>
+          </div>
+          <div class="privacy-row">
+            <span class="privacy-label">Cloud storage</span>
+            <span class="privacy-value">Zero · On-device only</span>
+          </div>
+          <div class="privacy-row">
+            <span class="privacy-label">Connection</span>
+            <span class="privacy-value">Encrypted phone-to-phone</span>
+          </div>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>

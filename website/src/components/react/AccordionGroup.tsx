@@ -53,7 +53,7 @@ export function AccordionGroup({
                         rel="noreferrer"
                         style={{
                           textDecoration: "underline",
-                          color: "var(--accent)",
+                          color: "var(--ink)",
                         }}
                       >
                         {item.linkLabel}

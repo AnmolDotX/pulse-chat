@@ -2,12 +2,11 @@
 import BaseLayout from "../layouts/BaseLayout.astro";
 import Navbar from "../components/sections/Navbar.astro";
 import Hero from "../components/sections/Hero.astro";
-import UseCases from "../components/sections/UseCases.astro";
-import Statement from "../components/sections/Statement.astro";
-import FeatureDiscover from "../components/sections/FeatureDiscover.astro";
-import FeaturePrivacy from "../components/sections/FeaturePrivacy.astro";
+import MarqueeStrip from "../components/sections/MarqueeStrip.astro";
+import FeaturesBento from "../components/sections/FeaturesBento.astro";
+import HowItWorksDark from "../components/sections/HowItWorksDark.astro";
+import FreeForever from "../components/sections/FreeForever.astro";
 import FaqSection from "../components/sections/FaqSection.astro";
-import CtaSection from "../components/sections/CtaSection.astro";
 import Footer from "../components/sections/Footer.astro";
 ---
 
@@ -16,12 +15,11 @@ import Footer from "../components/sections/Footer.astro";
 
   <main id="top">
     <Hero />
-    <UseCases />
-    <Statement />
-    <FeatureDiscover />
-    <FeaturePrivacy />
+    <MarqueeStrip />
+    <FeaturesBento />
+    <HowItWorksDark />
+    <FreeForever />
     <FaqSection />
-    <CtaSection />
   </main>
 
   <Footer />
@@ -37,12 +35,12 @@ import Footer from "../components/sections/Footer.astro";
       heroItems.forEach((el, index) => {
         el.animate(
           [
-            { opacity: 0, transform: "translateY(14px)" },
+            { opacity: 0, transform: "translateY(16px)" },
             { opacity: 1, transform: "translateY(0)" },
           ],
           {
-            duration: 600,
-            delay: 60 + index * 70,
+            duration: 620,
+            delay: 50 + index * 70,
             easing: EASE,
             fill: "backwards",
           }
@@ -54,7 +52,7 @@ import Footer from "../components/sections/Footer.astro";
       );
       if ("IntersectionObserver" in window && revealItems.length > 0) {
         const belowFold = revealItems.filter(
-          (el) => el.getBoundingClientRect().top > window.innerHeight * 0.95
+          (el) => el.getBoundingClientRect().top > window.innerHeight * 0.96
         );
 
         if (belowFold.length > 0) {
@@ -66,14 +64,14 @@ import Footer from "../components/sections/Footer.astro";
                 observer.unobserve(target);
                 target.animate(
                   [
-                    { opacity: 0.35, transform: "translateY(14px)" },
+                    { opacity: 0.4, transform: "translateY(16px)" },
                     { opacity: 1, transform: "translateY(0)" },
                   ],
-                  { duration: 500, easing: EASE }
+                  { duration: 540, easing: EASE }
                 );
               }
             },
-            { threshold: 0.05 }
+            { threshold: 0.06 }
           );
 
           for (const el of belowFold) {

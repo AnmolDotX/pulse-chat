@@ -3,16 +3,22 @@ import { AccordionGroup } from "../react/AccordionGroup";
 import { FAQ_ITEMS } from "../../data/content";
 ---
 
-<section class="faq-section" id="faq">
-  <div class="container faq-wrap" data-reveal>
-    <div class="faq-header">
-      <p class="step-eyebrow">FAQ</p>
-      <h2 class="editorial-h2">
-        Common questions
-        <span class="muted"> answered briefly.</span>
+<section id="faq" class="section-pad section-pad--tight">
+  <div class="container">
+    <div class="section-header" data-reveal>
+      <div class="eyebrow-pill">
+        <span>FAQs</span>
+      </div>
+      <h2 class="section-title">
+        Frequently asked <span class="serif-accent">questions</span>
       </h2>
+      <p class="section-subtitle">
+        Quick answers about offline chat, privacy, and launch.
+      </p>
     </div>
 
-    <AccordionGroup client:load items={FAQ_ITEMS} defaultOpenIndex={0} />
+    <div class="faq-wrap" data-reveal>
+      <AccordionGroup client:load items={FAQ_ITEMS} defaultOpenIndex={0} />
+    </div>
   </div>
 </section>

@@ -6,128 +6,77 @@ export interface AccordionEntry {
   linkHref?: string;
 }
 
-export interface UseCaseItem {
-  title: string;
-  tag: string;
-}
+export const GITHUB_URL = "https://github.com/AnmolDotX/pulse-chat";
+export const RELEASES_URL =
+  "https://github.com/AnmolDotX/pulse-chat/releases";
 
-export interface MetricItem {
-  value: string;
-  label: string;
-}
-
-export interface FooterColumn {
-  heading: string;
-  links: { label: string; href: string; external?: boolean }[];
-}
-
-export const SITE_LINKS = {
-  repo: "https://github.com/AnmolDotX/pulse-chat",
-  releases: "https://github.com/AnmolDotX/pulse-chat/releases",
-  docs: "https://github.com/AnmolDotX/pulse-chat/tree/main/docs",
-  issues: "https://github.com/AnmolDotX/pulse-chat/issues",
-} as const;
-
-export const USE_CASES: UseCaseItem[] = [
-  { title: "Campuses", tag: "Offline" },
-  { title: "Treks", tag: "No SIM" },
-  { title: "Events", tag: "Direct P2P" },
-  { title: "Emergencies", tag: "Zero cloud" },
+export const NAV_LINKS = [
+  { label: "Features", href: "#features" },
+  { label: "How it works", href: "#how-it-works" },
+  { label: "Free forever", href: "#free" },
+  { label: "FAQ", href: "#faq" },
 ];
 
-export const METRICS: MetricItem[] = [
-  { value: "0 servers", label: "No signup, no OTP, no cloud backups." },
-  { value: "100% offline", label: "Bluetooth, BLE & Wi-Fi Direct transport." },
-  { value: "EC P-256", label: "Hardware-backed keys in Android Keystore." },
+export const MARQUEE_ITEMS = [
+  "Airplanes",
+  "Subways",
+  "Mountains",
+  "Festivals",
+  "Campuses",
+  "Power Outages",
+  "Road Trips",
+  "Field Teams",
 ];
 
-export const DISCOVER_ITEMS: AccordionEntry[] = [
+export const PROCESS_STEPS = [
   {
-    num: "1.1",
-    title: "Radar discovery",
-    body: "Discovers nearby Android phones automatically over Bluetooth and Wi-Fi using Google Nearby Connections.",
+    id: "tl",
+    title: "1. Spot nearby phones",
+    desc: "Open Pulse and see people around you on the Radar — no internet or Wi-Fi network needed.",
   },
   {
-    num: "1.2",
-    title: "Explicit alerts",
-    body: "Requests land quietly in your top-right Alerts panel with a verification code. Nothing connects until you accept.",
+    id: "tr",
+    title: "2. Tap to connect",
+    desc: "Send a quick request and confirm the code on both phones. You only need to pair once.",
   },
   {
-    num: "1.3",
-    title: "In-range history",
-    body: "Connected peers leave the radar and show a live green dot when they come back into range.",
-  },
-];
-
-export const PRIVACY_ITEMS: AccordionEntry[] = [
-  {
-    num: "2.1",
-    title: "Offline outbox",
-    body: "Messages wait in local SQLite when out of range and sync automatically on reconnect.",
+    id: "bl",
+    title: "3. Text & voice notes",
+    desc: "Chat freely with read receipts and voice notes. Offline messages deliver as soon as you're near each other again.",
   },
   {
-    num: "2.2",
-    title: "Resumable 256 KB transfers",
-    body: "Chunked transfers with SHA-256 verification resume from saved checkpoints instead of starting over.",
-  },
-  {
-    num: "2.3",
-    title: "Android Keystore keys",
-    body: "Your EC P-256 private key never leaves hardware-backed Android Keystore. Peer keys are pinned on first handshake.",
+    id: "br",
+    title: "4. Send photos & files",
+    desc: "Share photos, videos, or documents directly at high speed — receivers always choose whether to accept.",
   },
 ];
 
 export const FAQ_ITEMS: AccordionEntry[] = [
   {
     num: "01",
-    title: "How does a Bluetooth chat app work without internet?",
-    body: "Pulse uses Google Nearby Connections over Bluetooth, BLE, and Wi-Fi Direct to connect nearby Android phones with no router or mobile data.",
+    title: "Is Pulse really 100% free?",
+    body: "Yes. No subscriptions, no ads, and no hidden fees. Your phones talk directly to each other, so there are no servers to pay for.",
   },
   {
     num: "02",
-    title: "Do I need a SIM card or account?",
-    body: "No. Pick a display name and emoji avatar offline — no phone number, email, or OTP required.",
+    title: "How does it work without internet?",
+    body: "Pulse connects nearby Android phones directly using Bluetooth and Wi-Fi. No SIM card, mobile data, or Wi-Fi router is required.",
   },
   {
     num: "03",
-    title: "Where can I download the APK?",
-    body: "The first Android APK is coming soon on the official ",
-    linkLabel: "GitHub Releases page",
-    linkHref: SITE_LINKS.releases,
+    title: "Can I send voice notes and large files?",
+    body: "Yes. You can send voice notes, photos, videos, and documents right inside chat — and the other person always chooses whether to accept first.",
   },
   {
     num: "04",
-    title: "Why does Android ask for Location permission?",
-    body: "Nearby Connections requires it on many Android versions to scan local radios. Pulse never reads, tracks, or stores your GPS location.",
-  },
-];
-
-export const FOOTER_COLUMNS: FooterColumn[] = [
-  {
-    heading: "Product",
-    links: [
-      { label: "Radar discovery", href: "#discover" },
-      { label: "Offline outbox", href: "#private" },
-      { label: "File transfers", href: "#private" },
-      { label: "GitHub Releases", href: SITE_LINKS.releases, external: true },
-    ],
+    title: "Do I need an account or phone number?",
+    body: "Never. Just pick a name and avatar on first launch. Everything stays stored privately on your own phone.",
   },
   {
-    heading: "Use Cases",
-    links: [
-      { label: "Bluetooth chat app", href: "#offline" },
-      { label: "Chat without internet", href: "#offline" },
-      { label: "Campuses & treks", href: "#offline" },
-      { label: "Events & emergencies", href: "#offline" },
-    ],
-  },
-  {
-    heading: "Resources",
-    links: [
-      { label: "FAQ", href: "#faq" },
-      { label: "Source Code", href: SITE_LINKS.repo, external: true },
-      { label: "Engineering Docs", href: SITE_LINKS.docs, external: true },
-      { label: "Issues", href: SITE_LINKS.issues, external: true },
-    ],
+    num: "05",
+    title: "When is Pulse launching on Play Store?",
+    body: "Pulse is in final polish and marked Coming soon while we prepare the Play Store release. You can follow updates on ",
+    linkLabel: "GitHub",
+    linkHref: GITHUB_URL,
   },
 ];
