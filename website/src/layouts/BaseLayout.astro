@@ -10,7 +10,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 const siteUrl = "https://pulse.zarasana.com";
 
 const {
-  title = "Pulse — Free Offline Bluetooth Chat App Without Internet",
+  title = "Pulse : Free Offline Messaging App Without Internet",
   description = "Free offline Bluetooth & Wi-Fi chat app for Android. Message, send voice notes, and share files directly with zero internet, accounts, or servers.",
 } = Astro.props;
 
@@ -135,11 +135,16 @@ const faqJsonLd = {
     </noscript>
 
     <!-- Structured Data -->
-    <script type="application/ld+json" set:html={JSON.stringify(softwareJsonLd)} />
+    <script
+      type="application/ld+json"
+      set:html={JSON.stringify(softwareJsonLd)}
+    />
     <script type="application/ld+json" set:html={JSON.stringify(faqJsonLd)} />
   </head>
   <body>
-    <a href="#top" class="skip-link">Skip to content</a>
+    <a href="#top" class="skip-link">
+      Skip to content
+    </a>
     <slot />
   </body>
 </html>

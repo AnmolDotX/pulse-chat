@@ -10,6 +10,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import { GroupRepository } from "@/core/database/repositories/GroupRepository";
 import { NetworkingCoordinator } from "@/core/networking/NetworkingCoordinator";
 import { IdentityService } from "@/core/security/IdentityService";
 import { useConnectionStore } from "@/core/state/connectionStore";
@@ -70,31 +71,40 @@ export default function PeerDetailSheet() {
   );
 
   const handleForget = () => {
-    Alert.alert(
-      "Forget Device",
-      `Remove ${peer.displayName} from Connected devices? They will appear on Radar again if nearby.`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Forget",
-          style: "destructive",
-          onPress: () => {
-            void NetworkingCoordinator.forgetPeer(peer.id)
-              .then(() => {
-                router.back();
-              })
-              .catch((error: unknown) => {
-                Alert.alert(
-                  "Forget Failed",
-                  error instanceof Error
-                    ? error.message
-                    : "Could not remove device."
-                );
-              });
+    void (async () => {
+      const sharedGroups = await GroupRepository.getSharedActiveGroupsWithPeer(
+        peer.id
+      );
+      const sharedNote =
+        sharedGroups.length > 0
+          ? `\n\nYou share ${sharedGroups.length} active group${sharedGroups.length === 1 ? "" : "s"} with ${peer.displayName}. Shared group history will stay intact.`
+          : "";
+      Alert.alert(
+        "Forget Device",
+        `Remove ${peer.displayName} from Connected devices? They will appear on Radar again if nearby.${sharedNote}`,
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Forget",
+            style: "destructive",
+            onPress: () => {
+              void NetworkingCoordinator.forgetPeer(peer.id)
+                .then(() => {
+                  router.back();
+                })
+                .catch((error: unknown) => {
+                  Alert.alert(
+                    "Forget Failed",
+                    error instanceof Error
+                      ? error.message
+                      : "Could not remove device."
+                  );
+                });
+            },
           },
-        },
-      ]
-    );
+        ]
+      );
+    })();
   };
 
   return (

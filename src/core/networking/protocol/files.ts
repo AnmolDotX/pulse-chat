@@ -31,6 +31,7 @@ export const fileRejectPayloadSchema = z.object({
 export type FileRejectPayload = z.infer<typeof fileRejectPayloadSchema>;
 
 export const fileChunkMetaPayloadSchema = z.object({
+  groupId: z.string().min(1).optional(),
   fileId: z.string().min(1),
   chunkIndex: z.number().int().nonnegative(),
   byteOffset: z.number().int().nonnegative(),
@@ -42,6 +43,7 @@ export const fileChunkMetaPayloadSchema = z.object({
 export type FileChunkMetaPayload = z.infer<typeof fileChunkMetaPayloadSchema>;
 
 export const fileAckPayloadSchema = z.object({
+  groupId: z.string().min(1).optional(),
   fileId: z.string().min(1),
   chunkIndex: z.number().int().nonnegative(),
   ok: z.boolean(),
@@ -50,6 +52,7 @@ export const fileAckPayloadSchema = z.object({
 export type FileAckPayload = z.infer<typeof fileAckPayloadSchema>;
 
 export const fileResumePayloadSchema = z.object({
+  groupId: z.string().min(1).optional(),
   fileId: z.string().min(1),
   nextChunkIndex: z.number().int().nonnegative(),
 });
@@ -57,6 +60,7 @@ export const fileResumePayloadSchema = z.object({
 export type FileResumePayload = z.infer<typeof fileResumePayloadSchema>;
 
 export const fileCompletePayloadSchema = z.object({
+  groupId: z.string().min(1).optional(),
   fileId: z.string().min(1),
   verified: z.boolean(),
 });
@@ -64,6 +68,7 @@ export const fileCompletePayloadSchema = z.object({
 export type FileCompletePayload = z.infer<typeof fileCompletePayloadSchema>;
 
 export const fileCancelPayloadSchema = z.object({
+  groupId: z.string().min(1).optional(),
   fileId: z.string().min(1),
 });
 

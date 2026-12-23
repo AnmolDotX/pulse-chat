@@ -18,6 +18,7 @@ import { NetworkingCoordinator } from "@/core/networking/NetworkingCoordinator";
 import { PermissionManager } from "@/core/permissions/PermissionManager";
 import { useAppStore } from "@/core/state/appStore";
 import { useConnectionStore } from "@/core/state/connectionStore";
+import { useGroupStore } from "@/core/state/groupStore";
 import {
   useDiscoveryStore,
   type NearbyStranger,
@@ -41,6 +42,9 @@ export default function RadarScreen() {
   const nearbyStrangersMap = useDiscoveryStore((s) => s.nearbyStrangers);
 
   const pendingIncomingMap = useConnectionStore((s) => s.pendingIncoming);
+  const pendingGroupInvitesCount = useGroupStore(
+    (s) => s.pendingInvites.length
+  );
   const outgoingRequestEndpointId = useConnectionStore(
     (s) => s.outgoingRequestEndpointId
   );
@@ -50,8 +54,8 @@ export default function RadarScreen() {
     [nearbyStrangersMap]
   );
   const pendingCount = useMemo(
-    () => Object.keys(pendingIncomingMap).length,
-    [pendingIncomingMap]
+    () => Object.keys(pendingIncomingMap).length + pendingGroupInvitesCount,
+    [pendingIncomingMap, pendingGroupInvitesCount]
   );
 
   const canRunNearby =

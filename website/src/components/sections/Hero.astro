@@ -1,7 +1,7 @@
 ---
 import { Picture } from "astro:assets";
-import radarPreview from "../../assets/images/app-radar-preview.jpg";
 import chatPreview from "../../assets/images/app-chat-preview.jpg";
+import radarPreview from "../../assets/images/app-radar-preview.jpg";
 import { GITHUB_URL } from "../../data/content";
 import NotifyButton from "../ui/NotifyButton.astro";
 ---
@@ -26,7 +26,9 @@ import NotifyButton from "../ui/NotifyButton.astro";
       </p>
 
       <div class="hero-actions" data-hero-item>
-        <a href="#how-it-works" class="btn btn-white">How it works</a>
+        <a href="#how-it-works" class="btn btn-white">
+          How it works
+        </a>
         <NotifyButton label="Coming soon · Play Store" size="md" align="left" />
       </div>
 
@@ -35,7 +37,12 @@ import NotifyButton from "../ui/NotifyButton.astro";
         <span class="hero-meta-dot" aria-hidden="true"></span>
         <span>Zero ads</span>
         <span class="hero-meta-dot" aria-hidden="true"></span>
-        <a href={GITHUB_URL} target="_blank" rel="noreferrer" class="hero-meta-link">
+        <a
+          href={GITHUB_URL}
+          target="_blank"
+          rel="noreferrer"
+          class="hero-meta-link"
+        >
           Open source
         </a>
       </div>
@@ -45,26 +52,48 @@ import NotifyButton from "../ui/NotifyButton.astro";
       <div class="hero-visual" data-hero-visual data-active-mode="0">
         <div class="hero-glow" aria-hidden="true"></div>
 
-        <!-- Hidden behind phone; glides out top-right on hover -->
+        <!-- Floating pill top-right above phone -->
         <div class="float-card float-card--reveal-tr" aria-hidden="true">
           <span class="float-icon">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <svg
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
               <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
               <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
             </svg>
           </span>
-          <span class="float-title" data-pill-tr>Voice note · 0:04</span>
+          <span class="float-title" data-pill-tr>
+            No server used
+          </span>
         </div>
 
-        <!-- Hidden behind phone; glides out middle-left on hover -->
+        <!-- Floating pill middle-left above phone -->
         <div class="float-card float-card--reveal-ml" aria-hidden="true">
           <span class="float-icon">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <svg
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
               <circle cx="12" cy="12" r="2" />
               <path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49" />
             </svg>
           </span>
-          <span class="float-title" data-pill-ml>Anmol is nearby</span>
+          <span class="float-title" data-pill-ml>
+            Anmol is nearby
+          </span>
         </div>
 
         <!-- Soft contact shadow underneath phone -->
@@ -115,14 +144,28 @@ import NotifyButton from "../ui/NotifyButton.astro";
         </div>
 
         <!-- Always-visible compact pill centered half-overlapping bottom border -->
-        <div class="float-card float-card--bottom" aria-label="Live file transfer preview">
+        <div
+          class="float-card float-card--bottom"
+          aria-label="Live file transfer preview"
+        >
           <span class="float-icon">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <svg
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
               <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
               <polyline points="14 2 14 8 20 8" />
             </svg>
           </span>
-          <span class="float-title" data-pill-bottom>trip_photo.jpg · 4.2 MB/s</span>
+          <span class="float-title" data-pill-bottom>
+            trip_photo.jpg · 4.2 MB/s
+          </span>
         </div>
       </div>
 

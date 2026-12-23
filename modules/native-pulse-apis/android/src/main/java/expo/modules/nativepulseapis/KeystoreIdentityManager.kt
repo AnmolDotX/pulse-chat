@@ -4,10 +4,12 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.nio.charset.StandardCharsets
+import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.X509EncodedKeySpec
 
 /**
  * Generates and stores the device's long-term EC P-256 identity keypair inside Android Keystore.
@@ -62,5 +64,25 @@ class KeystoreIdentityManager {
             update(data.toByteArray(StandardCharsets.UTF_8))
         }
         return Base64.encodeToString(signature.sign(), Base64.NO_WRAP)
+    }
+
+    fun verifySignature(
+        publicKeyBase64: String,
+        data: String,
+        signatureBase64: String
+    ): Boolean {
+        return try {
+            val keyBytes = Base64.decode(publicKeyBase64, Base64.NO_WRAP)
+            val sigBytes = Base64.decode(signatureBase64, Base64.NO_WRAP)
+            val publicKey = KeyFactory.getInstance("EC")
+                .generatePublic(X509EncodedKeySpec(keyBytes))
+            Signature.getInstance("SHA256withECDSA").run {
+                initVerify(publicKey)
+                update(data.toByteArray(StandardCharsets.UTF_8))
+                verify(sigBytes)
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 }

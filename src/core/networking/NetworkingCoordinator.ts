@@ -1,9 +1,11 @@
-import { AppState, Vibration } from "react-native";
+import { AppState } from "react-native";
+import { GroupRepository } from "@/core/database/repositories/GroupRepository";
 import { UserRepository } from "@/core/database/repositories/UserRepository";
 import { useAppStore } from "@/core/state/appStore";
 import { useChatStore } from "@/core/state/chatStore";
 import { useConnectionStore } from "@/core/state/connectionStore";
 import { useDiscoveryStore } from "@/core/state/discoveryStore";
+import { useNotificationStore } from "@/core/state/notificationStore";
 import type { LocalProfile, PeerUser } from "@/core/types/models";
 import type {
   ConnectionInitiatedEvent,
@@ -32,7 +34,13 @@ import type { P2PTransport } from "./transport/P2PTransport";
 
 export const SERVICE_ID = "com.zarasana.pulsechat";
 const INCOMING_REQUEST_TIMEOUT_MS = 45_000;
-const SUPPORTED_FEATURES = ["MESSAGING", "FILE_TRANSFER", "READ_RECEIPTS", "SYNC"];
+const SUPPORTED_FEATURES = [
+  "MESSAGING",
+  "FILE_TRANSFER",
+  "READ_RECEIPTS",
+  "SYNC",
+  "GROUP_CHAT_V1",
+];
 
 function isAlreadyActiveError(
   message: string,
@@ -107,6 +115,73 @@ class NetworkingCoordinatorImpl {
   private static readonly CONNECT_THROTTLE_MS = 1_500;
   private static readonly MAX_BACKOFF_RETRIES = 3;
   private static readonly BACKOFF_DELAYS_MS = [1_000, 2_000, 4_000, 8_000];
+  private static readonly MAX_CONCURRENT_AUTO_LINKS = 4;
+  private static readonly AUTO_CONNECT_STAGGER_MS = 400;
+
+  private autoConnectQueue: string[] = [];
+  private autoConnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private enqueueGroupAutoConnect(endpointId: string, peerUserId: string): void {
+    const selfId = (this.localProfile ?? useAppStore.getState().profile)?.id;
+    if (!selfId || selfId >= peerUserId) return;
+
+    const connState = useConnectionStore.getState();
+    if (
+      connState.activeSessions[endpointId] ||
+      connState.userIdToEndpoint[peerUserId] ||
+      connState.outgoingRequestEndpointIds[endpointId] ||
+      connState.pendingIncoming[endpointId]
+    ) {
+      return;
+    }
+
+    const activeCount = Object.keys(connState.activeSessions).length;
+    const outgoingCount = Object.keys(connState.outgoingRequestEndpointIds).length;
+    if (activeCount + outgoingCount >= NetworkingCoordinatorImpl.MAX_CONCURRENT_AUTO_LINKS) {
+      return;
+    }
+
+    if (!this.autoConnectQueue.includes(endpointId)) {
+      this.autoConnectQueue.push(endpointId);
+    }
+    this.drainAutoConnectQueue();
+  }
+
+  private drainAutoConnectQueue(): void {
+    if (this.autoConnectTimer || this.autoConnectQueue.length === 0) return;
+
+    this.autoConnectTimer = setTimeout(() => {
+      this.autoConnectTimer = null;
+      const nextEndpointId = this.autoConnectQueue.shift();
+      if (!nextEndpointId) return;
+
+      const connState = useConnectionStore.getState();
+      const activeCount = Object.keys(connState.activeSessions).length;
+      const outgoingCount = Object.keys(connState.outgoingRequestEndpointIds).length;
+      if (
+        activeCount + outgoingCount < NetworkingCoordinatorImpl.MAX_CONCURRENT_AUTO_LINKS &&
+        !connState.activeSessions[nextEndpointId] &&
+        !connState.outgoingRequestEndpointIds[nextEndpointId] &&
+        !this.userPaused
+      ) {
+        void this.requestConnection(nextEndpointId).catch(() => {
+          // Swallow background auto-link errors; gossip retries on next discovery.
+        });
+      }
+
+      if (this.autoConnectQueue.length > 0) {
+        this.drainAutoConnectQueue();
+      }
+    }, NetworkingCoordinatorImpl.AUTO_CONNECT_STAGGER_MS);
+  }
+
+  peerSupportsFeature(peerUserId: string, feature: string): boolean {
+    const endpointId = useConnectionStore.getState().userIdToEndpoint[peerUserId];
+    if (!endpointId) return false;
+    const session = useConnectionStore.getState().activeSessions[endpointId];
+    if (!session?.handshakeComplete) return false;
+    return session.supportedFeatures.includes(feature);
+  }
 
   isUserPaused(): boolean {
     return this.userPaused;
@@ -390,14 +465,14 @@ class NetworkingCoordinatorImpl {
     }
     this.lastConnectAttemptAt.set(endpointId, now);
 
-    useConnectionStore.getState().setOutgoingRequestEndpointId(endpointId);
+    useConnectionStore.getState().addOutgoingRequest(endpointId);
     useDiscoveryStore.getState().setLastError(null);
 
     try {
       await this.transport.requestConnection(endpointId, encodeEndpointName(profile));
     } catch (error) {
       const connState = useConnectionStore.getState();
-      connState.setOutgoingRequestEndpointId(null);
+      connState.removeOutgoingRequest(endpointId);
       const msg = error instanceof Error ? error.message : "Connection request failed.";
 
       if (
@@ -414,6 +489,7 @@ class NetworkingCoordinatorImpl {
             handshakeComplete: false,
             keyMismatchWarning: false,
             connectedAt: Date.now(),
+            supportedFeatures: [],
           });
         }
         void this.sendHello(endpointId, "HELLO");
@@ -453,9 +529,7 @@ class NetworkingCoordinatorImpl {
           const delayMs =
             NetworkingCoordinatorImpl.BACKOFF_DELAYS_MS[attempt] ?? 4_000;
           await new Promise((resolve) => setTimeout(resolve, delayMs));
-          useConnectionStore
-            .getState()
-            .setOutgoingRequestEndpointId(endpointId);
+          useConnectionStore.getState().addOutgoingRequest(endpointId);
           try {
             await this.transport.requestConnection(
               endpointId,
@@ -464,7 +538,7 @@ class NetworkingCoordinatorImpl {
             this.lastConnectAttemptAt.set(endpointId, Date.now());
             return;
           } catch {
-            useConnectionStore.getState().setOutgoingRequestEndpointId(null);
+            useConnectionStore.getState().removeOutgoingRequest(endpointId);
           }
         }
 
@@ -544,6 +618,7 @@ class NetworkingCoordinatorImpl {
     }
 
     await this.disconnectPeer(userId);
+    await GroupRepository.downgradePeerTrustSourceToGroupIntroduced(userId);
     await UserRepository.deletePeer(userId);
     useDiscoveryStore.getState().clearPeerInRange(userId);
     useChatStore.getState().clearPeerMessages(userId);
@@ -673,6 +748,18 @@ class NetworkingCoordinatorImpl {
       return;
     }
 
+    if (decoded.idHint) {
+      void GroupRepository.findKnownGroupMemberByHint(decoded.idHint).then(
+        (groupMember) => {
+          if (!groupMember) return;
+          useDiscoveryStore
+            .getState()
+            .setPeerInRange(groupMember.userId, ev.endpointId);
+          this.enqueueGroupAutoConnect(ev.endpointId, groupMember.userId);
+        }
+      );
+    }
+
     useDiscoveryStore.getState().upsertStranger({
       endpointId: ev.endpointId,
       displayName: decoded.displayName,
@@ -727,7 +814,37 @@ class NetworkingCoordinatorImpl {
       return;
     }
 
-    Vibration.vibrate(40);
+    if (decoded.idHint) {
+      void GroupRepository.findKnownGroupMemberByHint(decoded.idHint).then(
+        (groupMember) => {
+          if (groupMember) {
+            this.transport.acceptConnection(ev.endpointId).catch((error: unknown) => {
+              const msg =
+                error instanceof Error ? error.message : "Group auto-accept failed.";
+              const friendly = toFriendlyNetworkError(msg);
+              if (friendly) {
+                useDiscoveryStore.getState().setLastError(friendly);
+              }
+            });
+            return;
+          }
+          this.promptIncomingConnection(ev, decoded);
+        }
+      );
+      return;
+    }
+
+    this.promptIncomingConnection(ev, decoded);
+  }
+
+  private promptIncomingConnection(
+    ev: ConnectionInitiatedEvent,
+    decoded: ReturnType<typeof decodeEndpointName>
+  ): void {
+    const connState = useConnectionStore.getState();
+    if (connState.pendingIncoming[ev.endpointId]) {
+      return;
+    }
 
     connState.addPendingIncoming({
       endpointId: ev.endpointId,
@@ -737,6 +854,14 @@ class NetworkingCoordinatorImpl {
       authenticationDigits: ev.authenticationDigits,
       receivedAt: Date.now(),
       matchedUserId: null,
+    });
+
+    useNotificationStore.getState().notify({
+      title: `Connection request`,
+      body: `${decoded.displayName} wants to connect`,
+      avatarEmoji: decoded.avatarValue ?? "🦊",
+      route: "/alerts",
+      actionLabel: "View",
     });
 
     this.clearRequestTimeout(ev.endpointId);
@@ -751,11 +876,14 @@ class NetworkingCoordinatorImpl {
   private handleConnectionResult(ev: ConnectionResultEvent): void {
     this.clearRequestTimeout(ev.endpointId);
     const connState = useConnectionStore.getState();
-    const wasOutgoing = connState.outgoingRequestEndpointId === ev.endpointId;
+    const wasOutgoing = Boolean(
+      connState.outgoingRequestEndpointIds[ev.endpointId] ||
+        connState.outgoingRequestEndpointId === ev.endpointId
+    );
     connState.removePendingIncoming(ev.endpointId);
 
     if (wasOutgoing) {
-      connState.setOutgoingRequestEndpointId(null);
+      connState.removeOutgoingRequest(ev.endpointId);
     }
 
     if (ev.status !== "CONNECTED") {
@@ -778,6 +906,7 @@ class NetworkingCoordinatorImpl {
       handshakeComplete: false,
       keyMismatchWarning: false,
       connectedAt: Date.now(),
+      supportedFeatures: [],
     });
 
     void this.sendHello(ev.endpointId, "HELLO");
@@ -828,21 +957,57 @@ class NetworkingCoordinatorImpl {
         (p) => p.id === envelope.senderId
       );
 
-      const keyMismatchWarning = Boolean(
+      let keyMismatchWarning = Boolean(
         existingPeer?.publicKey && existingPeer.publicKey !== payload.publicKey
       );
 
-      await UserRepository.upsertPeer({
-        id: envelope.senderId,
-        displayName: payload.displayName,
-        avatarType: payload.avatarType,
-        avatarValue: payload.avatarValue,
-        publicKey: payload.publicKey,
-        isTrusted: true,
-        lastSeenAt: now,
-        createdAt: existingPeer?.createdAt ?? now,
-        updatedAt: now,
-      });
+      if (existingPeer) {
+        await UserRepository.upsertPeer({
+          id: envelope.senderId,
+          displayName: payload.displayName,
+          avatarType: payload.avatarType,
+          avatarValue: payload.avatarValue,
+          publicKey: payload.publicKey,
+          isTrusted: true,
+          lastSeenAt: now,
+          createdAt: existingPeer.createdAt,
+          updatedAt: now,
+        });
+      } else {
+        const sharedGroups = await GroupRepository.getSharedActiveGroupsWithPeer(
+          envelope.senderId
+        );
+        if (sharedGroups.length > 0) {
+          // Group-introduced peer: keep isolated from 1-to-1 users table,
+          // and verify their key against every shared group's stored public key.
+          for (const g of sharedGroups) {
+            const member = await GroupRepository.getMember(
+              g.id,
+              envelope.senderId
+            );
+            if (member && member.publicKey !== payload.publicKey) {
+              keyMismatchWarning = true;
+              await GroupRepository.setMemberKeyMismatchWarning(
+                g.id,
+                envelope.senderId,
+                true
+              );
+            }
+          }
+        } else {
+          await UserRepository.upsertPeer({
+            id: envelope.senderId,
+            displayName: payload.displayName,
+            avatarType: payload.avatarType,
+            avatarValue: payload.avatarValue,
+            publicKey: payload.publicKey,
+            isTrusted: true,
+            lastSeenAt: now,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+      }
 
       const currentSession = useConnectionStore.getState().activeSessions[ev.endpointId];
       useConnectionStore.getState().upsertActiveSession({
@@ -853,6 +1018,7 @@ class NetworkingCoordinatorImpl {
         handshakeComplete: true,
         keyMismatchWarning,
         connectedAt: currentSession?.connectedAt ?? now,
+        supportedFeatures: payload.supportedFeatures,
       });
 
       await this.refreshTrustedPeers();
@@ -876,9 +1042,7 @@ class NetworkingCoordinatorImpl {
     this.clearRequestTimeout(ev.endpointId);
     const connState = useConnectionStore.getState();
     connState.removePendingIncoming(ev.endpointId);
-    if (connState.outgoingRequestEndpointId === ev.endpointId) {
-      connState.setOutgoingRequestEndpointId(null);
-    }
+    connState.removeOutgoingRequest(ev.endpointId);
     connState.removeActiveSession(ev.endpointId);
     const discovery = useDiscoveryStore.getState();
     discovery.removeEndpointFromInRange(ev.endpointId);

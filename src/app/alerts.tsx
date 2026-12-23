@@ -14,6 +14,9 @@ import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { NetworkingCoordinator } from "@/core/networking/NetworkingCoordinator";
 import { useConnectionStore } from "@/core/state/connectionStore";
+import { useGroupStore } from "@/core/state/groupStore";
+import { GroupMessagingService } from "@/core/sync/GroupMessagingService";
+import { GroupSyncCoordinator } from "@/core/sync/GroupSyncCoordinator";
 import { useTheme } from "@/theme/useTheme";
 
 interface AcceptedRequestEntry {
@@ -36,14 +39,21 @@ export default function AlertsScreen() {
   const router = useRouter();
   const { colors, isDark } = useTheme();
   const pendingMap = useConnectionStore((s) => s.pendingIncoming);
+  const pendingInvites = useGroupStore((s) => s.pendingInvites);
+  const refreshPendingInvites = useGroupStore((s) => s.refreshPendingInvites);
   const [acceptedMap, setAcceptedMap] = useState<
     Record<string, AcceptedRequestEntry>
   >({});
+
+  useEffect(() => {
+    void refreshPendingInvites();
+  }, [refreshPendingInvites]);
 
   const requests = useMemo(
     () => Object.values(pendingMap).sort((a, b) => b.receivedAt - a.receivedAt),
     [pendingMap]
   );
+  const totalPending = requests.length + pendingInvites.length;
   const acceptedEntries = useMemo(
     () => Object.values(acceptedMap),
     [acceptedMap]
@@ -108,7 +118,7 @@ export default function AlertsScreen() {
           style={[styles.countBadge, { backgroundColor: colors.accentSoft }]}
         >
           <Text style={[styles.countText, { color: colors.accent }]}>
-            {requests.length} pending
+            {totalPending} pending
           </Text>
         </View>
       </View>
@@ -175,7 +185,90 @@ export default function AlertsScreen() {
           </View>
         ))}
 
-        {requests.length === 0 && acceptedEntries.length === 0 ? (
+        {pendingInvites.length > 0 ? (
+          <>
+            <Text style={[styles.sectionLabel, { color: colors.textMuted }]}>
+              GROUP INVITES
+            </Text>
+            {pendingInvites.map((invite) => (
+              <View
+                key={`invite-${invite.id}`}
+                style={[styles.requestCard, { backgroundColor: colors.surface }]}
+              >
+                <View
+                  style={[
+                    styles.avatar,
+                    { backgroundColor: colors.surfaceMuted },
+                  ]}
+                >
+                  <Text style={styles.avatarEmoji}>
+                    {invite.avatarValue ?? "👥"}
+                  </Text>
+                </View>
+
+                <View style={styles.meta}>
+                  <Text
+                    style={[styles.requestTitle, { color: colors.textPrimary }]}
+                    numberOfLines={1}
+                  >
+                    {invite.name}
+                  </Text>
+                  <Text
+                    style={[styles.requestSub, { color: colors.textSecondary }]}
+                  >
+                    Group invite · {formatElapsed(invite.updatedAt)}
+                  </Text>
+                </View>
+
+                <View style={styles.actions}>
+                  <Pressable
+                    onPress={() => {
+                      void GroupMessagingService.declineInvite(invite.id);
+                    }}
+                    style={({ pressed }) => [
+                      styles.circleBtn,
+                      { backgroundColor: colors.surfaceMuted },
+                      pressed ? styles.pressed : null,
+                    ]}
+                  >
+                    <Ionicons
+                      name="close"
+                      size={19}
+                      color={colors.textSecondary}
+                    />
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => {
+                      void (async () => {
+                        await GroupMessagingService.acceptInvite(invite.id);
+                        void GroupSyncCoordinator.syncGroupWithConnectedPeers(
+                          invite.id
+                        );
+                        router.replace(`/group/${invite.id}`);
+                      })();
+                    }}
+                    style={({ pressed }) => [
+                      styles.circleBtn,
+                      { backgroundColor: colors.accent },
+                      pressed ? styles.pressed : null,
+                    ]}
+                  >
+                    <Ionicons
+                      name="checkmark"
+                      size={19}
+                      color={colors.accentText}
+                    />
+                  </Pressable>
+                </View>
+              </View>
+            ))}
+          </>
+        ) : null}
+
+        {requests.length === 0 &&
+        acceptedEntries.length === 0 &&
+        pendingInvites.length === 0 ? (
           <View
             style={[styles.emptyCard, { backgroundColor: colors.surface }]}
           >
@@ -307,6 +400,13 @@ const styles = StyleSheet.create({
   countText: {
     fontSize: 12,
     fontWeight: "700",
+  },
+  sectionLabel: {
+    fontSize: 11,
+    fontWeight: "700",
+    letterSpacing: 0.6,
+    marginTop: 4,
+    marginLeft: 4,
   },
   content: {
     paddingHorizontal: 18,

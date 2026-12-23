@@ -13,6 +13,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import NativePulseApisModule from "../../../modules/native-pulse-apis/src/NativePulseApisModule";
 import type { PulseStorageUsage } from "../../../modules/native-pulse-apis/src/NativePulseApis.types";
+import { GroupFileRepository } from "@/core/database/repositories/GroupFileRepository";
 import { PermissionManager } from "@/core/permissions/PermissionManager";
 import {
   CURATED_AVATARS,
@@ -97,8 +98,11 @@ export default function ProfileScreen() {
             f.transferStatus === "TRANSFERRING"
         )
         .map((f) => f.id);
+      const activeGroupIds =
+        await GroupFileRepository.getActiveAssetFileIds().catch(() => []);
+      const combinedIds = Array.from(new Set([...activeIds, ...activeGroupIds]));
       const freed =
-        await NativePulseApisModule.cleanupOrphanedTempFiles(activeIds);
+        await NativePulseApisModule.cleanupOrphanedTempFiles(combinedIds);
       await refreshStorage();
       Alert.alert(
         "Cache Cleaned",

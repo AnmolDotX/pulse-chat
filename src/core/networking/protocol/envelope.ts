@@ -5,6 +5,22 @@ export const PULSE_PROTOCOL = "pulse" as const;
 export const PULSE_PROTOCOL_VERSION = 1 as const;
 export const MAX_CONTROL_PAYLOAD_BYTES = 32768;
 
+export type GroupEventType =
+  | "GROUP_INVITE"
+  | "GROUP_INVITE_ACCEPT"
+  | "GROUP_INVITE_DECLINE"
+  | "GROUP_STATE_SYNC"
+  | "GROUP_MEMBER_ADD"
+  | "GROUP_MEMBER_LEAVE"
+  | "GROUP_MEMBER_REMOVE"
+  | "GROUP_META_UPDATE"
+  | "GROUP_MESSAGE"
+  | "GROUP_MESSAGE_ACK"
+  | "GROUP_READ_RECEIPT"
+  | "GROUP_SYNC_REQUEST"
+  | "GROUP_SYNC_RESPONSE"
+  | "GROUP_FILE_REQUEST";
+
 export type PulseEventType =
   | "HELLO"
   | "HELLO_ACK"
@@ -25,7 +41,8 @@ export type PulseEventType =
   | "FILE_ACK"
   | "FILE_RESUME"
   | "FILE_COMPLETE"
-  | "FILE_CANCEL";
+  | "FILE_CANCEL"
+  | GroupEventType;
 
 export const helloPayloadSchema = z.object({
   displayName: z.string().min(1).max(30),
@@ -97,7 +114,7 @@ export function createEnvelope<T>(
   return envelope;
 }
 
-function getUtf8ByteLength(value: string): number {
+export function getUtf8ByteLength(value: string): number {
   let bytes = 0;
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);

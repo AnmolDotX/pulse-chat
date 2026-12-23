@@ -2,6 +2,7 @@ import * as Crypto from "expo-crypto";
 import NativePulseApisModule from "../../../modules/native-pulse-apis/src/NativePulseApisModule";
 import type { FilePayloadReceivedEvent } from "../../../modules/native-pulse-apis/src/NativePulseApis.types";
 import { FileRepository } from "@/core/database/repositories/FileRepository";
+import { GroupFileRepository } from "@/core/database/repositories/GroupFileRepository";
 import { MessageRepository } from "@/core/database/repositories/MessageRepository";
 import { NetworkingCoordinator } from "@/core/networking/NetworkingCoordinator";
 import {
@@ -18,6 +19,8 @@ import {
   fileOfferPayloadSchema,
   fileRejectPayloadSchema,
   fileResumePayloadSchema,
+  isAudioFile,
+  isImageFile,
   serializeFileMessageContent,
   type FileAcceptPayload,
   type FileAckPayload,
@@ -30,6 +33,8 @@ import {
 } from "@/core/networking/protocol/files";
 import { useAppStore } from "@/core/state/appStore";
 import { useChatStore } from "@/core/state/chatStore";
+import { useConnectionStore } from "@/core/state/connectionStore";
+import { useNotificationStore } from "@/core/state/notificationStore";
 import { useTransferStore } from "@/core/state/transferStore";
 import type { FileRecord } from "@/core/types/models";
 
@@ -178,7 +183,7 @@ class FileTransferServiceImpl {
     void useTransferStore
       .getState()
       .refreshTransfers()
-      .then(() => {
+      .then(async () => {
         const activeIds = useTransferStore
           .getState()
           .files.filter(
@@ -188,7 +193,11 @@ class FileTransferServiceImpl {
               f.transferStatus === "TRANSFERRING"
           )
           .map((f) => f.id);
-        void NativePulseApisModule.cleanupOrphanedTempFiles(activeIds).catch(
+        const activeGroupIds = await GroupFileRepository.getActiveAssetFileIds().catch(
+          () => []
+        );
+        const combined = Array.from(new Set([...activeIds, ...activeGroupIds]));
+        void NativePulseApisModule.cleanupOrphanedTempFiles(combined).catch(
           () => undefined
         );
         this.syncForegroundService(true);
@@ -617,6 +626,15 @@ class FileTransferServiceImpl {
   }
 
   private async handleEnvelope(envelope: PulseEnvelope<unknown>): Promise<void> {
+    if (
+      envelope.payload &&
+      typeof envelope.payload === "object" &&
+      "groupId" in envelope.payload &&
+      typeof (envelope.payload as { groupId?: unknown }).groupId === "string"
+    ) {
+      return;
+    }
+
     const profile = useAppStore.getState().profile;
     if (!profile) return;
 
@@ -680,6 +698,22 @@ class FileTransferServiceImpl {
           await useTransferStore.getState().refreshTransfers();
           await useChatStore.getState().loadMessagesForPeer(envelope.senderId);
           await useChatStore.getState().refreshConversations();
+          if (useChatStore.getState().activePeerId !== envelope.senderId) {
+            const peer = useConnectionStore
+              .getState()
+              .trustedPeers.find((p) => p.id === envelope.senderId);
+            const preview = isAudioFile(data.mimeType, data.fileName)
+              ? "Sent a voice note"
+              : isImageFile(data.mimeType, data.fileName)
+                ? "Sent a photo"
+                : `Sent ${data.fileName}`;
+            useNotificationStore.getState().notify({
+              title: peer?.displayName ?? "New file",
+              body: preview,
+              avatarEmoji: peer?.avatarValue ?? "🦊",
+              route: `/chat/${envelope.senderId}`,
+            });
+          }
         }
         return;
       }

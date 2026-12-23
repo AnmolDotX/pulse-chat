@@ -1,14 +1,14 @@
 ---
-import BaseLayout from "../layouts/BaseLayout.astro";
-import Navbar from "../components/sections/Navbar.astro";
-import Hero from "../components/sections/Hero.astro";
-import MarqueeStrip from "../components/sections/MarqueeStrip.astro";
-import OfflineDemo from "../components/sections/OfflineDemo.astro";
-import FeaturesBento from "../components/sections/FeaturesBento.astro";
-import HowItWorksDark from "../components/sections/HowItWorksDark.astro";
-import FreeForever from "../components/sections/FreeForever.astro";
 import FaqSection from "../components/sections/FaqSection.astro";
+import FeaturesBento from "../components/sections/FeaturesBento.astro";
 import Footer from "../components/sections/Footer.astro";
+import FreeForever from "../components/sections/FreeForever.astro";
+import Hero from "../components/sections/Hero.astro";
+import HowItWorksDark from "../components/sections/HowItWorksDark.astro";
+import MarqueeStrip from "../components/sections/MarqueeStrip.astro";
+import Navbar from "../components/sections/Navbar.astro";
+import OfflineDemo from "../components/sections/OfflineDemo.astro";
+import BaseLayout from "../layouts/BaseLayout.astro";
 ---
 
 <BaseLayout>
@@ -28,16 +28,17 @@ import Footer from "../components/sections/Footer.astro";
 
   <script>
     const reducedMotion = window.matchMedia(
-      "(prefers-reduced-motion: reduce)"
+      "(prefers-reduced-motion: reduce)",
     ).matches;
     const finePointer = window.matchMedia(
-      "(hover: hover) and (pointer: fine)"
+      "(hover: hover) and (pointer: fine)",
     ).matches;
     const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 
     // 1. Hero entrance & scroll reveal
     if (!reducedMotion && "animate" in Element.prototype) {
-      const heroItems = document.querySelectorAll<HTMLElement>("[data-hero-item]");
+      const heroItems =
+        document.querySelectorAll<HTMLElement>("[data-hero-item]");
       heroItems.forEach((el, index) => {
         el.animate(
           [
@@ -49,16 +50,16 @@ import Footer from "../components/sections/Footer.astro";
             delay: 40 + index * 65,
             easing: EASE,
             fill: "backwards",
-          }
+          },
         );
       });
 
       const revealItems = Array.from(
-        document.querySelectorAll<HTMLElement>("[data-reveal]")
+        document.querySelectorAll<HTMLElement>("[data-reveal]"),
       );
       if ("IntersectionObserver" in window && revealItems.length > 0) {
         const belowFold = revealItems.filter(
-          (el) => el.getBoundingClientRect().top > window.innerHeight * 0.96
+          (el) => el.getBoundingClientRect().top > window.innerHeight * 0.96,
         );
         if (belowFold.length > 0) {
           const observer = new IntersectionObserver(
@@ -72,11 +73,11 @@ import Footer from "../components/sections/Footer.astro";
                     { opacity: 0.4, transform: "translateY(16px)" },
                     { opacity: 1, transform: "translateY(0)" },
                   ],
-                  { duration: 520, easing: EASE }
+                  { duration: 520, easing: EASE },
                 );
               }
             },
-            { threshold: 0.06 }
+            { threshold: 0.06 },
           );
           for (const el of belowFold) observer.observe(el);
         }
@@ -88,7 +89,7 @@ import Footer from "../components/sections/Footer.astro";
     const navLinksWrap = document.querySelector<HTMLElement>(".nav-links");
     const navIndicator = document.querySelector<HTMLElement>(".nav-indicator");
     const navLinks = Array.from(
-      document.querySelectorAll<HTMLAnchorElement>("[data-nav-link]")
+      document.querySelectorAll<HTMLAnchorElement>("[data-nav-link]"),
     );
 
     const updateNavScrolled = () => {
@@ -115,7 +116,9 @@ import Footer from "../components/sections/Footer.astro";
       link.addEventListener("mouseenter", () => placeIndicator(link));
       link.addEventListener("focus", () => placeIndicator(link));
     });
-    navLinksWrap?.addEventListener("mouseleave", () => placeIndicator(activeNavLink));
+    navLinksWrap?.addEventListener("mouseleave", () =>
+      placeIndicator(activeNavLink),
+    );
 
     if ("IntersectionObserver" in window && navLinks.length > 0) {
       const sectionMap = new Map<Element, HTMLAnchorElement>();
@@ -138,15 +141,21 @@ import Footer from "../components/sections/Footer.astro";
             placeIndicator(link);
           }
         },
-        { rootMargin: "-30% 0px -55% 0px" }
+        { rootMargin: "-30% 0px -55% 0px" },
       );
       sectionMap.forEach((_, sec) => spy.observe(sec));
     }
 
     // Mobile nav toggle
-    const mobileToggle = document.querySelector<HTMLButtonElement>("[data-mobile-toggle]");
-    const mobileSheet = document.querySelector<HTMLElement>("[data-mobile-sheet]");
-    const mobileBackdrop = document.querySelector<HTMLElement>("[data-mobile-backdrop]");
+    const mobileToggle = document.querySelector<HTMLButtonElement>(
+      "[data-mobile-toggle]",
+    );
+    const mobileSheet = document.querySelector<HTMLElement>(
+      "[data-mobile-sheet]",
+    );
+    const mobileBackdrop = document.querySelector<HTMLElement>(
+      "[data-mobile-backdrop]",
+    );
 
     const setMobileMenu = (open: boolean) => {
       if (!mobileToggle || !mobileSheet || !mobileBackdrop) return;
@@ -166,7 +175,9 @@ import Footer from "../components/sections/Footer.astro";
     });
 
     // 3. NotifyButton popovers (all instances)
-    const notifyWraps = Array.from(document.querySelectorAll<HTMLElement>("[data-notify]"));
+    const notifyWraps = Array.from(
+      document.querySelectorAll<HTMLElement>("[data-notify]"),
+    );
     const closeAllPopovers = () => {
       notifyWraps.forEach((wrap) => {
         const btn = wrap.querySelector<HTMLButtonElement>(".notify-trigger");
@@ -222,19 +233,30 @@ import Footer from "../components/sections/Footer.astro";
     });
 
     // 4. Hero 3-segment switcher
-    const heroTabsWrap = document.querySelector<HTMLElement>("[data-hero-tabs]");
-    const heroVisual = document.querySelector<HTMLElement>("[data-hero-visual]");
+    const heroTabsWrap =
+      document.querySelector<HTMLElement>("[data-hero-tabs]");
+    const heroVisual =
+      document.querySelector<HTMLElement>("[data-hero-visual]");
     const segThumb = document.querySelector<HTMLElement>("[data-seg-thumb]");
     const heroTabs = Array.from(
-      document.querySelectorAll<HTMLButtonElement>("[data-hero-tab]")
+      document.querySelectorAll<HTMLButtonElement>("[data-hero-tab]"),
     );
     const pillTr = document.querySelector<HTMLElement>("[data-pill-tr]");
     const pillMl = document.querySelector<HTMLElement>("[data-pill-ml]");
-    const pillBottom = document.querySelector<HTMLElement>("[data-pill-bottom]");
+    const pillBottom =
+      document.querySelector<HTMLElement>("[data-pill-bottom]");
 
     const PILL_COPY = [
-      { tr: "Voice note · 0:04", ml: "Anmol is nearby", bottom: "trip_photo.jpg · 4.2 MB/s" },
-      { tr: "Delivered · Direct", ml: "No server used", bottom: "Read · Just now" },
+      {
+        tr: "No server used",
+        ml: "Anmol is nearby",
+        bottom: "trip_photo.jpg · 4.2 MB/s",
+      },
+      {
+        tr: "Delivered · Direct",
+        ml: "Voice note · 0:04",
+        bottom: "Read · Just now",
+      },
     ];
 
     let heroIdx = 0;
@@ -283,7 +305,9 @@ import Footer from "../components/sections/Footer.astro";
 
     if (heroTabs.length > 0) {
       requestAnimationFrame(() => positionSegThumb(0));
-      window.addEventListener("resize", () => positionSegThumb(heroIdx), { passive: true });
+      window.addEventListener("resize", () => positionSegThumb(heroIdx), {
+        passive: true,
+      });
 
       heroTabs.forEach((btn, i) => {
         btn.addEventListener("click", () => setHeroMode(i, true));
@@ -311,7 +335,9 @@ import Footer from "../components/sections/Footer.astro";
     }
 
     // 5. Bento voice-note waveform auto-sweep + pointer scrub
-    const scrubber = document.querySelector<HTMLElement>("[data-voice-scrubber]");
+    const scrubber = document.querySelector<HTMLElement>(
+      "[data-voice-scrubber]",
+    );
     const scrubTime = document.querySelector<HTMLElement>("[data-voice-time]");
     if (scrubber) {
       let hovering = false;
@@ -353,7 +379,7 @@ import Footer from "../components/sections/Footer.astro";
     // 6. Specular cursor glow + subtle magnetic lift (pointer devices only)
     if (finePointer && !reducedMotion) {
       const glowCards = document.querySelectorAll<HTMLElement>(
-        ".bento-tile, .process-card"
+        ".bento-tile, .process-card",
       );
       glowCards.forEach((card) => {
         let rafId = 0;
@@ -368,7 +394,7 @@ import Footer from "../components/sections/Footer.astro";
       });
 
       const magButtons = document.querySelectorAll<HTMLElement>(
-        ".btn-primary, .btn-white"
+        ".btn-primary, .btn-white",
       );
       magButtons.forEach((btn) => {
         btn.addEventListener("pointermove", (e) => {
@@ -386,7 +412,9 @@ import Footer from "../components/sections/Footer.astro";
     // 7. HowItWorksDark: one-shot hub ping + offscreen animation pause
     const darkBand = document.querySelector<HTMLElement>(".dark-band");
     const processHub = document.querySelector<HTMLElement>(".process-hub");
-    const processCards = document.querySelectorAll<HTMLElement>("[data-process-card]");
+    const processCards = document.querySelectorAll<HTMLElement>(
+      "[data-process-card]",
+    );
 
     if (processHub && !reducedMotion) {
       const triggerPing = () => {
@@ -407,10 +435,12 @@ import Footer from "../components/sections/Footer.astro";
       const bandObs = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
-            darkBand.dataset.offscreen = entry.isIntersecting ? "false" : "true";
+            darkBand.dataset.offscreen = entry.isIntersecting
+              ? "false"
+              : "true";
           }
         },
-        { threshold: 0.02 }
+        { threshold: 0.02 },
       );
       bandObs.observe(darkBand);
     }
@@ -431,7 +461,7 @@ import Footer from "../components/sections/Footer.astro";
             });
           }
         },
-        { threshold: 0.5 }
+        { threshold: 0.5 },
       );
       odoObs.observe(odo);
     }

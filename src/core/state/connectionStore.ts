@@ -19,12 +19,14 @@ export interface ActiveSession {
   handshakeComplete: boolean;
   keyMismatchWarning: boolean;
   connectedAt: number;
+  supportedFeatures: string[];
 }
 
 interface ConnectionStoreState {
   trustedPeers: PeerUser[];
   pendingIncoming: Record<string, IncomingConnectionRequest>;
   outgoingRequestEndpointId: string | null;
+  outgoingRequestEndpointIds: Record<string, true>;
   activeSessions: Record<string, ActiveSession>;
   endpointToUserId: Record<string, string>;
   userIdToEndpoint: Record<string, string>;
@@ -33,6 +35,8 @@ interface ConnectionStoreState {
   addPendingIncoming: (request: IncomingConnectionRequest) => void;
   removePendingIncoming: (endpointId: string) => void;
   setOutgoingRequestEndpointId: (endpointId: string | null) => void;
+  addOutgoingRequest: (endpointId: string) => void;
+  removeOutgoingRequest: (endpointId: string) => void;
   upsertActiveSession: (session: ActiveSession) => void;
   removeActiveSession: (endpointId: string) => void;
   resetConnections: () => void;
@@ -42,6 +46,7 @@ export const useConnectionStore = create<ConnectionStoreState>((set) => ({
   trustedPeers: [],
   pendingIncoming: {},
   outgoingRequestEndpointId: null,
+  outgoingRequestEndpointIds: {},
   activeSessions: {},
   endpointToUserId: {},
   userIdToEndpoint: {},
@@ -65,7 +70,49 @@ export const useConnectionStore = create<ConnectionStoreState>((set) => ({
     }),
 
   setOutgoingRequestEndpointId: (outgoingRequestEndpointId) =>
-    set({ outgoingRequestEndpointId }),
+    set((state) => {
+      if (outgoingRequestEndpointId) {
+        return {
+          outgoingRequestEndpointId,
+          outgoingRequestEndpointIds: {
+            ...state.outgoingRequestEndpointIds,
+            [outgoingRequestEndpointId]: true,
+          },
+        };
+      }
+      return {
+        outgoingRequestEndpointId: null,
+        outgoingRequestEndpointIds: {},
+      };
+    }),
+
+  addOutgoingRequest: (endpointId) =>
+    set((state) => ({
+      outgoingRequestEndpointId: endpointId,
+      outgoingRequestEndpointIds: {
+        ...state.outgoingRequestEndpointIds,
+        [endpointId]: true,
+      },
+    })),
+
+  removeOutgoingRequest: (endpointId) =>
+    set((state) => {
+      if (!state.outgoingRequestEndpointIds[endpointId]) {
+        return state.outgoingRequestEndpointId === endpointId
+          ? { outgoingRequestEndpointId: null }
+          : state;
+      }
+      const next = { ...state.outgoingRequestEndpointIds };
+      delete next[endpointId];
+      const remaining = Object.keys(next);
+      return {
+        outgoingRequestEndpointIds: next,
+        outgoingRequestEndpointId:
+          state.outgoingRequestEndpointId === endpointId
+            ? remaining[remaining.length - 1] ?? null
+            : state.outgoingRequestEndpointId,
+      };
+    }),
 
   upsertActiveSession: (session) =>
     set((state) => {
@@ -113,6 +160,7 @@ export const useConnectionStore = create<ConnectionStoreState>((set) => ({
     set({
       pendingIncoming: {},
       outgoingRequestEndpointId: null,
+      outgoingRequestEndpointIds: {},
       activeSessions: {},
       endpointToUserId: {},
       userIdToEndpoint: {},

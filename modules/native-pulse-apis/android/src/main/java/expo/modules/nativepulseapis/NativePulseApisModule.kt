@@ -126,6 +126,14 @@ class NativePulseApisModule : Module() {
             return@AsyncFunction identityManager.signData(data)
         }
 
+        AsyncFunction("verifySignature") { publicKeyBase64: String, data: String, signatureBase64: String ->
+            return@AsyncFunction identityManager.verifySignature(
+                publicKeyBase64,
+                data,
+                signatureBase64
+            )
+        }
+
         AsyncFunction("initialize") { serviceId: String ->
             return@AsyncFunction getOrCreateManager().initialize(serviceId)
         }

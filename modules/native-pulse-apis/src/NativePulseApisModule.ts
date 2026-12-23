@@ -21,6 +21,11 @@ declare class NativePulseApisModule extends NativeModule<NativePulseApisModuleEv
   ensureIdentityKeyPair(): Promise<string>;
   hasIdentityKeyPair(): Promise<boolean>;
   signData(data: string): Promise<string>;
+  verifySignature(
+    publicKeyBase64: string,
+    data: string,
+    signatureBase64: string
+  ): Promise<boolean>;
 
   initialize(serviceId: string): Promise<boolean>;
   startAdvertising(endpointName: string): Promise<void>;

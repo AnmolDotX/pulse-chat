@@ -809,7 +809,7 @@ button {
   color: var(--ink);
 }
 
-/* Compact floating hero pills (bottom-center always visible; 2 emerge from behind on hover) */
+/* Compact floating hero pills (all positioned above the phone with subtle hover lift) */
 .float-card {
   position: absolute;
   display: inline-flex;
@@ -825,10 +825,8 @@ button {
   box-shadow: 0 14px 32px -10px rgba(17, 18, 20, 0.2),
     0 2px 6px rgba(17, 18, 20, 0.06),
     inset 0 0 0 1px rgba(17, 18, 20, 0.04);
-  transition: left 0.48s cubic-bezier(0.34, 1.45, 0.64, 1),
-    right 0.48s cubic-bezier(0.34, 1.45, 0.64, 1),
-    transform 0.48s cubic-bezier(0.34, 1.45, 0.64, 1),
-    opacity 0.32s ease;
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.25s ease;
 }
 
 .float-card--bottom {
@@ -839,37 +837,40 @@ button {
 }
 
 .float-card--reveal-tr {
-  z-index: 1;
+  z-index: 5;
   top: 86px;
-  right: 50%;
-  transform: translateX(50%) scale(0.86);
-  opacity: 0;
-  pointer-events: none;
+  right: -24px;
+  transform: rotate(2deg);
+  opacity: 1;
 }
 
 .float-card--reveal-ml {
-  z-index: 1;
+  z-index: 5;
   top: 232px;
-  left: 50%;
-  transform: translateX(-50%) scale(0.86);
-  opacity: 0;
-  pointer-events: none;
-}
-
-.hero-visual:hover .float-card--reveal-tr {
-  right: -24px;
-  transform: translateX(0) rotate(2deg) scale(1);
-  opacity: 1;
-}
-
-.hero-visual:hover .float-card--reveal-ml {
   left: -28px;
-  transform: translateX(0) rotate(-2deg) scale(1);
+  transform: rotate(-2deg);
   opacity: 1;
 }
 
-.hero-visual:hover .float-card--bottom {
-  transform: translateX(-50%) translateY(-2px);
+.float-card--reveal-tr:hover {
+  transform: translateY(-3px) rotate(2deg);
+  box-shadow: 0 18px 36px -10px rgba(17, 18, 20, 0.24),
+    0 4px 10px rgba(17, 18, 20, 0.08),
+    inset 0 0 0 1px rgba(17, 18, 20, 0.05);
+}
+
+.float-card--reveal-ml:hover {
+  transform: translateY(-3px) rotate(-2deg);
+  box-shadow: 0 18px 36px -10px rgba(17, 18, 20, 0.24),
+    0 4px 10px rgba(17, 18, 20, 0.08),
+    inset 0 0 0 1px rgba(17, 18, 20, 0.05);
+}
+
+.float-card--bottom:hover {
+  transform: translateX(-50%) translateY(-3px);
+  box-shadow: 0 18px 36px -10px rgba(17, 18, 20, 0.24),
+    0 4px 10px rgba(17, 18, 20, 0.08),
+    inset 0 0 0 1px rgba(17, 18, 20, 0.05);
 }
 
 .float-icon {

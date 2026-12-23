@@ -20,6 +20,8 @@ import {
 } from "@/core/networking/protocol/messages";
 import { useAppStore } from "@/core/state/appStore";
 import { useChatStore } from "@/core/state/chatStore";
+import { useConnectionStore } from "@/core/state/connectionStore";
+import { useNotificationStore } from "@/core/state/notificationStore";
 
 const SYNC_BATCH_MAX_BYTES = MAX_CONTROL_PAYLOAD_BYTES - 2048;
 
@@ -194,16 +196,17 @@ class SyncCoordinatorImpl {
           peerId
         );
 
-        await MessageRepository.insertIncomingMessageIdempotent({
-          id: payload.messageId,
-          conversationId,
-          senderId: peerId,
-          recipientId: selfId,
-          content: payload.content,
-          messageType: payload.messageType,
-          senderSequence: payload.sequence,
-          createdAt: envelope.timestamp,
-        });
+        const { inserted } =
+          await MessageRepository.insertIncomingMessageIdempotent({
+            id: payload.messageId,
+            conversationId,
+            senderId: peerId,
+            recipientId: selfId,
+            content: payload.content,
+            messageType: payload.messageType,
+            senderSequence: payload.sequence,
+            createdAt: envelope.timestamp,
+          });
 
         // Always ACK after persistence commit (even on duplicates so lost ACKs self-heal).
         await this.sendMessageAck(peerId, conversationId, payload.messageId);
@@ -214,6 +217,17 @@ class SyncCoordinatorImpl {
         }
 
         await this.refreshUiForPeer(peerId);
+        if (inserted && useChatStore.getState().activePeerId !== peerId) {
+          const peer = useConnectionStore
+            .getState()
+            .trustedPeers.find((p) => p.id === peerId);
+          useNotificationStore.getState().notify({
+            title: peer?.displayName ?? "New message",
+            body: payload.content || "New message",
+            avatarEmoji: peer?.avatarValue ?? "🦊",
+            route: `/chat/${peerId}`,
+          });
+        }
         break;
       }
 

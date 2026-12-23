@@ -4,6 +4,7 @@ import { Ionicons } from "@expo/vector-icons";
 import type { Tabs } from "expo-router";
 import { useAppStore } from "@/core/state/appStore";
 import { useChatStore } from "@/core/state/chatStore";
+import { useGroupStore } from "@/core/state/groupStore";
 import { useTheme } from "@/theme/useTheme";
 
 type TabBarProps = Parameters<
@@ -21,6 +22,8 @@ export function FloatingTabBar({
   const { colors, isDark } = useTheme();
   const avatarValue = useAppStore((s) => s.profile?.avatarValue ?? "🦊");
   const unreadTotal = useChatStore((s) => s.unreadTotal);
+  const unreadGroupTotal = useGroupStore((s) => s.unreadGroupTotal);
+  const combinedUnread = unreadTotal + unreadGroupTotal;
 
   const activeRouteName = state.routes[state.index]?.name ?? "index";
   const isOnRadar = activeRouteName === "index";
@@ -105,14 +108,14 @@ export function FloatingTabBar({
                       isFocused ? "#FFFFFF" : "rgba(255, 255, 255, 0.68)"
                     }
                   />
-                  {unreadTotal > 0 ? (
+                  {combinedUnread > 0 ? (
                     <View
                       style={[styles.badge, { backgroundColor: "#FFFFFF" }]}
                     >
                       <Text
                         style={[styles.badgeText, { color: "#111214" }]}
                       >
-                        {unreadTotal > 99 ? "99+" : unreadTotal}
+                        {combinedUnread > 99 ? "99+" : combinedUnread}
                       </Text>
                     </View>
                   ) : null}
