@@ -1,5 +1,5 @@
 ---
-import { AirplaneDemo } from "../react/AirplaneDemo";
+const MINI_BARS = [30, 58, 82, 46, 92, 68, 40, 76, 54, 88, 38, 62];
 ---
 
 <section id="demo" class="section-pad section-pad--demo">
@@ -13,12 +13,321 @@ import { AirplaneDemo } from "../react/AirplaneDemo";
         Try it. Turn the internet <span class="serif-accent">off.</span>
       </h2>
       <p class="section-subtitle">
-        Flip both phones into airplane mode and send a message directly.
+        Flip both phones into airplane mode with Bluetooth &amp; Wi-Fi radios on — no SIM, router, or server.
       </p>
     </div>
 
     <div data-reveal>
-      <AirplaneDemo client:visible />
+      <div
+        class="airplane-demo"
+        data-airplane-demo
+        data-offline="true"
+        data-phase="idle"
+      >
+        <div class="airplane-stage">
+          <!-- Cloud server node (fades cleanly when both phones are in Airplane mode) -->
+          <div class="cloud-layer" aria-hidden="true">
+            <div class="cloud-node">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
+              </svg>
+              <span>Cloud server</span>
+            </div>
+          </div>
+
+          <!-- SVG connection paths -->
+          <svg
+            class="demo-paths"
+            viewBox="0 0 640 220"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <path class="demo-path-cloud" d="M 155 128 Q 210 46 320 42" />
+            <path class="demo-path-cloud" d="M 485 128 Q 430 46 320 42" />
+            <path class="demo-path-direct" d="M 205 144 L 435 144" />
+          </svg>
+
+          <!-- Subtle label centered on direct beam when both phones are in Airplane mode -->
+          <span class="demo-direct-label" aria-hidden="true">
+            Direct · No internet
+          </span>
+
+          <!-- Moving packet pill -->
+          <div class="demo-packet demo-packet--idle" data-demo-packet aria-hidden="true">
+            <span data-packet-text>Hey!</span>
+            <span class="packet-wave" data-packet-voice hidden>
+              <i></i>
+              <i></i>
+              <i></i>
+              <i></i>
+            </span>
+          </div>
+
+          <!-- Phone A -->
+          <div class="mini-phone">
+            <div class="mini-phone-bar">
+              <span>9:41</span>
+              <span class="mini-status-glyph" aria-hidden="true">
+                <span data-glyph-air="A" style="display:inline-flex;align-items:center;gap:5px;">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z" />
+                  </svg>
+                  <svg class="mini-status-bt" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="m7 7 10 10-5 5V2l5 5L7 17" />
+                  </svg>
+                </span>
+                <svg data-glyph-wifi="A" hidden width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M5 12.55a11 11 0 0 1 14.08 0" />
+                  <path d="M1.42 9a16 16 0 0 1 21.16 0" />
+                  <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+                  <line x1="12" y1="20" x2="12.01" y2="20" />
+                </svg>
+              </span>
+            </div>
+            <div class="mini-phone-screen">
+              <div class="mini-peer-label">Phone A · You</div>
+              <div class="mini-bubble mini-bubble--out">
+                <span data-bubble-text>Meet at gate 4?</span>
+                <span class="mini-voice-row" data-bubble-voice hidden>
+                  <span class="mini-play-dot"></span>
+                  <span class="mini-bars">
+                    {MINI_BARS.map((h) => (
+                      <i style={`height:${h}%`} />
+                    ))}
+                  </span>
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked="true"
+                aria-label="Phone A Airplane mode"
+                class="mini-switch"
+                data-toggle-phone="A"
+              >
+                <span>Airplane</span>
+                <span class="switch-track" data-on="true" data-track="A">
+                  <span class="switch-thumb"></span>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Phone B -->
+          <div class="mini-phone">
+            <div class="mini-phone-bar">
+              <span>9:41</span>
+              <span class="mini-status-glyph" aria-hidden="true">
+                <span data-glyph-air="B" style="display:inline-flex;align-items:center;gap:5px;">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z" />
+                  </svg>
+                  <svg class="mini-status-bt" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="m7 7 10 10-5 5V2l5 5L7 17" />
+                  </svg>
+                </span>
+                <svg data-glyph-wifi="B" hidden width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M5 12.55a11 11 0 0 1 14.08 0" />
+                  <path d="M1.42 9a16 16 0 0 1 21.16 0" />
+                  <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+                  <line x1="12" y1="20" x2="12.01" y2="20" />
+                </svg>
+              </span>
+            </div>
+            <div class="mini-phone-screen">
+              <div class="mini-peer-label">Phone B · Friend</div>
+              <div class="mini-bubble mini-bubble--in" data-bubble-in>
+                <span data-bubble-text>Meet at gate 4?</span>
+                <span class="mini-voice-row" data-bubble-voice hidden>
+                  <span class="mini-play-dot"></span>
+                  <span class="mini-bars">
+                    {MINI_BARS.map((h) => (
+                      <i style={`height:${h}%`} />
+                    ))}
+                  </span>
+                </span>
+                <span class="mini-ticks" data-demo-ticks aria-hidden="true">✓✓</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked="true"
+                aria-label="Phone B Airplane mode"
+                class="mini-switch"
+                data-toggle-phone="B"
+              >
+                <span>Airplane</span>
+                <span class="switch-track" data-on="true" data-track="B">
+                  <span class="switch-thumb"></span>
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Controls & live caption -->
+        <div class="demo-footer">
+          <div class="demo-actions">
+            <button type="button" class="btn btn-sm btn-primary" data-send-demo="text">
+              Send a message
+            </button>
+            <button type="button" class="btn btn-sm btn-white" data-send-demo="voice">
+              Send a voice note
+            </button>
+          </div>
+          <p class="demo-caption" aria-live="polite">
+            <span data-demo-caption>Direct via Bluetooth &amp; Wi-Fi — no SIM, router, or server.</span>
+            <span class="demo-count"> · <span data-demo-count>1</span> delivered</span>
+          </p>
+        </div>
+      </div>
     </div>
   </div>
 </section>
+
+<script>
+  const root = document.querySelector<HTMLElement>("[data-airplane-demo]");
+  if (root) {
+    let airA = true;
+    let airB = true;
+    let phase = "idle";
+    let receivedCount = 1;
+    let timers: number[] = [];
+
+    const packet = root.querySelector<HTMLElement>("[data-demo-packet]");
+    const packetText = root.querySelector<HTMLElement>("[data-packet-text]");
+    const packetVoice = root.querySelector<HTMLElement>("[data-packet-voice]");
+    const bubbleIn = root.querySelector<HTMLElement>("[data-bubble-in]");
+    const bubbleTexts = root.querySelectorAll<HTMLElement>("[data-bubble-text]");
+    const bubbleVoices = root.querySelectorAll<HTMLElement>("[data-bubble-voice]");
+    const ticks = root.querySelector<HTMLElement>("[data-demo-ticks]");
+    const captionEl = root.querySelector<HTMLElement>("[data-demo-caption]");
+    const countEl = root.querySelector<HTMLElement>("[data-demo-count]");
+    const sendButtons = root.querySelectorAll<HTMLButtonElement>("[data-send-demo]");
+    const toggleA = root.querySelector<HTMLButtonElement>('[data-toggle-phone="A"]');
+    const toggleB = root.querySelector<HTMLButtonElement>('[data-toggle-phone="B"]');
+
+    const clearTimers = () => {
+      for (const id of timers) window.clearTimeout(id);
+      timers = [];
+    };
+
+    const schedule = (fn: () => void, ms: number) => {
+      timers.push(window.setTimeout(fn, ms));
+    };
+
+    const renderState = () => {
+      const bothOffline = airA && airB;
+      const bothOnline = !airA && !airB;
+      const busy = phase !== "idle" && phase !== "delivered";
+
+      root.dataset.offline = bothOffline ? "true" : "false";
+      root.dataset.phase = phase;
+
+      if (packet) {
+        packet.className = `demo-packet demo-packet--${phase}`;
+      }
+      if (bubbleIn) {
+        bubbleIn.classList.toggle("is-arrived", phase === "delivered");
+      }
+      if (ticks) {
+        ticks.textContent = bothOffline ? "✓✓" : "✓";
+      }
+      if (captionEl) {
+        captionEl.textContent = bothOffline
+          ? phase === "direct"
+            ? "Sending straight from phone to phone…"
+            : "Direct via Bluetooth & Wi-Fi — no SIM, router, or server."
+          : bothOnline
+            ? "Ordinary chat apps bounce every message through a cloud server."
+            : "Turn on Airplane mode on both phones to test direct offline delivery.";
+      }
+      if (countEl) {
+        countEl.textContent = String(receivedCount);
+      }
+
+      sendButtons.forEach((btn) => {
+        btn.disabled = busy;
+      });
+
+      (["A", "B"] as const).forEach((which) => {
+        const isAir = which === "A" ? airA : airB;
+        const toggleBtn = which === "A" ? toggleA : toggleB;
+        const track = root.querySelector<HTMLElement>(`[data-track="${which}"]`);
+        const glyphAir = root.querySelector<HTMLElement>(`[data-glyph-air="${which}"]`);
+        const glyphWifi = root.querySelector<SVGElement>(`[data-glyph-wifi="${which}"]`);
+        if (toggleBtn) toggleBtn.setAttribute("aria-checked", isAir ? "true" : "false");
+        if (track) track.dataset.on = isAir ? "true" : "false";
+        if (glyphAir) glyphAir.hidden = !isAir;
+        if (glyphWifi) glyphWifi.hidden = isAir;
+      });
+    };
+
+    const setPhase = (next: string) => {
+      phase = next;
+      renderState();
+    };
+
+    const triggerSend = (mode: "text" | "voice") => {
+      const busy = phase !== "idle" && phase !== "delivered";
+      if (busy) return;
+      clearTimers();
+
+      const isVoice = mode === "voice";
+      if (packetText) packetText.hidden = isVoice;
+      if (packetVoice) packetVoice.hidden = !isVoice;
+      bubbleTexts.forEach((el) => {
+        el.hidden = isVoice;
+      });
+      bubbleVoices.forEach((el) => {
+        el.hidden = !isVoice;
+      });
+
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (reduced) {
+        receivedCount += 1;
+        setPhase("delivered");
+        schedule(() => setPhase("idle"), 1400);
+        return;
+      }
+
+      if (airA && airB) {
+        setPhase("direct");
+        schedule(() => {
+          receivedCount += 1;
+          setPhase("delivered");
+        }, 720);
+        schedule(() => setPhase("idle"), 2400);
+      } else {
+        setPhase("to-cloud");
+        schedule(() => setPhase("at-cloud"), 520);
+        schedule(() => setPhase("from-cloud"), 980);
+        schedule(() => {
+          receivedCount += 1;
+          setPhase("delivered");
+        }, 1500);
+        schedule(() => setPhase("idle"), 2900);
+      }
+    };
+
+    toggleA?.addEventListener("click", () => {
+      clearTimers();
+      airA = !airA;
+      setPhase("idle");
+    });
+
+    toggleB?.addEventListener("click", () => {
+      clearTimers();
+      airB = !airB;
+      setPhase("idle");
+    });
+
+    sendButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        triggerSend(btn.dataset.sendDemo === "voice" ? "voice" : "text");
+      });
+    });
+
+    renderState();
+  }
+</script>

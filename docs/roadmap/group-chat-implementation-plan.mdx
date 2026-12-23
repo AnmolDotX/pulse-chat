@@ -1,0 +1,1117 @@
+---
+title: "Offline Group Chat (Multi-Device Accurate Sync) — Implementation Plan"
+description: Principal architecture, protocol specification, SQLite schema, pairwise vector-clock gossip sync, group media fan-out, failure-mode matrix, monochrome UI spec, and phased build plan for offline group chat in Pulse.
+---
+
+# Offline Group Chat — Implementation Plan
+
+> **Scope:** Stage 6 flagship feature — **Offline Group Chat with Multi-Device Accurate Sync** over Pulse's existing Google Nearby Connections (`Strategy.P2P_CLUSTER`), SQLite (`expo-sqlite`), Android Keystore EC P-256, and monochrome white & obsidian design system.
+>
+> **Core Architectural Thesis:** **Leaderless Opportunistic Fan-Out + Pairwise Vector-Clock Gossip Delta Sync + EC P-256 Origin Authentication.** Zero single point of failure, zero dropped or duplicated messages, deterministic cross-device ordering even under severe clock skew, and automatic transitive convergence across partitioned phones.
+>
+> **Related Docs:** [High-Level Design](../system-design/03-hld.mdx) · [Transport Research](../system-design/01-transport-research.mdx) · [Stage 2 LLD](../system-design/lld/stage-2-radar-handshake-navigation.mdx) · [Stage 3 LLD](../system-design/lld/stage-3-messaging-sync.mdx) · [Stage 4 LLD](../system-design/lld/stage-4-file-sharing.mdx) · [Stage 5 LLD](../system-design/lld/stage-5-reliability-media.mdx) · [Roadmap Checklist](./todo.mdx)
+
+---
+
+## Executive Summary & Non-Negotiables
+
+Pulse Stages 0–5 established a battle-tested 1-to-1 offline stack:
+
+- **Transport:** `NearbyConnectionManager.kt` (`play-services-nearby:19.3.0`, `Strategy.P2P_CLUSTER`, `serviceId = "com.zarasana.pulsechat"`) behind `P2PTransport` and `NetworkingCoordinator.ts`.
+- **Protocol:** Versioned `PulseEnvelope` (`version: 1`, Zod v4 validated, `MAX_CONTROL_PAYLOAD_BYTES = 32768`).
+- **Persistence:** `pulse.db` (`expo-sqlite`, WAL mode, `PRAGMA foreign_keys = ON`, serialized transactions via `DatabaseManager.runInTransaction`).
+- **Identity:** Hardware-backed Android Keystore EC P-256 (`KeystoreIdentityManager.kt`, `secp256r1`, `SHA256withECDSA`) with TOFU peer verification.
+- **Media:** Native 256 KB streaming chunks (`NativeFileStorage.kt`), SHA-256 per-chunk & full-file verification, inline `VoiceNoteBubble`, and `PulseTransferForegroundService.kt` (`dataSync`).
+
+Stage 6 Group Chat extends this foundation without breaking a single 1-to-1 invariant:
+
+| Invariant | Guarantee in Group Chat |
+| --- | --- |
+| **Zero dropped messages** | Every message is persisted to SQLite before transmission; missing deltas converge via pairwise vector-clock gossip on every reconnect. |
+| **Zero duplicates** | Double deduplication via `id TEXT PRIMARY KEY` and `UNIQUE(group_id, sender_id, sender_seq)` with `INSERT OR IGNORE`. |
+| **Deterministic ordering** | Hybrid Lamport Clock (`lamport_ts`) + tie-breaker `(lamport_ts ASC, created_at ASC, id ASC)` — immune to offline device clock skew. |
+| **No zombie members** | Epoch-stamped tombstone CRDT (`LEFT` / `REMOVED`) prevents stale offline devices from resurrecting departed or kicked members. |
+| **No forged relays** | Every group message and membership mutation is signed by the originator's EC P-256 Keystore key (`originSignature`) and verified by recipients even when relayed through a third device. |
+| **No 1-to-1 regression** | Dedicated `group_*` tables, `GroupRepository`, `GroupMessagingService`, `GroupSyncCoordinator`, and `useGroupStore` leave 1-to-1 `SyncCoordinator` and `MessageRepository` untouched. |
+
+---
+
+## 1. Transport & Topology Research (`Strategy.P2P_CLUSTER` Reality Check)
+
+### 1.1 Android Hardware & Nearby Connections Reality
+
+`NearbyConnectionManager.kt` already initializes advertising and discovery with `Strategy.P2P_CLUSTER` (M-to-N topology). In real-world Android deployments across OEMs (Vivo, Motorola, Samsung, Xiaomi, Pixel), `Strategy.P2P_CLUSTER` exhibits strict physical and OS-level constraints that dictate the application architecture:
+
+| Constraint | Empirical Android Reality | Architectural Impact |
+| --- | --- | --- |
+| **Concurrent stable links** | Bluetooth Classic piconets support a theoretical 7 active slaves, but combined with BLE advertising/scanning, audio devices (earbuds/watches), and Play Services multiplexing, **3–6 simultaneous stable Nearby endpoints** is the practical ceiling per phone. | Never require a full `N × (N-1)/2` clique. Any group larger than 4–5 devices will naturally operate as a partial, shifting graph. |
+| **Bandwidth upgrade behavior** | `P2P_CLUSTER` establishes initial links over Bluetooth/BLE (~50–250 KB/s) and opportunistically upgrades individual links to Wi-Fi LAN / Wi-Fi Direct / Wi-Fi Hotspot. However, most Android Wi-Fi chips support only **1 Wi-Fi Direct Group Owner or P2P interface** at a time, so simultaneous multi-peer links frequently drop back to Bluetooth-class throughput. | Text control envelopes (`< 32 KB`) fan out cleanly over BT/BLE in milliseconds, whereas media/files must strictly cap concurrent streams (`1–2` active streams) to prevent radio starvation and `8012 STATUS_ENDPOINT_IO_ERROR` drops. |
+| **Discovery & connect contention** | Simultaneous `requestConnection()` calls to 4+ peers trigger Bluetooth SDP collisions and Play Services `8009 STATUS_OUT_OF_ORDER_API_CALL` / `8012` flaps. | Connection attempts must be staggered (`350–500 ms` spacing) and capped (`MAX_CONCURRENT_AUTO_LINKS = 4`). Note also: `useConnectionStore.outgoingRequestEndpointId` is currently a single `string \| null` and must be upgraded to a map (`Record<string, true>`) so concurrent/queued connection states don't clobber each other. |
+| **Transient disconnects & ephemeral IDs** | Walking 15 meters away, locking the screen past `BACKGROUND_GRACE_MS` (`15_000 ms`), or switching rooms invalidates `endpointId` (`8011 STATUS_ENDPOINT_UNKNOWN`). | Group routing must always key by permanent `userId` (UUID), never by ephemeral `endpointId`, and every `onPeerSessionReady(peerUserId)` must trigger automatic lightweight gossip catch-up. |
+
+### 1.2 Topology Trade-Off Comparison
+
+| Criterion | Option A: Host-Relayed Star | Option B: Full Mesh (All-to-All) | Option C: **Leaderless Opportunistic Fan-Out + Pairwise Gossip Delta Sync (Recommended)** |
+| --- | --- | --- | --- |
+| **How it works** | Creator (host) maintains links to all members and relays every message. | Every member connects directly to every other member simultaneously. | Each device sends directly to **all currently connected group members** (`1-hop` fan-out), and on **every** peer reconnect runs pairwise vector-clock gossip to pull/push missed messages from **any** member (including transitive A → B → C relays). |
+| **Single Point of Failure (SPOF)** | **High.** If the host walks away, locks their phone, or dies, the entire group stalls until complex host-election finishes. | **None.** | **None.** Any surviving subset of phones keeps chatting seamlessly. |
+| **Max reliable group size** | 4–6 devices (hard-capped by host's single radio link ceiling). | 4–5 devices (`N-1` links per phone saturates radios fast). | **Up to 12–16 members** (each phone only needs 1–4 active links at a time; gossip bridges the rest). |
+| **Partition & rejoin accuracy** | Fails if two non-host members meet while host is absent. | Fails if A and C never overlap in time/space. | **100% eventual convergence.** If A talks to B, then A leaves and B walks over to C, B automatically delivers A's messages to C. |
+| **Live latency (all in same room)** | 2 hops (Sender → Host → Receivers). | 1 hop. | **1 hop** to directly connected peers; 2 hops via gossip bridge for non-adjacent peers. |
+| **Battery & radio load** | Concentrated heavily on Host. | Very high across all phones. | **Balanced.** Reuses existing 1-to-1 `P2P_CLUSTER` links; zero background broadcast flooding. |
+| **Implementation complexity** | High once host handoff / split-brain election is added. | Low protocol, terrible real-world reliability. | **Moderate & deterministic** — reuses Pulse's exact `SYNC_REQUEST` / `SYNC_RESPONSE` pattern generalized to a per-member vector clock. |
+
+### 1.3 Verdict & Concrete Group Size Guardrails
+
+**Selected Architecture:** **Option C — Leaderless Opportunistic Fan-Out + Pairwise Vector-Clock Gossip Delta Sync.**
+
+To keep UX crisp, vector clocks compact, and Android radios stable:
+
+| Guardrail | Value | Enforcement & UX Behavior |
+| --- | --- | --- |
+| **Recommended Soft Cap** | **8 members** (including self) | Smooth live fan-out in one room. At 9+ members, `Create Group` / `Add Members` shows a calm neutral info pill: *"Large group — messages sync opportunistically across nearby links."* |
+| **Hard Cap** | **16 active members** | Enforced in UI and `GroupMessagingService` (`MAX_GROUP_MEMBERS = 16`). Guarantees that a full `GROUP_STATE_SYNC` snapshot (16 members × ~220 bytes profile + pubkey ≈ 3.6 KB) and a 16-entry vector clock (~900 bytes) always fit comfortably inside `MAX_CONTROL_PAYLOAD_BYTES` (32 KB) with over 85% headroom. |
+| **Active Auto-Link Budget** | **4 simultaneous group-triggered links** | When a group has more than 4 members in range, a device maintains up to 4 active Nearby sessions (prioritizing peers with unacknowledged outbox items or stale gossip timestamps) and rotates only when a peer disconnects or explicitly connects. |
+| **Connect Stagger Interval** | **400 ms** between queued `requestConnection()` calls | Prevents Bluetooth SDP race storms (`8009` / `8012`) when tapping *"Sync nearby members"*. |
+
+---
+
+## 2. Group Identity, Membership & Lifecycle Events
+
+### 2.1 Group Identity Model
+
+Every group is identified by a globally unique UUID v4 (`groupId`), never a human-readable name:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `groupId` | `string` (UUID v4) | Immutable primary key, generated via `Crypto.randomUUID()` on creation. |
+| `name` | `string` (1–40 chars) | Mutable group display name. |
+| `avatarType` | `"emoji" \| "image"` | Defaults to `"emoji"` for zero-transfer instant rendering. |
+| `avatarValue` | `string \| null` | Curated emoji (e.g., `"🏔️"`, `"✈️"`, `"🏕️"`, `"⚡"`). |
+| `creatorId` | `string` (UUID) | Permanent `user.id` of the founding creator. Immutable. |
+| `invitePolicy` | `"ADMIN_ONLY" \| "OPEN"` | Controls whether only `CREATOR`/`ADMIN` or any `ACTIVE` member can add peers. |
+| `metaLamportTs` | `number` | Lamport timestamp of the latest accepted `GROUP_META_UPDATE` (Last-Write-Wins with deterministic `(metaLamportTs, updatedBy)` tie-breaker). |
+| `membershipEpoch` | `number` | Monotonic local summary counter incremented whenever any membership mutation is applied (used as a fast equality check during `HELLO_ACK` / `GROUP_SYNC_REQUEST`). |
+| `lamportClock` | `number` | Persisted local Lamport counter for this group, guaranteeing monotonic logical timestamps across app restarts. |
+
+### 2.2 Complete Membership & Lifecycle Event Catalog
+
+All membership mutations are represented as immutable, signed **Group Events** (`group_events` table) that converge identically across every device via gossip:
+
+| Event Type | Sender | Payload Summary | State Transition & Side Effects |
+| --- | --- | --- | --- |
+| `GROUP_INVITE` | Inviter (`CREATOR`/`ADMIN`, or any `ACTIVE` member if `OPEN`) | Full group metadata, current member roster (with public keys & epochs), `inviteEvent` signed by inviter | Receiver persists group as `local_status = 'INVITED'`, adds card to **Alerts** modal, increments Alerts badge. |
+| `GROUP_INVITE_ACCEPT` | Invitee | `groupId`, `eventId`, `memberEpoch`, `lamportTs`, invitee profile + `publicKey`, `originSignature` | Transitions invitee's `group_members.state` from `INVITED` → `ACTIVE`, flips `groups.local_status` → `'ACTIVE'`, fans out to connected members, triggers immediate `GROUP_SYNC_REQUEST`. |
+| `GROUP_INVITE_DECLINE` | Invitee | `groupId`, `eventId`, `memberEpoch`, `lamportTs`, `originSignature` | Transitions invitee's `group_members.state` from `INVITED` → `DECLINED` (tombstone), removes invite card locally, notifies inviter/connected members. |
+| `GROUP_STATE_SYNC` | Any `ACTIVE` member | Paginated group metadata + full member rows (including tombstones `LEFT`/`REMOVED`/`DECLINED`) + latest signed `group_events` | Merges membership CRDT state idempotently on reconnect or when `membershipEpoch` differs. |
+| `GROUP_MEMBER_ADD` | Authorized inviter | `groupId`, `eventId`, `targetUserId`, `targetProfile` (name, avatar, `publicKey`), `targetRole`, `memberEpoch` (`prev + 1`), `lamportTs`, `originSignature` | Inserts/updates target in `group_members` as `INVITED` (with new `memberEpoch`), queues `GROUP_INVITE` for target, appends system message (`"Anmol invited Priya"`). |
+| `GROUP_MEMBER_LEAVE` | Departing member (self) | `groupId`, `eventId`, `userId` (`=== actorId`), `memberEpoch` (`prev + 1`), `lamportTs`, `originSignature` | Transitions self to `LEFT` tombstone; device stops sending messages to this group, sets `groups.local_status = 'LEFT'` (read-only archive locally), fans out signed leave event so peers never resurrect them. |
+| `GROUP_MEMBER_REMOVE` | `CREATOR` or `ADMIN` | `groupId`, `eventId`, `targetUserId`, `memberEpoch` (`prev + 1`), `lamportTs`, `originSignature` | Transitions target to `REMOVED` tombstone; all honest peers immediately stop delivering future messages or gossip deltas to `targetUserId` and stop accepting new messages from `targetUserId` after the removal epoch. |
+| `GROUP_META_UPDATE` | `CREATOR` or `ADMIN` | `groupId`, `eventId`, `name`, `avatarType`, `avatarValue`, `invitePolicy`, `lamportTs`, `originSignature` | Applied if `(lamportTs, actorId) > (group.metaLamportTs, group.metaUpdatedBy)` (LWW-Element register). Appends system message (`"Anmol renamed group to Kheerganga Trek"`). |
+
+### 2.3 Member Lifecycle State Machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> INVITED : GROUP_MEMBER_ADD (epoch = 1)
+    INVITED --> ACTIVE : GROUP_INVITE_ACCEPT (epoch = 2)
+    INVITED --> DECLINED : GROUP_INVITE_DECLINE (epoch = 2, tombstone)
+    INVITED --> REMOVED : GROUP_MEMBER_REMOVE (epoch = 2, tombstone)
+    ACTIVE --> LEFT : GROUP_MEMBER_LEAVE (epoch = k+1, tombstone)
+    ACTIVE --> REMOVED : GROUP_MEMBER_REMOVE (epoch = k+1, tombstone)
+    DECLINED --> INVITED : Authorized re-invite (epoch = k+1)
+    LEFT --> INVITED : Authorized re-invite (epoch = k+1)
+    REMOVED --> INVITED : Authorized re-invite (epoch = k+1)
+```
+
+### 2.4 Authorization Rules & Cryptographic Enforcement
+
+In an offline leaderless network, authorization **cannot** rely on a central server. Every device independently validates every membership event before applying it:
+
+| Action | Allowed Actors | Validation Rule |
+| --- | --- | --- |
+| Create Group | Any user (becomes `CREATOR`) | Implicitly trusted on `GROUP_INVITE` from a trusted 1-to-1 peer. |
+| Add Member (`GROUP_MEMBER_ADD`) | `CREATOR`, `ADMIN`; or any `ACTIVE` `MEMBER` when `invitePolicy === "OPEN"` | Verify `actor.state === "ACTIVE"`, role allowed by `invitePolicy`, and valid EC P-256 `originSignature`. |
+| Remove Member (`GROUP_MEMBER_REMOVE`) | `CREATOR` (can remove anyone except self); `ADMIN` (can remove `MEMBER` only, never `CREATOR` or another `ADMIN`) | Reject unauthorized kicks silently and log security warning. |
+| Promote / Demote `ADMIN` | `CREATOR` only (or automatic fallback: if `CREATOR` leaves, longest-standing `ADMIN`, or lexicographically smallest `ACTIVE` `userId` becomes acting admin — deterministic across all devices without consensus rounds). | Deterministic tie-breaker guarantees zero split-brain leadership when creator departs or reinstalls. |
+| Update Metadata (`GROUP_META_UPDATE`) | `CREATOR`, `ADMIN` (or any `ACTIVE` member if `invitePolicy === "OPEN"`) | Verify role + `originSignature` + LWW `(lamportTs, actorId)`. |
+| Leave Group (`GROUP_MEMBER_LEAVE`) | Self (`actorId === targetUserId`) | Anyone can always leave unilaterally; verified by `originSignature` matching `targetUserId`'s `publicKey`. |
+
+> **Small Native Addition for Relayed Authenticity:** `KeystoreIdentityManager.kt` already exposes `signData(data: String)` (`SHA256withECDSA` on `secp256r1`). Adding an 18-line `verifySignature(publicKeyBase64: String, data: String, signatureBase64: String): Boolean` helper to `KeystoreIdentityManager.kt` and `NativePulseApisModule.kt` (using standard JDK `KeyFactory.getInstance("EC")` + `X509EncodedKeySpec` + `Signature.getInstance("SHA256withECDSA")`, zero third-party deps) allows every device to cryptographically verify relayed messages and membership events without trusting the intermediate relay!
+
+### 2.5 Tombstone-Based Membership Convergence (Anti-Resurrection Proof)
+
+**Problem:** Suppose Phone A, B, and C are in a group. Phone C goes offline. Phone A removes Phone B (or Phone B leaves). Later, Phone C reconnects to Phone A carrying stale state where Phone B is still `ACTIVE`. How do we guarantee Phone C never resurrects Phone B?
+
+**Solution (Per-Member Monotonic Epoch + Tombstone Precedence):**
+
+1. **Tombstones are never hard-deleted** from `group_members`. Leaving or being removed updates `state` to `'LEFT'` or `'REMOVED'` and increments `state_epoch = current_epoch + 1`.
+2. **Deterministic Merge Function (`mergeMemberRow(local, remote)`):**
+   - If `remote.stateEpoch > local.stateEpoch` → **Remote wins** (provided the attached `lastEvent` passes signature & authorization verification).
+   - If `remote.stateEpoch < local.stateEpoch` → **Local wins** (stale state from offline peer is ignored; local device replies with its newer `GROUP_STATE_SYNC`).
+   - If `remote.stateEpoch === local.stateEpoch`:
+     - Compare `stateLamportTs` (higher wins).
+     - If still tied, **tombstone precedence wins**: `REMOVED > LEFT > DECLINED > ACTIVE > INVITED`.
+     - Final tie-breaker: lexicographically higher `lastEventId`.
+3. **Result:** Because `mergeMemberRow` is **commutative, associative, and idempotent** (a join-semilattice CRDT), every device converges to the exact same membership table regardless of message arrival order or partition duration. A stale offline device (`epoch = 2, ACTIVE`) can **never** overwrite a removal (`epoch = 3, REMOVED`).
+
+### 2.6 Offline Invites & Transitive (Non-1-to-1) Peers
+
+#### Queued Invites to Currently Offline Trusted Peers
+- When Creator A creates a group and selects trusted peers B (connected) and C (currently offline):
+  - Both B and C are written into `group_members` with `state = 'INVITED'`, `state_epoch = 1`, `invite_delivered = 0`.
+  - B receives `GROUP_INVITE` immediately over its active Nearby session.
+  - C's row remains `invite_delivered = 0` in SQLite.
+  - Hours later, when C walks into range and completes `HELLO` / `HELLO_ACK`, `NetworkingCoordinator.onPeerSessionReady(C)` fires → `GroupSyncCoordinator` queries `GroupRepository.getPendingInvitesForPeer(C)` and automatically transmits `GROUP_INVITE`!
+
+#### Handling Members Who Have Never Paired 1-to-1
+Suppose A trusts B and A trusts C, so A creates a group `{A, B, C}`. B and C have **never paired 1-to-1**.
+
+1. **Profile & Public Key Propagation:** When A sends `GROUP_INVITE` / `GROUP_STATE_SYNC` to B and C, every member entry includes `{ userId, displayName, avatarType, avatarValue, publicKey }`.
+2. **Isolation from 1-to-1 Trust (`users` table safety):**
+   - B stores C in `group_members` with `trust_source = 'GROUP_INTRODUCED'`, **NOT** in `users` with `is_trusted = 1`.
+   - Therefore, C does **not** clutter B's 1-to-1 Chats list, and B does **not** silently grant C 1-to-1 auto-accept unless B and C share an `ACTIVE` group!
+3. **Direct Group Link Discovery & TOFU Verification:**
+   - Because `endpointCodec.ts` already advertises `p1|<idHint>|<avatar>|<displayName>` where `idHint` is the first 8 hex chars of `userId`, B's `NetworkingCoordinator` can check `findKnownGroupMemberByHint(decoded.idHint)` when scanning!
+   - **Privacy-respecting connection policy:** If an incoming connection comes from a peer who is **not** a 1-to-1 trusted peer (`users.is_trusted = 1`) **but IS** an `ACTIVE` member of a shared group whose `publicKey` matches `group_members.public_key`:
+     - On `onConnectionInitiated`, if `sharedActiveGroup` exists, Pulse auto-accepts the Nearby transport link specifically for group sync **OR** (configurable privacy mode) prompts once with `"Priya (in Kheerganga Trek)"`. Auto-accepting shared-active-group peers with strict `HELLO.publicKey === group_members.public_key` verification makes offline group sync feel magical while blocking strangers completely.
+     - During `HELLO`, if `payload.publicKey !== group_members.public_key`, Pulse **aborts** group sync with that peer, sets `key_mismatch_warning = 1` on their `group_members` row, and displays a monochrome warning badge (`Key Changed ⚠️`) in Group Info and the thread banner (TOFU violation protection).
+   - **Critical Codebase Fix (`UserRepository.deletePeer`):** In the existing codebase (`src/core/database/repositories/UserRepository.ts`), `deletePeer(peerId)` executes `DELETE FROM users WHERE id = ?`. Because `group_members` and `group_messages` intentionally store their own denormalized profile snapshot and do **not** declare a restricting foreign key to `users(id)`, forgetting a 1-to-1 peer NEVER crashes SQLite or wipes shared group history.
+
+---
+
+## 3. Wire Protocol & Zod v4 Envelope Specification
+
+### 3.1 Backward-Compatible `HELLO` Capability Negotiation
+
+Extend `src/core/networking/NetworkingCoordinator.ts`:
+
+```ts
+const SUPPORTED_FEATURES = [
+  "MESSAGING",
+  "FILE_TRANSFER",
+  "READ_RECEIPTS",
+  "SYNC",
+  "GROUP_CHAT_V1",
+] as const;
+```
+
+Store each connected peer's negotiated `supportedFeatures: string[]` inside `ActiveSession` (`src/core/state/connectionStore.ts`). `GroupSyncCoordinator` only sends `GROUP_*` envelopes to sessions whose `supportedFeatures.includes("GROUP_CHAT_V1")`, guaranteeing clean interoperability with older v1 builds.
+
+### 3.2 `PulseEventType` Additions (`src/core/networking/protocol/envelope.ts`)
+
+Add the following event literals to `PulseEventType` while keeping `PULSE_PROTOCOL = "pulse"`, `PULSE_PROTOCOL_VERSION = 1`, and `MAX_CONTROL_PAYLOAD_BYTES = 32768`:
+
+```ts
+export type GroupEventType =
+  | "GROUP_INVITE"
+  | "GROUP_INVITE_ACCEPT"
+  | "GROUP_INVITE_DECLINE"
+  | "GROUP_STATE_SYNC"
+  | "GROUP_MEMBER_ADD"
+  | "GROUP_MEMBER_LEAVE"
+  | "GROUP_MEMBER_REMOVE"
+  | "GROUP_META_UPDATE"
+  | "GROUP_MESSAGE"
+  | "GROUP_MESSAGE_ACK"
+  | "GROUP_READ_RECEIPT"
+  | "GROUP_SYNC_REQUEST"
+  | "GROUP_SYNC_RESPONSE"
+  | "GROUP_FILE_REQUEST";
+```
+
+Also export `getUtf8ByteLength(value: string): number` from `envelope.ts` so `GroupSyncCoordinator` calculates exact UTF-8 byte lengths (avoiding the coarse `s.length * 2` estimate in 1-to-1 `SyncCoordinator.ts` when payloads contain emojis or multi-byte UTF-8 text).
+
+### 3.3 Exact Zod v4 Schemas (`src/core/networking/protocol/groups.ts`)
+
+```ts
+import { z } from "zod";
+
+export const MAX_GROUP_NAME_LENGTH = 40;
+export const MAX_GROUP_MEMBERS = 16;
+export const MAX_GROUP_MESSAGE_CHARS = 8000;
+export const GROUP_SYNC_BATCH_MAX_BYTES = 28_672; // 28 KB budget inside 32 KB Nearby ceiling
+
+export const groupRoleSchema = z.enum(["CREATOR", "ADMIN", "MEMBER"]);
+export const groupMemberStateSchema = z.enum([
+  "INVITED",
+  "ACTIVE",
+  "LEFT",
+  "REMOVED",
+  "DECLINED",
+]);
+export const groupInvitePolicySchema = z.enum(["ADMIN_ONLY", "OPEN"]);
+
+export const groupMemberSnapshotSchema = z.object({
+  userId: z.string().min(1),
+  displayName: z.string().min(1).max(30),
+  avatarType: z.enum(["emoji", "image"]).default("emoji"),
+  avatarValue: z.string().nullable(),
+  publicKey: z.string().min(1),
+  role: groupRoleSchema,
+  state: groupMemberStateSchema,
+  stateEpoch: z.number().int().positive(),
+  stateLamportTs: z.number().int().nonnegative(),
+  updatedBy: z.string().min(1),
+  lastEventId: z.string().min(1),
+  joinedAt: z.number().int().nullable(),
+});
+
+export type GroupMemberSnapshot = z.infer<typeof groupMemberSnapshotSchema>;
+
+export const groupMetadataSnapshotSchema = z.object({
+  groupId: z.string().min(1),
+  name: z.string().min(1).max(MAX_GROUP_NAME_LENGTH),
+  avatarType: z.enum(["emoji", "image"]).default("emoji"),
+  avatarValue: z.string().nullable(),
+  creatorId: z.string().min(1),
+  invitePolicy: groupInvitePolicySchema.default("ADMIN_ONLY"),
+  metaLamportTs: z.number().int().nonnegative(),
+  metaUpdatedBy: z.string().min(1),
+  createdAt: z.number().int(),
+});
+
+export type GroupMetadataSnapshot = z.infer<typeof groupMetadataSnapshotSchema>;
+
+export const signedGroupEventSchema = z.object({
+  eventId: z.string().min(1),
+  groupId: z.string().min(1),
+  eventType: z.enum([
+    "GROUP_CREATE",
+    "GROUP_MEMBER_ADD",
+    "GROUP_INVITE_ACCEPT",
+    "GROUP_INVITE_DECLINE",
+    "GROUP_MEMBER_LEAVE",
+    "GROUP_MEMBER_REMOVE",
+    "GROUP_META_UPDATE",
+  ]),
+  actorId: z.string().min(1),
+  targetUserId: z.string().min(1).nullable(),
+  memberEpoch: z.number().int().nonnegative(),
+  lamportTs: z.number().int().nonnegative(),
+  createdAt: z.number().int(),
+  dataJson: z.string().max(4096), // Canonical JSON of role/meta/profile fields
+  originSignature: z.string().min(1), // Base64 ECDSA-SHA256 over canonical event string
+});
+
+export type SignedGroupEvent = z.infer<typeof signedGroupEventSchema>;
+
+// 1. Invite & Membership Lifecycle
+export const groupInvitePayloadSchema = z.object({
+  group: groupMetadataSnapshotSchema,
+  members: z.array(groupMemberSnapshotSchema).min(1).max(MAX_GROUP_MEMBERS),
+  inviteEvent: signedGroupEventSchema,
+});
+
+export const groupInviteResponsePayloadSchema = z.object({
+  groupId: z.string().min(1),
+  event: signedGroupEventSchema,
+  responderProfile: z.object({
+    displayName: z.string().min(1).max(30),
+    avatarType: z.enum(["emoji", "image"]).default("emoji"),
+    avatarValue: z.string().nullable(),
+    publicKey: z.string().min(1),
+  }),
+});
+
+export const groupStateSyncPayloadSchema = z.object({
+  group: groupMetadataSnapshotSchema,
+  members: z.array(groupMemberSnapshotSchema).max(MAX_GROUP_MEMBERS),
+  events: z.array(signedGroupEventSchema).max(32),
+  batchIndex: z.number().int().nonnegative().default(0),
+  hasMore: z.boolean().default(false),
+});
+
+export const groupEventPayloadSchema = z.object({
+  groupId: z.string().min(1),
+  event: signedGroupEventSchema,
+  targetMember: groupMemberSnapshotSchema.optional(),
+});
+
+// 2. Group Messages & Media Metadata Stub
+export const groupFileAttachmentMetaSchema = z.object({
+  fileId: z.string().min(1),
+  fileName: z.string().min(1),
+  mimeType: z.string().min(1),
+  fileSize: z.number().int().nonnegative(),
+  checksumSha256: z.string().min(1),
+  chunkSize: z.number().int().positive(),
+  totalChunks: z.number().int().nonnegative(),
+  durationMs: z.number().int().nonnegative().optional(), // Voice notes
+  thumbnailBase64: z.string().max(4096).optional(), // Optional <= 4 KB micro-preview
+});
+
+export const groupMessagePayloadSchema = z.object({
+  groupId: z.string().min(1),
+  messageId: z.string().min(1),
+  originSenderId: z.string().min(1), // True author (may differ from envelope.senderId on relay!)
+  senderSeq: z.number().int().positive(),
+  lamportTs: z.number().int().positive(),
+  createdAt: z.number().int(),
+  messageType: z.enum(["text", "file", "system"]).default("text"),
+  content: z.string().max(MAX_GROUP_MESSAGE_CHARS),
+  fileMeta: groupFileAttachmentMetaSchema.optional(),
+  originSignature: z.string().min(1), // Signed by originSenderId's EC P-256 key
+});
+
+export type GroupMessagePayload = z.infer<typeof groupMessagePayloadSchema>;
+
+// 3. Receipts (Batched / Watermark-Based to Prevent ACK Storms)
+export const groupMessageAckPayloadSchema = z.object({
+  groupId: z.string().min(1),
+  messageIds: z.array(z.string().min(1)).min(1).max(64),
+  deliveredAt: z.number().int(),
+});
+
+export const groupReadReceiptPayloadSchema = z.object({
+  groupId: z.string().min(1),
+  readerId: z.string().min(1),
+  // Per-sender highest contiguous sequence read by readerId: { [originSenderId]: maxSeq }
+  readWatermarks: z.record(z.string(), z.number().int().nonnegative()),
+  readAt: z.number().int(),
+});
+
+// 4. Pairwise Vector-Clock Gossip Delta Sync
+export const groupSyncRequestPayloadSchema = z.object({
+  groupId: z.string().min(1),
+  syncSessionId: z.string().min(1),
+  membershipEpoch: z.number().int().nonnegative(),
+  metaLamportTs: z.number().int().nonnegative(),
+  // Highest CONTIGUOUS sender_seq known per member: { [memberUserId]: maxContiguousSeq }
+  vectorClock: z.record(z.string(), z.number().int().nonnegative()),
+  // Explicit gaps above the contiguous watermark (capped to stay well under 32 KB)
+  missingSeqs: z
+    .record(z.string(), z.array(z.number().int().positive()).max(32))
+    .default({}),
+  // Optional read watermark piggyback so read status propagates via gossip too
+  localReadWatermarks: z
+    .record(z.string(), z.number().int().nonnegative())
+    .default({}),
+});
+
+export const groupSyncResponsePayloadSchema = z.object({
+  groupId: z.string().min(1),
+  syncSessionId: z.string().min(1),
+  batchIndex: z.number().int().nonnegative(),
+  hasMore: z.boolean(),
+  messages: z.array(groupMessagePayloadSchema),
+  // Propagate read watermarks from other members learned during earlier gossip
+  readWatermarksByReader: z
+    .record(z.string(), z.record(z.string(), z.number().int().nonnegative()))
+    .optional(),
+});
+
+// 5. Pull-Based Group Media Transfer Request
+export const groupFileRequestPayloadSchema = z.object({
+  groupId: z.string().min(1),
+  fileId: z.string().min(1),
+  messageId: z.string().min(1),
+  nextChunkIndex: z.number().int().nonnegative().default(0),
+});
+```
+
+#### Canonical Signing Strings (Deterministic Cross-Device Verification)
+
+To avoid JSON key-ordering discrepancies across JS engines, `originSignature` signs a pipe-delimited canonical string via `NativePulseApisModule.signData(...)`:
+
+```text
+Message: "v1|GMSG|<groupId>|<messageId>|<originSenderId>|<senderSeq>|<lamportTs>|<createdAt>|<messageType>|<sha256(content)>|<fileMeta?.checksumSha256 ?? ''>"
+Event:   "v1|GEVT|<groupId>|<eventId>|<eventType>|<actorId>|<targetUserId ?? ''>|<memberEpoch>|<lamportTs>|<sha256(dataJson)>"
+```
+
+#### 32 KB Payload Budgeting & Pagination
+
+- `GROUP_SYNC_RESPONSE` builds batches using exact `getUtf8ByteLength(JSON.stringify(envelope))`.
+- Whenever adding the next `GroupMessagePayload` would exceed `GROUP_SYNC_BATCH_MAX_BYTES` (`28_672` bytes), the responder emits the current batch with `hasMore: true`, increments `batchIndex`, and continues packing until the final batch (`hasMore: false`).
+- A single 8,000-character message (~8–24 KB in UTF-8 depending on script) is always guaranteed to fit alone in one batch (`< 28 KB`), while typical 100-byte chat messages pack **~60–90 messages per batch**.
+
+### 3.4 Protocol Sequence Diagrams
+
+#### (a) Create Group & Invite (Online Peer B + Offline Peer C)
+
+```mermaid
+sequenceDiagram
+    participant A as Phone A (Creator)
+    participant DB_A as SQLite (A)
+    participant B as Phone B (Connected)
+    participant C as Phone C (Offline)
+
+    A->>DB_A: Create group + self ACTIVE (epoch=1) + B INVITED + C INVITED
+    A->>B: GROUP_INVITE (metadata + roster + signed inviteEvent)
+    Note over A,C: C offline — C stays INVITED (invite_delivered=0) in DB_A
+    B->>B: Verify inviter trust & signature; save local_status='INVITED'
+    Note over B: Alerts badge +1; user taps Accept
+    B->>B: Set self ACTIVE (epoch=2), sign GROUP_INVITE_ACCEPT
+    B->>A: GROUP_INVITE_ACCEPT (epoch=2, profile, sig)
+    A->>DB_A: Update B -> ACTIVE (epoch=2)
+    B->>A: GROUP_SYNC_REQUEST (vectorClock = {})
+    A-->>B: GROUP_SYNC_RESPONSE (any early messages, hasMore=false)
+
+    Note over A,C: Hours later — C comes in range & completes HELLO / HELLO_ACK
+    A->>C: GROUP_INVITE (latest roster: A ACTIVE, B ACTIVE, C INVITED)
+    C->>C: Alerts card shown; user taps Accept
+    C->>A: GROUP_INVITE_ACCEPT (epoch=2)
+    C->>A: GROUP_SYNC_REQUEST (vectorClock = {})
+    A-->>C: GROUP_SYNC_RESPONSE (batches < 28 KB)
+```
+
+#### (b) Live Group Message Fan-Out + Per-Member ACK & Read Aggregation
+
+```mermaid
+sequenceDiagram
+    participant A as Phone A (Sender)
+    participant DB_A as SQLite (A)
+    participant B as Phone B (Connected)
+    participant C as Phone C (Connected)
+    participant D as Phone D (Offline)
+
+    A->>DB_A: Allocate sender_seq=5, lamport_ts=12, sign originSignature
+    A->>DB_A: INSERT group_messages + 3 receipt rows (B,C,D = PENDING)
+    par Opportunistic 1-hop fan-out
+        A->>B: GROUP_MESSAGE (id=M5, seq=5, lamport=12, sig)
+        A->>C: GROUP_MESSAGE (id=M5, seq=5, lamport=12, sig)
+    end
+    Note over A,D: D offline — receipt row for D stays PENDING
+    B->>B: Verify sig, INSERT OR IGNORE, lamport=max(local,12)+1
+    B-->>A: GROUP_MESSAGE_ACK ([M5])
+    C->>C: Verify sig, INSERT OR IGNORE, thread open -> mark read
+    C-->>A: GROUP_MESSAGE_ACK ([M5])
+    C-->>A: GROUP_READ_RECEIPT (readWatermarks={A: 5})
+    A->>DB_A: B=DELIVERED, C=READ, D=PENDING
+    Note over A: Bubble renders "Delivered 2/3 · Seen by C"
+```
+
+#### (c) Offline Partition → Pairwise Vector-Clock Gossip Rejoin Sync (A → B → C Relay)
+
+```mermaid
+sequenceDiagram
+    participant A as Phone A
+    participant B as Phone B (Bridge)
+    participant C as Phone C (Never meets A!)
+
+    Note over A,B: Partition 1: A & B are together; C is out of range
+    A->>B: GROUP_MESSAGE (origin=A, seq=1..3, sig_A)
+    B->>B: Verify sig_A & persist M1..M3 (B's vector: A=3, B=1, C=0)
+    Note over A,B: A walks away and disconnects
+
+    Note over B,C: Partition 2: B walks into C's range & completes HELLO_ACK
+    B->>C: GROUP_SYNC_REQUEST (vector={A:3, B:1, C:0}, membershipEpoch=4)
+    C->>B: GROUP_SYNC_REQUEST (vector={A:0, B:1, C:2}, membershipEpoch=3)
+
+    Note over B,C: Epoch mismatch (4 vs 3) triggers GROUP_STATE_SYNC first
+    B-->>C: GROUP_STATE_SYNC (latest members & tombstones)
+    C->>C: Merge CRDT membership state
+
+    Note over B,C: Delta computation: B sends A:1..3 to C; C sends C:1..2 to B
+    B-->>C: GROUP_SYNC_RESPONSE (msgs=[A:1, A:2, A:3], batch=0, hasMore=false)
+    C->>C: Verify sig_A using A's pubkey from group_members; INSERT OR IGNORE
+    C-->>B: GROUP_SYNC_RESPONSE (msgs=[C:1, C:2], batch=0, hasMore=false)
+    B->>B: Verify sig_C; INSERT OR IGNORE
+
+    Note over B,C: Both B & C now converge to {A:3, B:1, C:2} without A ever meeting C!
+```
+
+---
+
+## 4. SQLite Schema & Migration (`DatabaseManager.ts` / `migrations.ts`)
+
+### 4.1 Migration Strategy (`DATABASE_VERSION = 2`)
+
+Pulse's `src/core/database/migrations.ts` currently sits at `DATABASE_VERSION = 1` with `users`, `messages`, `files`, and `file_chunks`. Upgrading to `DATABASE_VERSION = 2` runs strictly additive `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS` statements inside `db.withTransactionAsync(...)` — zero alterations to existing 1-to-1 tables, zero risk of data loss on upgrade.
+
+> **Why `group_members.user_id` and `group_messages.sender_id` do NOT carry a foreign key to `users(id)`:**
+>
+> 1. `UserRepository.deletePeer(peerId)` executes `DELETE FROM users WHERE id = ?` with `PRAGMA foreign_keys = ON`. A restricting FK from `group_messages` or `group_members` to `users` would throw `SQLITE_CONSTRAINT_FOREIGNKEY` whenever a user forgets a 1-to-1 contact who also belongs to a group.
+> 2. Group members introduced transitively (`GROUP_INTRODUCED`) are intentionally **not** inserted into `users` with `is_trusted = 1`, keeping 1-to-1 trust and group membership cleanly decoupled.
+
+### 4.2 Exact SQLite DDL (`MIGRATION_V2_SQL`)
+
+```sql
+-- 1. Persistent & ephemeral offline groups
+CREATE TABLE IF NOT EXISTS groups (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  avatar_type TEXT NOT NULL DEFAULT 'emoji'
+    CHECK (avatar_type IN ('emoji', 'image')),
+  avatar_value TEXT,
+  creator_id TEXT NOT NULL,
+  invite_policy TEXT NOT NULL DEFAULT 'ADMIN_ONLY'
+    CHECK (invite_policy IN ('ADMIN_ONLY', 'OPEN')),
+  local_status TEXT NOT NULL DEFAULT 'ACTIVE'
+    CHECK (local_status IN ('INVITED', 'ACTIVE', 'LEFT', 'REMOVED', 'DECLINED')),
+  invited_by TEXT,
+  membership_epoch INTEGER NOT NULL DEFAULT 1,
+  meta_lamport_ts INTEGER NOT NULL DEFAULT 0,
+  meta_updated_by TEXT NOT NULL,
+  lamport_clock INTEGER NOT NULL DEFAULT 0,
+  is_muted INTEGER NOT NULL DEFAULT 0
+    CHECK (is_muted IN (0, 1)),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_groups_status_updated
+ON groups(local_status, updated_at DESC);
+
+-- 2. CRDT membership & tombstone roster (never hard-delete departed/removed rows)
+CREATE TABLE IF NOT EXISTS group_members (
+  group_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  avatar_type TEXT NOT NULL DEFAULT 'emoji'
+    CHECK (avatar_type IN ('emoji', 'image')),
+  avatar_value TEXT,
+  public_key TEXT NOT NULL,
+  trust_source TEXT NOT NULL DEFAULT 'DIRECT_TOFU'
+    CHECK (trust_source IN ('SELF', 'DIRECT_TOFU', 'GROUP_INTRODUCED')),
+  key_mismatch_warning INTEGER NOT NULL DEFAULT 0
+    CHECK (key_mismatch_warning IN (0, 1)),
+  role TEXT NOT NULL DEFAULT 'MEMBER'
+    CHECK (role IN ('CREATOR', 'ADMIN', 'MEMBER')),
+  state TEXT NOT NULL DEFAULT 'INVITED'
+    CHECK (state IN ('INVITED', 'ACTIVE', 'LEFT', 'REMOVED', 'DECLINED')),
+  state_epoch INTEGER NOT NULL DEFAULT 1,
+  state_lamport_ts INTEGER NOT NULL DEFAULT 0,
+  updated_by TEXT NOT NULL,
+  last_event_id TEXT NOT NULL,
+  invite_delivered INTEGER NOT NULL DEFAULT 0
+    CHECK (invite_delivered IN (0, 1)),
+  joined_at INTEGER,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (group_id, user_id),
+  FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_group_members_user
+ON group_members(user_id, state);
+
+CREATE INDEX IF NOT EXISTS idx_group_members_pending_invites
+ON group_members(user_id, state, invite_delivered)
+WHERE state = 'INVITED' AND invite_delivered = 0;
+
+-- 3. Immutable signed membership & metadata event log (gossip proof store)
+CREATE TABLE IF NOT EXISTS group_events (
+  event_id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL,
+  event_type TEXT NOT NULL
+    CHECK (event_type IN (
+      'GROUP_CREATE',
+      'GROUP_MEMBER_ADD',
+      'GROUP_INVITE_ACCEPT',
+      'GROUP_INVITE_DECLINE',
+      'GROUP_MEMBER_LEAVE',
+      'GROUP_MEMBER_REMOVE',
+      'GROUP_META_UPDATE'
+    )),
+  actor_id TEXT NOT NULL,
+  target_user_id TEXT,
+  member_epoch INTEGER NOT NULL DEFAULT 0,
+  lamport_ts INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  data_json TEXT NOT NULL,
+  origin_signature TEXT NOT NULL,
+  FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_group_events_group_lamport
+ON group_events(group_id, lamport_ts ASC);
+
+-- 4. Group messages (deduped by PK id AND (group_id, sender_id, sender_seq))
+CREATE TABLE IF NOT EXISTS group_messages (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL,
+  sender_id TEXT NOT NULL,
+  sender_seq INTEGER NOT NULL,
+  lamport_ts INTEGER NOT NULL,
+  message_type TEXT NOT NULL DEFAULT 'text'
+    CHECK (message_type IN ('text', 'file', 'system')),
+  content TEXT,
+  file_id TEXT,
+  origin_signature TEXT NOT NULL,
+  received_via_relay INTEGER NOT NULL DEFAULT 0
+    CHECK (received_via_relay IN (0, 1)),
+  local_read_at INTEGER,
+  created_at INTEGER NOT NULL,
+  received_at INTEGER NOT NULL,
+  FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+  UNIQUE(group_id, sender_id, sender_seq)
+);
+
+-- Deterministic total-order thread pagination index
+CREATE INDEX IF NOT EXISTS idx_group_messages_order
+ON group_messages(group_id, lamport_ts ASC, created_at ASC, id ASC);
+
+-- Fast vector-clock delta queries per (group, sender)
+CREATE INDEX IF NOT EXISTS idx_group_messages_vector
+ON group_messages(group_id, sender_id, sender_seq ASC);
+
+-- Fast unread count computation for Chats list
+CREATE INDEX IF NOT EXISTS idx_group_messages_unread
+ON group_messages(group_id, local_read_at)
+WHERE local_read_at IS NULL;
+
+-- 5. Per-recipient delivery & read receipt tracking
+CREATE TABLE IF NOT EXISTS group_message_receipts (
+  message_id TEXT NOT NULL,
+  group_id TEXT NOT NULL,
+  recipient_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'PENDING'
+    CHECK (status IN ('PENDING', 'DELIVERED', 'READ')),
+  delivered_at INTEGER,
+  read_at INTEGER,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (message_id, recipient_id),
+  FOREIGN KEY (message_id) REFERENCES group_messages(id) ON DELETE CASCADE,
+  FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_group_receipts_pending_peer
+ON group_message_receipts(recipient_id, group_id, status)
+WHERE status = 'PENDING';
+
+CREATE INDEX IF NOT EXISTS idx_group_receipts_group_status
+ON group_message_receipts(group_id, message_id, status);
+
+-- 6. Single-copy local file asset metadata for group media (avoids N disk copies)
+CREATE TABLE IF NOT EXISTS group_file_assets (
+  file_id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  file_size INTEGER NOT NULL,
+  checksum_sha256 TEXT NOT NULL,
+  chunk_size INTEGER NOT NULL DEFAULT 262144,
+  total_chunks INTEGER NOT NULL,
+  transferred_chunks INTEGER NOT NULL DEFAULT 0,
+  local_uri TEXT,
+  local_status TEXT NOT NULL DEFAULT 'AVAILABLE_REMOTE'
+    CHECK (local_status IN (
+      'AVAILABLE_REMOTE',
+      'QUEUED',
+      'DOWNLOADING',
+      'PAUSED',
+      'COMPLETED',
+      'FAILED',
+      'CANCELLED'
+    )),
+  duration_ms INTEGER,
+  thumbnail_base64 TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  completed_at INTEGER,
+  FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+  FOREIGN KEY (message_id) REFERENCES group_messages(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_group_file_assets_group
+ON group_file_assets(group_id, local_status);
+
+-- 7. Per-recipient upload progress when fanning out one prepared file to multiple group peers
+CREATE TABLE IF NOT EXISTS group_file_deliveries (
+  file_id TEXT NOT NULL,
+  recipient_id TEXT NOT NULL,
+  next_chunk_index INTEGER NOT NULL DEFAULT 0,
+  transferred_chunks INTEGER NOT NULL DEFAULT 0,
+  transfer_status TEXT NOT NULL DEFAULT 'QUEUED'
+    CHECK (transfer_status IN (
+      'QUEUED',
+      'TRANSFERRING',
+      'PAUSED',
+      'COMPLETED',
+      'FAILED',
+      'CANCELLED'
+    )),
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (file_id, recipient_id),
+  FOREIGN KEY (file_id) REFERENCES group_file_assets(file_id) ON DELETE CASCADE
+);
+
+-- 8. Incoming chunk checkpoints for group file downloads (reuses exact Stage 4 resume semantics)
+CREATE TABLE IF NOT EXISTS group_file_chunks (
+  file_id TEXT NOT NULL,
+  chunk_index INTEGER NOT NULL,
+  byte_offset INTEGER NOT NULL,
+  chunk_size INTEGER NOT NULL,
+  checksum_sha256 TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'PENDING'
+    CHECK (status IN ('PENDING', 'IN_FLIGHT', 'COMPLETED')),
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (file_id, chunk_index),
+  FOREIGN KEY (file_id) REFERENCES group_file_assets(file_id) ON DELETE CASCADE
+);
+```
+
+### 4.3 Coordinator Ownership & Isolation Architecture
+
+Keeping 1-to-1 and Group pipelines cleanly separated behind the same `NetworkingCoordinator` event bus prevents subtle cross-talk while reusing `DatabaseManager.runInTransaction` and `P2PTransport`:
+
+```mermaid
+flowchart TB
+    NC["NetworkingCoordinator (onApplicationEnvelope / onPeerSessionReady / onFilePayloadReceived)"]
+
+    subgraph DIRECT["Existing 1-to-1 Stack (Untouched)"]
+        SC["SyncCoordinator (MESSAGE, MESSAGE_ACK, READ_RECEIPT, SYNC_*)"]
+        FTS["FileTransferService (1-to-1 FILE_*)"]
+        MR["MessageRepository + FileRepository"]
+        CS["useChatStore + useTransferStore"]
+    end
+
+    subgraph GROUP["New Group Stack (Stage 6)"]
+        GSC["GroupSyncCoordinator (GROUP_INVITE*, GROUP_STATE_SYNC, GROUP_MEMBER_*, GROUP_MESSAGE*, GROUP_SYNC_*)"]
+        GFTS["GroupFileTransferService (GROUP_FILE_REQUEST + bounded 2-stream FILE_* fan-out)"]
+        GR["GroupRepository + GroupFileRepository"]
+        GS["useGroupStore"]
+    end
+
+    DB[("SQLite pulse.db (WAL + DatabaseManager.runInTransaction)")]
+
+    NC --> SC
+    NC --> FTS
+    NC --> GSC
+    NC --> GFTS
+    SC --> MR --> DB
+    FTS --> MR
+    GSC --> GR --> DB
+    GFTS --> GR
+    MR --> CS
+    GR --> GS
+```
+
+| Responsibility | 1-to-1 Owner | Group Owner | Shared Primitives |
+| --- | --- | --- | --- |
+| Text/system messaging & outbox | `MessagingService` + `SyncCoordinator` | `GroupMessagingService` + `GroupSyncCoordinator` | `NetworkingCoordinator.sendEnvelopeToPeer`, `DatabaseManager.runInTransaction` |
+| File/media chunk streaming | `FileTransferService` | `GroupFileTransferService` | `NativeFileStorage.kt`, `PulseTransferForegroundService.kt`, `hasActiveTransfers()` union |
+| Reactive UI projection | `useChatStore` | `useGroupStore` | Unified selector in `src/app/(tabs)/chats.tsx` merges both by `lastActivityAt DESC` |
+| Foreground service keepalive | `FileTransferService.hasActiveTransfers()` | `GroupFileTransferService.hasActiveTransfers()` | Root `_layout.tsx` passes `() => FileTransferService.hasActiveTransfers() \|\| GroupFileTransferService.hasActiveTransfers()` to `attachLifecycleListener` |
+
+---
+
+## 5. High-Accuracy Ordering, Deduplication & Gossip Delta Sync
+
+### 5.1 Why Wall-Clock `Date.now()` Fails Offline
+
+In 1-to-1 chat, a 2-minute clock skew between two phones is mildly annoying; in a 6-person offline group with airplane mode enabled (no NTP sync), wall-clock sorting causes severe UX corruption:
+
+- Phone B's clock is 12 minutes fast → every reply from A appears *above* B's prompt, making the conversation unreadable.
+- Replies arrive out of causal order (`"Yes, meet at basecamp"` renders *before* `"Should we meet at basecamp?"`).
+- Two phones send messages at the exact same millisecond → non-deterministic ordering across devices.
+
+### 5.2 Lamport Logical Clock + Deterministic Total Order
+
+Every group maintains a persisted integer `groups.lamport_clock` updated atomically inside `DatabaseManager.runInTransaction`:
+
+1. **On local send (message or membership event):**
+   ```ts
+   nextLamportTs = group.lamportClock + 1;
+   UPDATE groups SET lamport_clock = nextLamportTs WHERE id = groupId;
+   ```
+2. **On receiving any remote message or event with `remote.lamportTs`:**
+   ```ts
+   nextLamportTs = Math.max(group.lamportClock, remote.lamportTs) + 1;
+   UPDATE groups SET lamport_clock = nextLamportTs WHERE id = groupId;
+   ```
+3. **Deterministic Total Order Query (identical on every device):**
+   ```sql
+   SELECT * FROM group_messages
+   WHERE group_id = ?
+   ORDER BY lamport_ts ASC, created_at ASC, id ASC
+   ```
+
+**Why this guarantees causal consistency + total agreement:**
+- If Phone B receives A's question (`lamport_ts = 10`), B's clock jumps to at least `11`, so B's answer carries `lamport_ts >= 12` — **guaranteed** to render after A's question even if B's wall clock is 3 hours behind A!
+- If A and B send concurrently while partitioned (`lamport_ts = 10` on both), `created_at ASC` orders approximate real time, and `id ASC` (UUID v4) breaks exact millisecond ties **identically on every phone**.
+
+### 5.3 Double-Layer Deduplication
+
+Every incoming message (live `GROUP_MESSAGE` or gossiped `GROUP_SYNC_RESPONSE`) runs through `GroupRepository.insertGroupMessageIdempotent(...)` inside a single SQLite transaction:
+
+1. Check `PRIMARY KEY (id)` AND `UNIQUE (group_id, sender_id, sender_seq)` via `INSERT OR IGNORE`.
+2. Return `{ inserted: boolean, record }`.
+3. **Critical invariant:** Even when `inserted === false` (duplicate arrived via two gossip paths), **still** return `GROUP_MESSAGE_ACK` if it arrived via direct `GROUP_MESSAGE` so lost ACKs always self-heal, but **never** re-broadcast or re-trigger notifications for duplicates.
+
+### 5.4 Pairwise Vector-Clock Gossip Delta Sync
+
+#### Why Naive `MAX(sender_seq)` Breaks Under Multi-Path Gossip
+
+Suppose Phone C receives A's message `seq = 5` live, while missing `seq = 3` and `seq = 4` from an earlier partition. If C advertises `MAX(sender_seq) = 5` in its vector clock, Phone B will assume C already has `1..5` and **permanently fail to send `3` and `4`**!
+
+**Fix — Contiguous Watermark + Explicit Gap List:**
+
+For each member `u` in a group, `GroupRepository.computeVectorClock(groupId)` scans `SELECT sender_seq FROM group_messages WHERE group_id = ? AND sender_id = ? ORDER BY sender_seq ASC`:
+
+- `vectorClock[u]` = highest **contiguous** integer `k` such that every sequence `1..k` exists locally (0 if `1` is missing).
+- `missingSeqs[u]` = explicit list of missing integers between `k + 1` and `MAX(sender_seq)` (capped at 32 entries per member per sync round; if more exist, the next round fills the remainder).
+
+Example: Local device holds A's sequences `{1, 2, 5, 6}` → `vectorClock[A] = 2`, `missingSeqs[A] = [3, 4]`.
+
+#### Pairwise Reconcile Algorithm (Runs on Every `onPeerSessionReady(peerUserId)`)
+
+When Phone X and Phone Y establish a `HELLO_ACK` session (`supportedFeatures` includes `"GROUP_CHAT_V1"`):
+
+1. **Find shared groups:** Query all groups where `local_status = 'ACTIVE'` and `peerUserId` has a row in `group_members` with `state IN ('ACTIVE', 'INVITED')`.
+2. **Deliver queued invites first:** If `peer.state === 'INVITED'` and `peer.invite_delivered === 0`, send `GROUP_INVITE`.
+3. **Exchange `GROUP_SYNC_REQUEST`:** For each shared `ACTIVE` group (with a `2_000 ms` per-`(peerId, groupId)` debounce to prevent reconnect oscillation storms):
+   - Compute `{ membershipEpoch, metaLamportTs, vectorClock, missingSeqs, localReadWatermarks }`.
+   - Send `GROUP_SYNC_REQUEST` to peer.
+4. **Responder delta computation (`handleGroupSyncRequest`):**
+   - **Membership check:** If `local.membershipEpoch !== req.membershipEpoch || local.metaLamportTs > req.metaLamportTs`, send `GROUP_STATE_SYNC` first (so the requester learns any newly added members' public keys *before* verifying their relayed messages!).
+   - **Implicit delivery ACK (zero extra frames!):** Look at `req.vectorClock[selfId]`. Any outgoing message from `selfId` with `sender_seq <= req.vectorClock[selfId]` is **provably persisted** on `peerUserId` — run a single SQL `UPDATE group_message_receipts SET status = 'DELIVERED', delivered_at = COALESCE(delivered_at, ?) WHERE group_id = ? AND recipient_id = ? AND status = 'PENDING' AND message_id IN (SELECT id FROM group_messages WHERE group_id = ? AND sender_id = ? AND sender_seq <= ?)`.
+   - **Apply piggybacked read watermarks:** Update `group_message_receipts` to `'READ'` for every `(senderId, seq <= watermark)` reported by `req.localReadWatermarks`.
+   - **Compute missing messages across ALL senders (enabling A → B → C relay):**
+     For every `memberId` in `group_members`:
+     - Let `peerContiguous = req.vectorClock[memberId] ?? 0`.
+     - Let `peerGaps = new Set(req.missingSeqs[memberId] ?? [])`.
+     - Query local `group_messages` where `sender_id = memberId AND (sender_seq > peerContiguous OR sender_seq IN peerGaps)` ordered by `lamport_ts ASC, sender_seq ASC`.
+     - Exclude any messages authored by a member *after* their `REMOVED` epoch.
+   - **Pack & send paginated `GROUP_SYNC_RESPONSE`:** Chunk into `< 28_672` byte batches (`batchIndex`, `hasMore`).
+5. **Receiver ingestion (`handleGroupSyncResponse`):**
+   - For each item: look up `originSenderId`'s `publicKey` in `group_members`, verify `originSignature` via `NativePulseApisModule.verifySignature`, and call `insertGroupMessageIdempotent(...)` (`received_via_relay = envelope.senderId !== item.originSenderId ? 1 : 0`).
+   - Collect newly inserted message IDs originated by `envelope.senderId` and send a **single batched** `GROUP_MESSAGE_ACK` (up to 64 IDs per frame).
+   - If `hasMore === false`, refresh `useGroupStore` once (avoiding UI thrash on multi-batch catch-up).
+
+#### Loop Suppression & Anti-Entropy Rules
+
+1. **No blind flooding:** Receiving messages inside `GROUP_SYNC_RESPONSE` does **not** trigger immediate re-broadcast to all other connected peers; instead, if other peers are currently connected and did not advertise those sequences yet, `GroupSyncCoordinator` schedules a debounced (`750 ms`) lightweight `GROUP_SYNC_REQUEST` exchange with connected peers whose cached `peerVectorClock` is behind local state.
+2. **Idempotent sink:** Once a message is already in SQLite, `inserted === false` immediately terminates further propagation.
+3. **Pairwise cooldown:** `lastSyncAt.get("${peerId}:${groupId}")` enforces a minimum `2_000 ms` gap between unsolicited sync rounds (bypassed when a new live message arrives).
+
+### 5.5 Per-Member Delivery & Read Receipt Aggregation (Zero ACK Storms)
+
+Naive 1-to-1 receipts (`1 READ_RECEIPT per message × N members`) would fire 400 frames when 8 people open a thread with 50 unread messages. Pulse avoids ACK storms with two mechanisms:
+
+1. **Batched `GROUP_MESSAGE_ACK`:** Up to 64 message IDs in one envelope, plus free implicit delivery confirmation from `GROUP_SYNC_REQUEST.vectorClock`.
+2. **Watermark `GROUP_READ_RECEIPT`:** When a user opens `src/app/group/[id].tsx`, `GroupMessagingService.markGroupRead(groupId)` sets `local_read_at = Date.now()` on all unread messages and computes a compact `readWatermarks: Record<originSenderId, maxContiguousReadSeq>` (~300 bytes total for an entire 16-member group!). It fans out **one single** `GROUP_READ_RECEIPT` frame to connected members and piggybacks it in future `GROUP_SYNC_REQUEST`s so offline authors eventually see accurate `Seen by` counts too!
+3. **UI Aggregation Query:**
+   - Denominator = count of `group_members` with `state = 'ACTIVE'` excluding `selfId` (snapshot at send time in `group_message_receipts`, updated if a member is removed/leaves while `PENDING`).
+   - Status summary for an outgoing bubble:
+     - `0 delivered` → single grey checkmark (`Pending`)
+     - `1..K-1 delivered` → double muted checkmark + compact `"2/4"` caption
+     - `all K delivered, some read` → double muted checkmark + `"Seen 2/4"`
+     - `all K read` → double accent/blue checkmark (`Seen by all`)
+   - Long-pressing any outgoing message opens the **Message Info** sheet listing every recipient grouped under **Read by**, **Delivered to**, and **Pending**, with exact timestamps.
+
+---
+
+## 6. Group Media (Images, Voice Notes & Files)
+
+### 6.1 Why Naive 1-to-1 `FileTransferService` Fan-Out Breaks in Groups
+
+Inspecting `src/core/sync/FileTransferService.ts` and `NativeFileStorage.kt` reveals four specific blockers if we naively called `sendFileToPeer()` in a loop for 6 group members:
+
+1. **Disk duplication:** `prepareOutgoingFile` copies the source file to `filesDir/pulse_outgoing/${fileId}_${name}`. Generating 6 `fileId`s would duplicate a 50 MB video into 300 MB of storage and trigger storage quota failures!
+2. **Radio collapse:** Pumping 6 parallel 256 KB chunk streams over `P2P_CLUSTER` saturates Bluetooth/Wi-Fi Direct, spiking latency for text messages and causing cascading `8012` disconnects.
+3. **SQLite PK collision:** Existing `files` table has `id TEXT PRIMARY KEY` with a single `recipient_id` column — it cannot represent one outgoing file streaming concurrently to 4 different recipients at different chunk offsets.
+4. **Chunk cache race:** `NativeFileStorage.extractChunk` writes to `cacheDir/pulse_chunks/${fileId}_${chunkIndex}.part`. Concurrent deletes or re-extractions across peers must not race on the same temp file.
+
+### 6.2 Group Media Architecture (Single-Copy + Bounded Fan-Out + Peer-Assisted Pull)
+
+1. **Single-Copy Local Preparation:**
+   - When Alice sends an image, voice note (`audio/mp4` via `expo-audio`), or document in a group:
+     - `NativePulseApisModule.prepareOutgoingFile(uri, sharedFileId, name, 262144)` runs **once** after `assertSufficientStorage(fileSize)` (`ceil(fileSize * 1.2) + 50 MB`).
+     - Alice inserts **one** `group_file_assets` row (`local_status = 'COMPLETED'`, `local_uri = prepared.localUri`) and **one** `group_messages` row (`message_type = 'file'`, `file_id = sharedFileId`, `content = serializeFileMessageContent(...)`).
+     - For images, an optional lightweight micro-thumbnail (`<= 4 KB` base64 JPEG/WebP) rides inside `fileMeta.thumbnailBase64` so group members see a crisp blurred preview immediately before downloading.
+2. **Gossip-Synced Lightweight Media Cards (Zero Binary in Gossip):**
+   - `GroupSyncCoordinator` syncs the `GROUP_MESSAGE` (`messageType: "file"`) metadata stub identically to text messages (still strictly **never** embedding binary file payloads or treating it as raw text — preserving the Stage 5 ownership boundary!).
+   - Every recipient (even offline peers who rejoin hours later via relay!) immediately sees the media card / voice-note card (`"🎤 Voice note · 0:18 · 142 KB · Tap to download"`) with `group_file_assets.local_status = 'AVAILABLE_REMOTE'`.
+3. **Receiver-Controlled Pull & Opportunistic Peer-Assisted Seeding:**
+   - Receivers tap **Download** (or enable an optional Profile preference: *"Auto-download voice notes & thumbnails under 512 KB in groups"*).
+   - Receiver runs `assertSufficientStorage(fileSize)`, initializes `group_file_chunks`, sets `local_status = 'DOWNLOADING'`, and sends `GROUP_FILE_REQUEST(groupId, fileId, messageId, nextChunkIndex)` to **any currently connected group member** who has `local_status = 'COMPLETED'` (preferring the original sender if connected, otherwise falling back to any connected peer who already downloaded it!).
+   - Because chunks are verified against the signed `checksumSha256` from the original `GROUP_MESSAGE`, **peer-assisted downloading is cryptographically tamper-proof**: even if Phone B relays Alice's photo to Phone C after Alice leaves the room, Phone C verifies every chunk and the final SHA-256 against Alice's signed hash!
+4. **Bounded Concurrency Scheduler (`MAX_CONCURRENT_GROUP_STREAMS = 2`):**
+   - `GroupFileTransferService` maintains a global FIFO / round-robin upload queue across `group_file_deliveries`.
+   - At most **2 active chunk streams** (`MAX_CONCURRENT_GROUP_STREAMS = 2`) pump concurrently across all peers; additional peers remain `QUEUED` and rotate cleanly as chunks complete or transfers finish.
+   - Each stream extracts chunks lazily via `extractChunk` (reusing the cached `${fileId}_${chunkIndex}.part` if already present, and letting `cleanupOrphanedTempFiles` prune only when *zero* active `files` or `group_file_assets` reference `fileId`).
+   - Reuses Stage 4 `FILE_CHUNK_META`, `FILE_ACK`, `FILE_RESUME`, `FILE_COMPLETE`, `FILE_CANCEL` wire mechanics (namespaced by `fileId` lookup: `FileTransferService` handles `fileId`s in `files`; `GroupFileTransferService` handles `fileId`s in `group_file_assets`).
+5. **Foreground Service & Orphan Pruning Integration:**
+   - `PulseTransferForegroundService` (`notificationId = 4201`) stays alive whenever `FileTransferService.hasActiveTransfers() || GroupFileTransferService.hasActiveTransfers()` is true, aggregating progress across both 1-to-1 and group transfers at `<= 1 Hz`.
+   - Startup orphan pruning passes `[...active1to1FileIds, ...activeGroupFileIds]` to `NativePulseApisModule.cleanupOrphanedTempFiles(...)`.
+
+---
+
+## 7. Exhaustive Edge Cases & Failure Modes Matrix
+
+| # | Scenario / Failure Mode | Concrete Trigger | Invariant Protected | Exact Handling in Pulse |
+| --- | --- | --- | --- | --- |
+| 1 | **Split-brain network partition** | `{A, B}` and `{C, D}` get separated on a trek; both halves exchange 20 messages offline, then B meets C at camp. | Zero data loss & deterministic order. | Both partitions continue chatting locally. On B↔C reconnect, pairwise vector-clock gossip exchanges all 40 deltas; Lamport clocks + `(lamport_ts, created_at, id)` converge both halves to the exact same timeline. |
+| 2 | **Severe device clock skew** | Phone B's system clock is 2 hours ahead or 3 days behind Phone A in airplane mode. | Causal message ordering. | Thread orders strictly by `lamport_ts ASC, created_at ASC, id ASC` (never raw `created_at`). Display timestamps can optionally clamp future `created_at` to `received_at` for local display without mutating signed `created_at`. |
+| 3 | **Duplicate delivery via two gossip paths** | Phone D receives A's message `M5` from B and 200 ms later from C simultaneously. | Zero duplicate bubbles & serialized SQLite writes. | `DatabaseManager.runInTransaction` serializes both writes; second write hits `INSERT OR IGNORE` on `id` / `(group_id, sender_id, sender_seq)`, returns `inserted: false`, suppresses duplicate notifications/relays. |
+| 4 | **`8011` / `8012` connection flap mid-fan-out** | Phone A sends `M5` to `{B, C, D}`; C drops with `8012 STATUS_ENDPOINT_IO_ERROR` mid-send. | No stuck fan-out, guaranteed eventual delivery. | `Promise.allSettled` isolates C's failure so B and D receive immediately. C's receipt stays `PENDING`; existing `NetworkingCoordinator` backoff (`1s/2s/4s`) reconnects C and `GROUP_SYNC_REQUEST` delivers `M5`. |
+| 5 | **User forgets a 1-to-1 contact who is still in a shared group** | User taps **Forget Device** on Peer B in `peer/[id].tsx`, but A and B share active group G. | No SQLite FK crash; group history preserved. | `group_members` & `group_messages` hold denormalized profile snapshots without a restricting FK to `users(id)`. `forgetPeer(B)` deletes 1-to-1 `messages`/`files`/`users` safely; in group G, B's `trust_source` downgrades to `'GROUP_INTRODUCED'` and warning copy notes shared groups remain active until user leaves them. |
+| 6 | **Member leaves while offline** | Member B taps **Leave Group** while out of range; later B reconnects to A (or only to C). | Departed member never receives new messages or gets resurrected. | B writes a signed `GROUP_MEMBER_LEAVE` (`epoch = prev + 1`) and marks `groups.local_status = 'LEFT'`. Next time B connects to any member (even for a 1-to-1 chat), `GroupSyncCoordinator` flushes pending leave events first; peers apply tombstone and propagate it via `GROUP_STATE_SYNC`. |
+| 7 | **Creator leaves or uninstalls/reinstalls app** | Founding `CREATOR` uninstalls Pulse (loses Keystore key & UUID) or taps Leave. | Group stays alive & administrable without deadlocks. | Leaving/reinstalling creator does not break leaderless messaging. If zero `CREATOR`/`ADMIN` remain `ACTIVE`, deterministic fallback elects the lexicographically smallest `ACTIVE` `userId` (or earliest `joined_at` + `userId` tie-breaker) as acting `ADMIN` identically on every device with zero election traffic. |
+| 8 | **Invitee declines or invite times out offline** | Peer C taps **Decline** in Alerts, or never comes in range for weeks. | Clean UI state & no infinite retry loops. | Decline emits signed `GROUP_INVITE_DECLINE` (`DECLINED` tombstone). Offline unaccepted invites stay `INVITED (invite_delivered = 0)` silently in SQLite without polling; inviter sees `"Invited"` in Group Info and can cancel/remove (`GROUP_MEMBER_REMOVE`). |
+| 9 | **Group size exceeds concurrent Nearby links** | 12-person group in one auditorium; each phone can only sustain ~4 active Nearby endpoints. | Zero radio meltdowns; full group convergence. | Active auto-link budget caps simultaneous group links at 4 per phone with 400 ms stagger. Random/connected overlap forms a connected cluster graph where pairwise gossip propagates messages across all 12 phones within seconds. |
+| 10 | **App backgrounded during fan-out or media send** | User switches apps or locks screen mid-transfer. | Transfers finish reliably; idle radios still save battery. | `attachLifecycleListener` checks `FileTransferService.hasActiveTransfers() \|\| GroupFileTransferService.hasActiveTransfers()`. If active, `PulseTransferForegroundService` (`dataSync`) keeps radios alive; once idle past `BACKGROUND_GRACE_MS` (15 s), radios stop cleanly and resume on foreground. |
+| 11 | **Storage quota exceeded on group media** | Receiver taps Download on a 200 MB group video with only 120 MB free. | Prevent partial disk exhaustion & SQLite corruption. | `assertSufficientStorage(fileSize)` checks `ceil(fileSize * 1.2) + 50 MB` before sending `GROUP_FILE_REQUEST` or writing chunks, surfacing a friendly Alert without leaving `.tmp` artifacts behind. |
+| 12 | **Disconnect mid-paginated `GROUP_SYNC_RESPONSE`** | Peer disconnects after sending batch 1 of 4 (`hasMore = true`). | Zero partial corruption & resumable catch-up. | Each batch commits independently inside `DatabaseManager.runInTransaction`. On next reconnect, requester recomputes its updated `vectorClock` (now including batch 0–1) and pulls only batches 2–3! |
+| 13 | **TOFU key mismatch inside a group** | Peer B reinstalls Pulse or a spoofed device claims B's `userId` with a different EC P-256 public key. | Prevent impersonation & forged relay injection. | `HELLO` / `originSignature` check detects `incomingPubKey !== group_members.public_key`. Pulse sets `key_mismatch_warning = 1`, drops invalid-signature messages, halts auto-sync with the mismatched endpoint, and displays a prominent `Key Changed ⚠️` banner in Group Info until explicitly resolved. |
+| 14 | **Out-of-order receipt arrival** | `GROUP_READ_RECEIPT` arrives via gossip before `GROUP_MESSAGE_ACK`, or before the local receipt row transitions to `DELIVERED`. | Receipt status never regresses (`READ` never reverts to `DELIVERED`). | Receipt transitions are strictly monotonic (`PENDING < DELIVERED < READ`). `markDelivered` uses `WHERE status = 'PENDING'`; `markRead` uses `WHERE status IN ('PENDING', 'DELIVERED')` and backfills `delivered_at = COALESCE(delivered_at, read_at)`. |
+| 15 | **Simultaneous dual-side reconnect race** | Phone A and Phone B both tap Connect or auto-reconnect to each other at the exact same millisecond. | Avoid `8003`/`8009` deadlocks & duplicate sync rounds. | Deterministic tie-breaker: only the peer with lexicographically smaller `userId` initiates automatic group reconnect (`selfId < peerId`), while both handle `8003 STATUS_ALREADY_CONNECTED` cleanly via existing `NetworkingCoordinator` logic and `syncSessionId` / `2_000 ms` debounce. |
+| 16 | **Relayed message arrives before member's `GROUP_MEMBER_ADD`** | Phone C receives a gossiped message from new member D before D's `GROUP_MEMBER_ADD` event reaches C. | Never drop valid messages permanently due to unknown pubkey. | `handleGroupSyncRequest` always sends `GROUP_STATE_SYNC` **before** `GROUP_SYNC_RESPONSE` whenever `membershipEpoch` differs. If an unknown sender still slips through, C requests `GROUP_STATE_SYNC` from the relay peer and retries verification on arrival. |
+
+---
+
+## 8. UI/UX Architecture (Monochrome White & Obsidian)
+
+All screens adhere strictly to Pulse's existing borderless tonal hierarchy defined in `src/theme/colors.ts`:
+
+- **Light theme:** Canvas `#F5F6F8`, Elevated Bento Tile `#FFFFFF`, Muted Pill `#EFEFF2`, Primary Accent `#111214` (text `#FFFFFF`), Primary Text `#0E0F12`, Secondary `#646872`, Muted `#9499A3`.
+- **Dark theme:** Canvas `#0A0B0D`, Elevated Bento Tile `#14161A`, Muted Pill `#1D2026`, Primary Accent `#F5F6F8` (text `#0E0F12`), Primary Text `#F5F6F8`, Secondary `#9BA0AA`, Muted `#686D78`.
+- **Semantic badges only where functional:** `success` (`#16A34A` / `#22C55E`) for connected dots, `warning` (`#D97706` / `#F59E0B`) for TOFU key warnings, `danger` (`#DC2626` / `#EF4444`) for Leave/Remove destructive actions.
+
+### 8.1 Navigation Route Additions (`src/app/_layout.tsx`)
+
+```text
+src/app/
+├── _layout.tsx                 # Add Stack.Screens inside onboardingCompleted guard:
+│                               #   group/create (modal, slide_from_bottom)
+│                               #   group/[id] (slide_from_right)
+│                               #   group/[id]/info (formSheet, detents [0.65, 0.92])
+├── (tabs)/
+│   ├── index.tsx               # Radar (update top-right Alerts bell badge count)
+│   ├── chats.tsx               # Unified Direct + Groups list with filter pills & "+ New Group"
+│   └── profile.tsx             # Add optional "Auto-download group voice notes (< 512 KB)" toggle
+├── alerts.tsx                  # Add "Group Invites" section above "Connection Requests"
+├── chat/[id].tsx               # Existing 1-to-1 thread (untouched)
+├── peer/[id].tsx               # Existing peer sheet (show shared groups count if forgetting)
+└── group/
+    ├── create.tsx              # New Group modal
+    └── [id]/
+        ├── index.tsx           # Group Chat Thread screen
+        └── info.tsx            # Group Info & Member Management sheet
+```
+
+### 8.2 Screen-by-Screen Specifications
+
+#### 1. Unified `Chats` Tab (`src/app/(tabs)/chats.tsx`)
+- **Header Row:** `"Messages"` title on the left + crisp monochrome pill button **`+ New Group`** (`backgroundColor: colors.accent`, `color: colors.accentText`) on the right.
+- **Filter Pills (below search bar):** Three compact borderless pills — **`All`** | **`Direct`** | **`Groups`** (`surfaceMuted` inactive, `accent` active).
+- **Group Row Card (`surface` bento tile):**
+  - Left: Circular `surfaceMuted` avatar displaying the group emoji + small stacked member count badge (`5`).
+  - Middle: Group name (`textPrimary`), last message preview prefixed with sender name (`"Priya: Meet at Gate 4"` or `"Anmol: 🎤 Voice note"`).
+  - Right: Relative timestamp (`now`, `4m`), unread count pill (`accent` background), and subtle live proximity micro-label (`"3/5 nearby"` with green dot if at least 1 member is connected).
+  - Tapping a direct row navigates to `/chat/[peerId]`; tapping a group row navigates to `/group/[groupId]`.
+
+#### 2. `Create Group` Modal (`src/app/group/create.tsx`)
+- **Top Bar:** Close (`X`), `"New Group"`, and **`Create`** CTA (disabled until name has at least 1 character and at least 1 peer is selected).
+- **Identity Bento Card:** Tappable emoji avatar tile (horizontal curated emoji strip: `🏔️ ✈️ 🏕️ ⚡ 🎧 🔥 🌊 🧭 🎓 🚀 🌿 🌙`) + borderless `TextInput` for group name (max 40 chars).
+- **Invite Policy Row:** Segmented toggle — **`Admins only`** (default) vs **`Anyone can add`**.
+- **Member Picker (Trusted Peers from `useConnectionStore.trustedPeers`):**
+  - Searchable checklist sorted by: **Connected now** → **In range** → **Offline**.
+  - Each row shows status subtitle (`"Connected"` / `"In range"` / `"Offline · invites on reconnect"`).
+  - Live counter (`3 / 16 selected`); soft-cap hint pill appears calmly at 9+ members; selection locks at 16 (`MAX_GROUP_MEMBERS`).
+
+#### 3. `Group Thread` (`src/app/group/[id]/index.tsx`)
+- **Header:** Back button, tappable Group Avatar + Name + live subtitle (`"3 of 5 nearby · Tap for info"`) navigating to `/group/[id]/info`, plus a subtle **"Sync now"** refresh icon when in-range members exist.
+- **Security / Status Banners (conditional, borderless tonal):**
+  - Read-only banner if `local_status === 'LEFT' || 'REMOVED'`: *"You are no longer in this group. History is kept offline on this device."* (hides composer).
+  - Warning banner if any active member has `key_mismatch_warning === 1`: *"A member's security key changed. Tap Group Info to review."*
+- **Message List (`@shopify/flash-list`):**
+  - **Consecutive-sender bubble grouping:** When the same sender posts consecutive messages within 2 minutes, collapse repeated avatar & display name above the bubble and tighten vertical gap (`3px` vs `10px`).
+  - **Incoming bubbles (`surface`):** Small circular emoji avatar on the bottom-left of the group, subtle `textSecondary` sender name on top, crisp text/image/voice-note content.
+  - **Outgoing bubbles (`accent`):** Right-aligned with compact aggregated receipt indicator (`✓` Pending, `✓✓ 2/4` Partial, `✓✓` Delivered all, accent `✓✓` Seen all).
+  - **System events:** Centered muted pill (`surfaceMuted`) for `"Anmol created the group"`, `"Priya joined"`, `"Rohan left"`.
+  - **Media & Voice Notes:** Reuses `VoiceNoteBubble` and image lightbox from Stage 4/5; remote undownloaded media renders a clean monochrome download pill (`"Photo · 2.4 MB · Tap to download"` or live progress bar `%` + speed).
+- **Long-Press Message Info Sheet (`GroupMessageInfoSheet.tsx`):**
+  - Shows message preview + **Read by (N)**, **Delivered to (N)**, and **Pending (N)** member lists with timestamps and a subtle `"Synced via relay"` chip when `receivedViaRelay === 1`.
+- **Composer:** Identical monochrome composer to `src/app/chat/[id].tsx` (attachment tray for Photo / Camera / File + hold/tap Mic for `expo-audio` voice notes + text input + Send button).
+
+#### 4. `Group Info` Sheet (`src/app/group/[id]/info.tsx`)
+- **Header Tile:** Large group emoji + name + `"Created by <name>"` + inline **Edit** button for `CREATOR`/`ADMIN`.
+- **Members Bento Card (`N / 16`):**
+  - Lists `ACTIVE` members first, then `INVITED` (pending acceptance), with role pill (`Creator` / `Admin`), live link badge (`Connected` / `In range` / `Offline`), and `Key Changed ⚠️` indicator if applicable.
+  - **`+ Add Members`** row (visible if authorized by role & `invitePolicy`, and `count < 16`).
+  - Tapping a member (as Creator/Admin) opens an action sheet: **View Peer Info** (if 1-to-1 trusted), **Make/Remove Admin** (Creator only), or **Remove from Group**.
+- **Actions Bento Card:**
+  - **Mute notifications** toggle (`groups.is_muted`).
+  - **Leave Group** (`danger` text, confirmation dialog explaining offline tombstone behavior).
+  - **Delete Local History** (only shown after `LEFT` / `REMOVED` to purge local SQLite rows & group files).
+
+#### 5. `Alerts` Modal (`src/app/alerts.tsx`) & Radar Bell Badge
+- Add a **`Group Invites`** section above **`Connection Requests`** backed by `useGroupStore((s) => s.pendingInvites)`:
+  - Card shows group emoji, group name, `"Invited by <displayName> · <N> members"`, and crisp **`Accept`** (`accent`) + **`Decline`** (`surfaceMuted`) buttons.
+  - Accepting commits `GROUP_INVITE_ACCEPT`, sends to inviter, and navigates directly to `/group/[groupId]`.
+- Update top-right Alerts bell badge in `src/app/(tabs)/index.tsx` to `pendingConnectionsCount + pendingGroupInvitesCount`.
+
+---
+
+## 9. Phased Implementation Blueprint & Verification Matrix
+
+### 9.1 File-by-File Build Plan (4 Sub-Phases)
+
+#### Phase 6A — Database, Cryptography & Protocol Foundation (Zero UI Risk)
+| Action | File Path | Key Deliverables |
+| --- | --- | --- |
+| **Modify** | `modules/native-pulse-apis/android/src/main/java/expo/modules/nativepulseapis/KeystoreIdentityManager.kt` | Add `verifySignature(publicKeyBase64, data, signatureBase64): Boolean` using `SHA256withECDSA` + `X509EncodedKeySpec`. |
+| **Modify** | `modules/native-pulse-apis/android/src/main/java/expo/modules/nativepulseapis/NativePulseApisModule.kt` & `modules/native-pulse-apis/src/NativePulseApisModule.ts` | Expose `verifySignature` async bridge method + TS type. |
+| **Modify** | `src/core/database/migrations.ts` | Bump `DATABASE_VERSION = 2` and add `MIGRATION_V2_SQL` (all 8 `group_*` tables & indexes). |
+| **Modify** | `src/core/types/models.ts` | Add `GroupRecord`, `GroupMemberRecord`, `GroupEventRecord`, `GroupMessageRecord`, `GroupReceiptRecord`, `GroupFileAssetRecord`, `GroupSummary`. |
+| **Modify** | `src/core/networking/protocol/envelope.ts` | Add `GroupEventType` union into `PulseEventType`; export `getUtf8ByteLength`. |
+| **Create** | `src/core/networking/protocol/groups.ts` | All Zod v4 group schemas, canonical signing string builders, `GROUP_SYNC_BATCH_MAX_BYTES` packer helper. |
+| **Create** | `src/core/database/repositories/GroupRepository.ts` | Transactional CRUD, `mergeMemberRow` CRDT logic, Lamport clock allocation, contiguous `computeVectorClock`, idempotent message insert, receipt aggregation queries, and `getGroupSummaries`. |
+| **Create** | `src/core/database/repositories/GroupFileRepository.ts` | CRUD for `group_file_assets`, `group_file_deliveries`, and `group_file_chunks`. |
+
+**Exit Criteria 6A:** `pnpm run typecheck` passes; unit tests verify CRDT anti-resurrection merge, Lamport total ordering under simulated clock skew, contiguous vector-clock gap detection, canonical signature sign/verify round-trip, and 32 KB UTF-8 batch splitting.
+
+---
+
+#### Phase 6B — Group Messaging, Gossip Sync & Coordinator Wiring
+| Action | File Path | Key Deliverables |
+| --- | --- | --- |
+| **Modify** | `src/core/state/connectionStore.ts` | Upgrade `outgoingRequestEndpointId` to `outgoingRequestEndpointIds: Record<string, true>` and add `supportedFeatures: string[]` to `ActiveSession`. |
+| **Modify** | `src/core/networking/NetworkingCoordinator.ts` | Add `"GROUP_CHAT_V1"` to `SUPPORTED_FEATURES`, store peer `supportedFeatures` in `ActiveSession`, add staggered auto-connect queue (`400 ms` spacing, max 4 links, `selfId < peerId` initiator tie-breaker), and allow shared-active-group `idHint` recognition with strict TOFU public key match. |
+| **Create** | `src/core/state/groupStore.ts` | Zustand reactive projection hydrated from `GroupRepository` (`groups`, `pendingInvites`, `membersByGroup`, `messagesByGroup`, `receiptSummaryByMessage`, `activeGroupId`, `unreadGroupTotal`). |
+| **Create** | `src/core/sync/GroupMessagingService.ts` | `createGroup`, `acceptInvite`, `declineInvite`, `addMembers`, `removeMember`, `leaveGroup`, `updateGroupMeta`, `sendGroupTextMessage`, `markGroupRead`. |
+| **Create** | `src/core/sync/GroupSyncCoordinator.ts` | Subscribes to `onApplicationEnvelope` & `onPeerSessionReady`; implements invite flushing, 1-hop fan-out, pairwise vector-clock gossip (`GROUP_SYNC_REQUEST` / `GROUP_SYNC_RESPONSE`), `GROUP_STATE_SYNC` reconciliation, signature verification, implicit vector-clock ACKs, and watermark read receipts. |
+| **Modify** | `src/app/_layout.tsx` | Start `GroupSyncCoordinator.start()` alongside `SyncCoordinator.start()` after onboarding completes. |
+
+**Exit Criteria 6B:** `pnpm run typecheck` passes; integration tests with an in-memory mock `P2PTransport` prove 3-node A → B → C partition/rejoin convergence, duplicate suppression, and unauthorized-kick rejection.
+
+---
+
+#### Phase 6C — Monochrome Group UI, Unified Chats & Alerts Integration
+| Action | File Path | Key Deliverables |
+| --- | --- | --- |
+| **Modify** | `src/app/_layout.tsx` | Register `group/create`, `group/[id]/index`, and `group/[id]/info` routes inside `Stack.Protected`. |
+| **Modify** | `src/app/(tabs)/chats.tsx` | Add `+ New Group` pill, `All \| Direct \| Groups` filter tabs, merged recency-sorted conversation list with group rows (`3/5 nearby`, sender prefix, unread pill). |
+| **Modify** | `src/app/alerts.tsx` & `src/app/(tabs)/index.tsx` | Add **Group Invites** cards in `alerts.tsx`; include `pendingInvites.length` in Radar Alerts bell badge. |
+| **Create** | `src/app/group/create.tsx` | Monochrome `New Group` modal with emoji strip, name input, invite policy toggle, trusted-peer picker, and soft/hard cap indicators. |
+| **Create** | `src/app/group/[id]/index.tsx` | Group thread with `FlashList`, consecutive-sender grouping, system event pills, aggregated delivery ticks, sync trigger, and read-only / key-mismatch banners. |
+| **Create** | `src/components/GroupMessageInfoSheet.tsx` | Long-press per-member `Read / Delivered / Pending` inspection modal. |
+| **Create** | `src/app/group/[id]/info.tsx` | Group Info & Member Management formSheet (edit meta, add/remove members, role promotion, mute, leave, delete local history). |
+| **Modify** | `src/app/peer/[id].tsx` | Show shared-group notice when tapping **Forget Device** so user understands 1-to-1 deletion preserves group history. |
+
+**Exit Criteria 6C:** Visual review in both Light (`#F5F6F8`/`#FFFFFF`) and Dark (`#0A0B0D`/`#14161A`) modes; zero flicker tab transitions; `pnpm run typecheck` clean.
+
+---
+
+#### Phase 6D — Group Media, Voice Notes & Production Hardening
+| Action | File Path | Key Deliverables |
+| --- | --- | --- |
+| **Create** | `src/core/sync/GroupFileTransferService.ts` | Single-copy `sendGroupFile` / `sendGroupVoiceNote`, bounded 2-stream round-robin fan-out scheduler, receiver `downloadGroupFile` (`GROUP_FILE_REQUEST`), opportunistic peer-assisted seeding, SHA-256 verification, and `hasActiveTransfers()`. |
+| **Modify** | `src/app/_layout.tsx` | Start `GroupFileTransferService.start()`, pass combined `hasActiveTransfers()` to `attachLifecycleListener`, and union active file IDs for `cleanupOrphanedTempFiles`. |
+| **Modify** | `src/app/group/[id]/index.tsx` | Wire attachment tray (Photo / Camera / File), `expo-audio` voice note recorder, `VoiceNoteBubble` inline playback, image lightbox, and tap-to-download progress pills. |
+| **Modify** | `src/app/(tabs)/profile.tsx` | Include `group_file_assets` active IDs in *Clear temp cache* and add optional *"Auto-download group voice notes (`< 512 KB`)"* preference. |
+
+**Exit Criteria 6D:** Full end-to-end 2-phone & 3-phone physical Android QA matrix passed; `pnpm exec expo-doctor` and `pnpm run typecheck` both exit 0.
+
+---
+
+### 9.2 Physical Android Offline QA Matrix (2-Phone & 3-Phone)
+
+All tests run on physical Android devices (dev build via `pnpm exec expo run:android`) with **Airplane Mode ON + Bluetooth ON + Wi-Fi ON** (zero cellular, zero router/internet):
+
+| Test ID | Devices | Procedure | Pass Criteria |
+| --- | --- | --- | --- |
+| **QA-01: Create & Live Invite** | 2 phones (A, B) | A creates group `"Test Crew"` inviting connected peer B. B opens Alerts and taps **Accept**. | Invite card appears on B within 2 s; Alerts badge increments & clears on accept; B lands in `/group/[id]` with `"A created the group"` + `"B joined"`. |
+| **QA-02: Offline Queued Invite** | 2 phones (A, B) | Turn BT/Wi-Fi OFF on B. A creates group inviting B and sends 3 messages. Turn BT/Wi-Fi ON on B. | After `HELLO_ACK`, B receives `GROUP_INVITE` automatically; upon Accept, all 3 messages sync via `GROUP_SYNC_RESPONSE` with zero duplicates. |
+| **QA-03: 3-Phone Live Fan-Out & Receipts** | 3 phones (A, B, C) | All 3 in range & active. A sends `"Hello all"`. B keeps thread closed; C keeps thread open. | B & C receive within 2 s. A's bubble updates to `"Delivered 2/2 · Seen 1/2"`; Message Info shows C under **Read by** and B under **Delivered to**. |
+| **QA-04: A → B → C Offline Partition Relay** | 3 phones (A, B, C) | Put C in another room (BT/Wi-Fi OFF). A sends 5 messages to B. Now turn BT/Wi-Fi OFF on A, turn ON on C, bring B & C together. | Without A ever meeting C, B relays all 5 of A's messages to C, verified against A's EC P-256 public key. Exact order matches A & B; Message Info tags `"Synced via relay"`. |
+| **QA-05: Clock Skew Ordering Test** | 3 phones (A, B, C) | Manually set Phone B's Android system clock **+15 minutes ahead**. Run a 10-message back-and-forth conversation A → B → C → A. | Every reply renders strictly after the message it responded to on all 3 phones; `lamport_ts` ordering prevents B's replies from jumping out of sequence. |
+| **QA-06: Tombstone Anti-Resurrection** | 3 phones (A, B, C) | Take C offline. A removes B (`GROUP_MEMBER_REMOVE`). Bring C back online to A. | C's stale state (`B = ACTIVE`) does **not** resurrect B on A; C converges to `B = REMOVED`; subsequent messages from A do not deliver to B. |
+| **QA-07: Forget 1-to-1 Peer Safety** | 2 phones (A, B) | A and B share an active group and a 1-to-1 chat. A taps **Forget Device** on B in `peer/[id].tsx`. | Zero SQLite FK error; 1-to-1 chat clears; shared group thread & message history remain intact with B's name/avatar preserved. |
+| **QA-08: Group Photo & Voice Note Fan-Out + Backgrounding** | 3 phones (A, B, C) | A records a 15 s voice note and selects a 6 MB photo in the group. B & C tap Download; lock Phone A's screen mid-transfer. | `PulseTransferForegroundService` notification stays visible on A; both B & C finish with verified SHA-256; single copy stored on A (`pulse_outgoing`); audio plays through speaker cleanly. |
+| **QA-09: Peer-Assisted Media Download** | 3 phones (A, B, C) | A sends a 4 MB photo; B downloads it completely; A turns radios OFF; C reconnects to B and taps Download. | C pulls the photo chunks from B, verifies against A's signed `checksumSha256`, and renders the crisp image cleanly. |
+| **QA-10: Burst & Flap Stress Test** | 3 phones (A, B, C) | All 3 send 20 rapid messages each (60 total) while toggling Phone C's Bluetooth OFF for 10 s mid-burst, then ON. | Zero crashes, zero duplicate rows in `group_messages`, exact 60-message count and identical visual ordering on A, B, and C after convergence. |
