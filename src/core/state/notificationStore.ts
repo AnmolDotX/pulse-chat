@@ -1,5 +1,5 @@
-import { Vibration } from "react-native";
 import { create } from "zustand";
+import { HapticsManager } from "@/core/haptics/HapticsManager";
 
 export interface InAppNotification {
   id: string;
@@ -42,11 +42,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
 
     set({ current: notification });
 
-    try {
-      Vibration.vibrate(35);
-    } catch {
-      // Ignore vibration failures on unsupported hardware/emulators.
-    }
+    HapticsManager.medium();
 
     dismissTimer = setTimeout(() => {
       dismissTimer = null;

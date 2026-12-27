@@ -739,6 +739,27 @@ export const GroupRepository = {
     return result.changes;
   },
 
+  async upgradePeerTrustSourceToDirectTofu(
+    peerUserId: string
+  ): Promise<number> {
+    const db = await DatabaseManager.getDatabase();
+    const result = await db.runAsync(
+      "UPDATE group_members SET trust_source = 'DIRECT_TOFU', key_mismatch_warning = 0 WHERE user_id = ? AND trust_source = 'GROUP_INTRODUCED'",
+      [peerUserId]
+    );
+    return result.changes;
+  },
+
+  async clearMemberKeyMismatchWarningForPeer(
+    peerUserId: string
+  ): Promise<void> {
+    const db = await DatabaseManager.getDatabase();
+    await db.runAsync(
+      "UPDATE group_members SET key_mismatch_warning = 0 WHERE user_id = ?",
+      [peerUserId]
+    );
+  },
+
   // --------------------------------------------------------------------------
   // Lamport Clock & Messaging
   // --------------------------------------------------------------------------

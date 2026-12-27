@@ -25,12 +25,17 @@ export type PulseEventType =
   | "HELLO"
   | "HELLO_ACK"
   | "PEER_UNPAIRED"
+  | "PAIR_REQUEST"
+  | "PAIR_ACCEPT"
+  | "PAIR_DECLINE"
+  | "PAIR_CANCEL"
   | "PING"
   | "PONG"
   | "ERROR"
   | "MESSAGE"
   | "MESSAGE_ACK"
   | "READ_RECEIPT"
+  | "TYPING"
   | "SYNC_REQUEST"
   | "SYNC_RESPONSE"
   | "FILE_OFFER"
@@ -51,15 +56,52 @@ export const helloPayloadSchema = z.object({
   publicKey: z.string().min(1),
   supportedFeatures: z.array(z.string()).default([]),
   maxPayloadSize: z.number().int().positive().default(MAX_CONTROL_PAYLOAD_BYTES),
+  isFreshPair: z.boolean().optional().default(false),
 });
 
 export type HelloPayload = z.infer<typeof helloPayloadSchema>;
 
 export const peerUnpairedPayloadSchema = z.object({
   reason: z.enum(["FORGOT_DEVICE"]).default("FORGOT_DEVICE"),
+  scope: z.enum(["DIRECT_ONLY", "ALL"]).default("ALL"),
 });
 
 export type PeerUnpairedPayload = z.infer<typeof peerUnpairedPayloadSchema>;
+export type PeerUnpairedScope = PeerUnpairedPayload["scope"];
+
+export const pairRequestPayloadSchema = z.object({
+  displayName: z.string().min(1).max(30),
+  avatarType: z.enum(["emoji", "image"]).default("emoji"),
+  avatarValue: z.string().nullable(),
+  publicKey: z.string().min(1),
+  sharedGroupId: z.string().min(1).optional(),
+  sharedGroupName: z.string().min(1).max(40).optional(),
+});
+
+export type PairRequestPayload = z.infer<typeof pairRequestPayloadSchema>;
+
+export const pairAcceptPayloadSchema = z.object({
+  displayName: z.string().min(1).max(30),
+  avatarType: z.enum(["emoji", "image"]).default("emoji"),
+  avatarValue: z.string().nullable(),
+  publicKey: z.string().min(1),
+});
+
+export type PairAcceptPayload = z.infer<typeof pairAcceptPayloadSchema>;
+
+export const pairDeclinePayloadSchema = z.object({
+  reason: z
+    .enum(["DECLINED", "TIMEOUT", "KEY_MISMATCH"])
+    .default("DECLINED"),
+});
+
+export type PairDeclinePayload = z.infer<typeof pairDeclinePayloadSchema>;
+
+export const pairCancelPayloadSchema = z.object({
+  reason: z.enum(["CANCELLED"]).default("CANCELLED"),
+});
+
+export type PairCancelPayload = z.infer<typeof pairCancelPayloadSchema>;
 
 export const pulseEnvelopeSchema = z.object({
   protocol: z.literal(PULSE_PROTOCOL),

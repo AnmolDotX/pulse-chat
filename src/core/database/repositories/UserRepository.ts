@@ -103,6 +103,7 @@ export const UserRepository = {
         public_key = COALESCE(excluded.public_key, users.public_key),
         is_trusted = excluded.is_trusted,
         last_seen_at = excluded.last_seen_at,
+        created_at = CASE WHEN users.is_trusted = 0 AND excluded.is_trusted = 1 THEN excluded.created_at ELSE users.created_at END,
         updated_at = excluded.updated_at`,
       [
         peer.id,

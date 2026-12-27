@@ -1,14 +1,10 @@
-import { Platform } from "react-native";
 import { create } from "zustand";
-import NativePulseApisModule from "../../../modules/native-pulse-apis/src/NativePulseApisModule";
 import type { RadioStatus } from "../../../modules/native-pulse-apis/src/NativePulseApis.types";
+import { DEFAULT_ORB_THEME, ORB_THEMES_MAP, type OrbThemeId } from "@/theme/colors";
 import { DatabaseManager } from "../database/DatabaseManager";
 import { PermissionManager } from "../permissions/PermissionManager";
 import { IdentityService } from "../security/IdentityService";
 import type { LocalProfile } from "../types/models";
-
-export type ThemeMode = "system" | "light" | "dark";
-export type ResolvedTheme = "light" | "dark";
 
 interface AppStoreState {
   isBootstrapped: boolean;
@@ -18,8 +14,8 @@ interface AppStoreState {
   radioStatus: RadioStatus;
   radiosReady: boolean;
   onboardingCompleted: boolean;
-  themeMode: ThemeMode;
-  systemTheme: ResolvedTheme;
+  orbTheme: OrbThemeId;
+  hapticsEnabled: boolean;
 
   bootstrap: () => Promise<void>;
   refreshReadiness: () => Promise<{
@@ -29,8 +25,8 @@ interface AppStoreState {
   }>;
   setProfile: (profile: LocalProfile | null) => void;
   completeOnboarding: () => void;
-  setThemeMode: (mode: ThemeMode) => void;
-  setSystemTheme: (theme: ResolvedTheme) => void;
+  setOrbTheme: (theme: OrbThemeId) => void;
+  setHapticsEnabled: (enabled: boolean) => void;
 }
 
 const DEFAULT_RADIO_STATUS: RadioStatus = {
@@ -43,6 +39,10 @@ function computeRadiosReady(status: RadioStatus): boolean {
   return status.bluetoothEnabled && status.wifiEnabled && status.locationEnabled;
 }
 
+function isOrbThemeId(value: string | null): value is OrbThemeId {
+  return Boolean(value && value in ORB_THEMES_MAP);
+}
+
 export const useAppStore = create<AppStoreState>((set) => ({
   isBootstrapped: false,
   bootstrapError: null,
@@ -51,26 +51,25 @@ export const useAppStore = create<AppStoreState>((set) => ({
   radioStatus: DEFAULT_RADIO_STATUS,
   radiosReady: false,
   onboardingCompleted: false,
-  themeMode: "system",
-  systemTheme: "light",
+  orbTheme: DEFAULT_ORB_THEME,
+  hapticsEnabled: true,
 
   bootstrap: async () => {
     try {
       await DatabaseManager.initialize();
-      const [profile, permissionsGranted, radioStatus] = await Promise.all([
+      const [
+        profile,
+        permissionsGranted,
+        radioStatus,
+        storedOrbTheme,
+        storedHaptics,
+      ] = await Promise.all([
         IdentityService.getLocalIdentity(),
         PermissionManager.checkAllPermissions(),
         PermissionManager.getRadioStatus(),
+        DatabaseManager.getSetting("orb_theme").catch(() => null),
+        DatabaseManager.getSetting("haptics_enabled").catch(() => null),
       ]);
-
-      let systemTheme: ResolvedTheme = "light";
-      if (Platform.OS === "android") {
-        try {
-          systemTheme = NativePulseApisModule.getSystemTheme();
-        } catch {
-          systemTheme = "light";
-        }
-      }
 
       set({
         isBootstrapped: true,
@@ -80,7 +79,10 @@ export const useAppStore = create<AppStoreState>((set) => ({
         radioStatus,
         radiosReady: computeRadiosReady(radioStatus),
         onboardingCompleted: Boolean(profile) && permissionsGranted,
-        systemTheme,
+        orbTheme: isOrbThemeId(storedOrbTheme)
+          ? storedOrbTheme
+          : DEFAULT_ORB_THEME,
+        hapticsEnabled: storedHaptics !== "false",
       });
     } catch (error) {
       const message =
@@ -110,6 +112,15 @@ export const useAppStore = create<AppStoreState>((set) => ({
 
   setProfile: (profile) => set({ profile }),
   completeOnboarding: () => set({ onboardingCompleted: true }),
-  setThemeMode: (themeMode) => set({ themeMode }),
-  setSystemTheme: (systemTheme) => set({ systemTheme }),
+  setOrbTheme: (orbTheme) => {
+    set({ orbTheme });
+    void DatabaseManager.setSetting("orb_theme", orbTheme).catch(() => undefined);
+  },
+  setHapticsEnabled: (hapticsEnabled) => {
+    set({ hapticsEnabled });
+    void DatabaseManager.setSetting(
+      "haptics_enabled",
+      hapticsEnabled ? "true" : "false"
+    ).catch(() => undefined);
+  },
 }));

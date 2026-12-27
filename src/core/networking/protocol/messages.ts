@@ -26,6 +26,7 @@ export type ReadReceiptPayload = z.infer<typeof readReceiptPayloadSchema>;
 export const syncRequestPayloadSchema = z.object({
   lastReceivedSequence: z.number().int().min(0),
   missingMessageIds: z.array(z.string()).default([]),
+  sinceTimestamp: z.number().int().optional(),
 });
 
 export type SyncRequestPayload = z.infer<typeof syncRequestPayloadSchema>;
@@ -47,3 +48,10 @@ export const syncResponsePayloadSchema = z.object({
 });
 
 export type SyncResponsePayload = z.infer<typeof syncResponsePayloadSchema>;
+
+export const typingPayloadSchema = z.object({
+  isTyping: z.boolean(),
+  groupId: z.string().min(1).optional(),
+});
+
+export type TypingPayload = z.infer<typeof typingPayloadSchema>;

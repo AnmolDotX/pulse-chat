@@ -1,0 +1,256 @@
+---
+title: Group & Peer UX Flows
+description: Minimal-copy UX flows, exact prompt copy, wire semantics, and edge cases for disconnecting/forgetting shared-group peers and 1-to-1 pairing over an active group link.
+---
+
+# Group & Peer UX Flows
+
+Implementation-ready UX and protocol spec for the two highest-friction intersections between **1-to-1 TOFU chats** and **Offline Group Chat**:
+
+- **Flow A:** Disconnecting or forgetting a paired peer who also shares one or more active groups with you.
+- **Flow B:** Pairing 1-to-1 with a peer who is already connected via a shared group (`GROUP_INTRODUCED`).
+
+> **Design rule:** Pulse is monochrome, calm, and copy-minimal. Every dialog, sheet, banner, and chip below is capped to **one short title + one compact subtitle** (no multi-sentence paragraphs).
+
+---
+
+## Current Codebase Gaps (Why This Spec Exists)
+
+Grounded in the current implementation (`NetworkingCoordinator.ts`, `GroupRepository.ts`, `SyncCoordinator.ts`, `ConnectedDevicesSheet.tsx`, `peer/[id].tsx`, `group/[id]/info.tsx`, `alerts.tsx`):
+
+| Area | Current Behavior | Real-World Bug / UX Gap |
+| --- | --- | --- |
+| `disconnectPeer()` | Tears down Nearby link and calls `scheduleRediscovery(700)`. | `handleEndpointFound` sees the shared group and auto-reconnects ~1s later — fighting the user's tap. |
+| `forgetPeer()` (Sender) | Sends `PEER_UNPAIRED`, disconnects, downgrades `trust_source`, deletes `users` row. | No option to leave shared groups; disconnecting then auto-reconnecting causes radio churn (`8009`/`8012`). |
+| `PEER_UNPAIRED` (Receiver) | Calls `revokePeerTrust`, `disconnectPeer`, and sets red Radar `lastError`. | Never calls `downgradePeerTrustSourceToGroupIntroduced` (breaks `Group Info -> View peer info`); red Radar error is invisible inside Chats/Groups. |
+| `SyncCoordinator` | Runs `onPeerConnected` & handles `MESSAGE` for any active session. | Missing `isTrusted` gate: a `GROUP_INTRODUCED` peer could send or receive 1-to-1 messages over a group link. |
+| `promoteGroupPeerToTrusted()` | Silently inserts peer into `users` (`is_trusted = 1`) on Sender tap. | One-sided trust with zero Receiver consent; Receiver stays un-paired and has no `Requests` entry. |
+| `group/[id]/info.tsx` | Only shows `View peer info` when `trustSource === 'DIRECT_TOFU'`. | No way to pair 1-to-1 with a `GROUP_INTRODUCED` group member from Group Info. |
+
+---
+
+## Flow A — Disconnect or Forget a Shared-Group Peer
+
+### UX Architecture: Bottom Sheet over `Alert.alert`
+
+On Android, `Alert.alert` breaks cleanly only up to 2–3 very short button labels and cannot render group pills. When `sharedGroups.length > 0`, both **Disconnect** and **Forget Device** in `src/app/peer/[id].tsx` should open a compact **monochrome bottom sheet** (matching `ConnectedDevicesSheet` radius `24`, tonal buttons, zero walls of text). When `sharedGroups.length === 0`, keep the existing 2-button alert.
+
+### Shared-Group Context Strip (Compact Formatting)
+
+Display shared active groups as a single scannable line or pill strip above the actions:
+
+| Count | Format |
+| --- | --- |
+| 1 group | `In 1 shared group: Trek Crew` |
+| 2 groups | `In 2 shared groups: Trek Crew, Basecamp` |
+| 3+ groups | `In 4 shared groups: Trek Crew, Basecamp +2` |
+
+### Exact Copy & Choices
+
+#### A1. Tapping `Disconnect` on `peer/[id].tsx` (when `sharedGroups.length > 0`)
+
+- **Title:** `Disconnect Priya?`
+- **Subtitle:** `In 2 shared groups: Trek Crew, Basecamp`
+- **Micro-note (1 line, muted):** `Pauses direct & group sync with Priya until you reconnect.`
+- **Buttons:**
+  1. `Disconnect for now` (primary/tonal)
+  2. `Cancel` (ghost/muted)
+
+#### A2. Tapping `Forget Device` on `peer/[id].tsx` (when `sharedGroups.length > 0`)
+
+Gives the user a safe off-ramp (`Disconnect temporarily`) plus the two explicit trust choices so they never accidentally wipe group membership or wonder why the peer is still in a group:
+
+- **Title:** `Forget Priya?`
+- **Subtitle:** `In 2 shared groups: Trek Crew, Basecamp`
+- **Choices (stacked pill rows, 1-line title + 4–6 word sublabel):**
+  1. **`Disconnect temporarily`** — `Pause link; keep chat & groups`
+  2. **`Forget 1-to-1 only`** *(danger soft)* — `Delete DM history; stay in groups`
+  3. **`Forget & leave groups`** *(danger solid)* — `Delete DMs & leave 2 groups`
+  4. **`Cancel`** *(muted)*
+
+> **Single-group pluralization:** Use `leave group` (singular) when `sharedGroups.length === 1`, and `leave N groups` when `> 1`.
+
+---
+
+### Flow A State & Device Behavior Matrix
+
+```mermaid
+flowchart TD
+    Tap["User taps Forget on peer/[id]"] --> Check{"Shares active groups?"}
+    Check -- "No" --> Simple["Standard 2-button Forget alert"]
+    Check -- "Yes" --> Sheet["Action Sheet (lists shared groups)"]
+    Sheet --> Opt1["1. Disconnect temporarily"]
+    Sheet --> Opt2["2. Forget 1-to-1 only"]
+    Sheet --> Opt3["3. Forget & leave groups"]
+
+    Opt1 --> D1["Set 5m auto-connect pause -> disconnect Nearby link"]
+    Opt2 --> D2["Send PEER_UNPAIRED (DIRECT_ONLY) -> keep radio link UP -> delete 1-to-1 DB -> downgrade to GROUP_INTRODUCED"]
+    Opt3 --> D3["Send GROUP_MEMBER_LEAVE per group -> Send PEER_UNPAIRED (ALL) -> disconnect link -> delete 1-to-1 DB"]
+```
+
+| Dimension | 1. Disconnect Temporarily | 2. Forget 1-to-1 Only | 3. Forget & Leave Shared Group(s) |
+| --- | --- | --- | --- |
+| **Sender: Active Radio Link** | Dropped immediately (`transport.disconnect`). | **Kept UP** (no disconnect flap!) so group chat & file transfers continue seamlessly. | Dropped **after** `GROUP_MEMBER_LEAVE` + `PEER_UNPAIRED` flush (~150 ms). |
+| **Sender: Auto-Reconnect** | Paused for this peer (`manualDisconnectUntil = now + 5m`, cleared if user taps `Reconnect` or opens a shared group and taps `Sync`). | Link stays up via group; if later lost, `enqueueGroupAutoConnect` may reconnect for group sync only. | **Stopped permanently** (`findKnownGroupMemberByHint` returns `null`). Peer returns to Radar as a stranger if nearby. |
+| **Sender: 1-to-1 History & Trust** | Kept intact (`is_trusted = 1`, `DIRECT_TOFU`). | **Deleted** (`UserRepository.deletePeer` removes `users`, `messages`, `files`). | **Deleted** (`UserRepository.deletePeer` removes `users`, `messages`, `files`). |
+| **Sender: Group Membership & History** | Kept intact; group messages pause with this peer until reconnect. | **Kept intact**; `group_members.trust_source` downgraded to `GROUP_INTRODUCED`. | Leaves each shared group (`local_status = 'LEFT'`, history kept locally read-only until deleted). |
+| **Receiver: Active Radio Link** | Dropped (`onDisconnected` fires). Receiver's `enqueueGroupAutoConnect` respects a 30s remote-disconnect backoff so it doesn't spam reconnects. | **Kept UP** for shared group(s). | Dropped after `GROUP_MEMBER_LEAVE` + `PEER_UNPAIRED` arrive. |
+| **Receiver: 1-to-1 History & Trust** | Kept intact. | `UserRepository.revokePeerTrust(senderId)` (`is_trusted = 0`, 1-to-1 history kept locally read-only or hidden from `trustedPeers`), `downgradePeerTrustSourceToGroupIntroduced(senderId)` called! | Same `revokePeerTrust` + `downgradePeerTrustSourceToGroupIntroduced`; group marks Sender as `LEFT`. |
+| **Receiver: UI Feedback** | Status pill switches to `In range` / `Offline` (no alarm banner). | Neutral in-app toast/banner: **`Priya ended 1-to-1 pairing`** / `Still connected in Trek Crew` (auto-dismiss 4.5s; NOT red Radar error). | Neutral in-app toast/banner: **`Priya unpaired`** / `Left Trek Crew & disconnected`. |
+| **Receiver: 1-to-1 Chat Screen** | Shows `Offline · messages queued` as today. | If currently viewing `/chat/[senderId]`, composer locks with 1-line bar: `1-to-1 pairing ended · Pair again from Trek Crew`. | If viewing `/chat/[senderId]`, composer locks with 1-line bar: `Priya unpaired from this device`. |
+
+### Flow A Edge Cases
+
+| Edge Case | Required Behavior |
+| --- | --- |
+| **Sender forgets while Receiver is offline** | Option 2 (`Forget 1-to-1 only`): Sender cleans local DB immediately and stores a lightweight tombstone (`unpaired_peers` or `lastUnpairedAt` in `group_members` / local table). Next time they connect over the group link, `HELLO` / `PEER_UNPAIRED { scope: "DIRECT_ONLY" }` replays once so Receiver revokes 1-to-1 trust cleanly instead of holding stale `DIRECT_TOFU` state. Option 3 (`Forget & leave`): Sender records signed `GROUP_MEMBER_LEAVE` events locally (flushed automatically to any other group member via `GroupSyncCoordinator.onPeerConnected` step 2!) and deletes the 1-to-1 peer locally. |
+| **Sender is the Group Creator** | Choosing `Forget & leave groups` works cleanly without extra prompts: `getEffectiveRole()` in `GroupMessagingService.ts` already deterministically promotes the lexicographically smallest active member to `ADMIN` on every device. |
+| **Active file transfer in progress** | Option 1 / Option 3 cancels active 1-to-1 file transfers with that peer (`FileTransferService.cancelForPeer`). Option 2 cancels active **1-to-1** transfers with that peer while allowing **group** file transfers over the kept radio link to finish. |
+| **1-to-1 traffic leakage after Option 2** | `SyncCoordinator` MUST check `isTrustedPeer(peerUserId)` in `onPeerConnected()` and before accepting `MESSAGE` / `SYNC_REQUEST` / `FILE_OFFER`. Any 1-to-1 envelope from a `GROUP_INTRODUCED` peer is dropped (and optionally answered with `PEER_UNPAIRED { scope: "DIRECT_ONLY" }` if the remote missed an offline unpair). |
+| **Disconnect auto-reconnect ping-pong** | Track `manualDisconnectPeers: Map<userId, number>` on Sender (`5 min` TTL, cleared on explicit `Reconnect`) and a short `remoteDisconnectBackoff: Map<userId, number>` (`30 s`) on Receiver when `onDisconnected` fires cleanly, preventing `enqueueGroupAutoConnect` from immediately undoing a user's Disconnect tap. |
+| **Group Info stale `View peer info` crash** | Because Receiver now runs `GroupRepository.downgradePeerTrustSourceToGroupIntroduced(senderId)` upon receiving `PEER_UNPAIRED`, `group/[id]/info.tsx` immediately stops offering `View peer info` (which previously routed to `Peer not found.`) and switches the member to `Pair 1-to-1`. |
+
+---
+
+## Flow B — 1-to-1 Pairing with an Already-Connected Group Peer (`GROUP_INTRODUCED`)
+
+### Why Explicit Receiver Consent Beats Silent One-Sided Promotion
+
+Replacing `promoteGroupPeerToTrusted()` with a mutual `PAIR_REQUEST` / `PAIR_ACCEPT` handshake fixes four fundamental issues:
+
+1. **Symmetric Trust State:** Both phones atomically create/enable `users.is_trusted = 1` and upgrade `group_members.trust_source` to `DIRECT_TOFU`. No half-paired state where Alice thinks she can DM Bob while Bob's `SyncCoordinator` drops her messages.
+2. **Real Privacy Boundary:** Joining a shared trip or event group does not grant every stranger in the group unsolicited DM access or persistent placement in your `Connected devices` list.
+3. **Zero Radio Disruption:** Pairing happens as a tiny JSON `PulseEnvelope` over the **already-authenticated group Nearby session** — no `8003 STATUS_ALREADY_CONNECTED` errors, no reconnect flicker, and declining never touches the transport link.
+4. **Explicit TOFU Key Confirmation:** Both sides verify the live session `publicKey` against the group's stored `publicKey` before committing it to `users`.
+
+---
+
+### Wire Protocol Additions (`src/core/networking/protocol/envelope.ts`)
+
+Add 4 lightweight control event types (and feature flag `"PAIR_OVER_GROUP_V1"` in `SUPPORTED_FEATURES`):
+
+| Type | Direction | Payload Schema | Purpose |
+| --- | --- | --- | --- |
+| `PAIR_REQUEST` | Sender → Receiver | `{ displayName, avatarType, avatarValue, publicKey, sharedGroupId, sharedGroupName }` | Request 1-to-1 pairing over existing link. |
+| `PAIR_ACCEPT` | Receiver → Sender | `{ displayName, avatarType, avatarValue, publicKey }` | Confirm mutual 1-to-1 trust. |
+| `PAIR_DECLINE` | Receiver → Sender | `{ reason: "DECLINED" \| "TIMEOUT" \| "KEY_MISMATCH" }` | Decline without touching link or group. |
+| `PAIR_CANCEL` | Sender → Receiver | `{ reason: "CANCELLED" }` | Withdraw pending request before Receiver responds. |
+
+Also extend `peerUnpairedPayloadSchema`:
+- `reason`: `"FORGOT_DEVICE"`
+- `scope`: `"DIRECT_ONLY" \| "ALL"` (defaults to `"ALL"` for backward compatibility with existing builds).
+
+---
+
+### Sequence Diagram (Happy Path & Decline Path)
+
+```mermaid
+sequenceDiagram
+    participant A as Sender (Alice)
+    participant Link as Existing Group Nearby Link
+    participant B as Receiver (Bob)
+
+    Note over A,B: Already connected via "Trek Crew" (GROUP_INTRODUCED)
+    A->>Link: Tap "Pair" -> send PAIR_REQUEST (via "Trek Crew")
+    Note over A: Chip shows "Requested" (tap to Cancel, 45s TTL)
+    Link->>B: Deliver PAIR_REQUEST
+    Note over B: Banner + Requests tab badge (+1)
+
+    alt Bob taps Accept
+        B->>B: Upsert users (is_trusted=1) + upgrade trust_source to DIRECT_TOFU
+        B->>Link: Send PAIR_ACCEPT
+        Link->>A: Deliver PAIR_ACCEPT
+        A->>A: Upsert users (is_trusted=1) + upgrade trust_source to DIRECT_TOFU
+        Note over A,B: Both can DM immediately; link never dropped
+    else Bob taps Decline
+        B->>Link: Send PAIR_DECLINE (reason: DECLINED)
+        Link->>A: Deliver PAIR_DECLINE
+        Note over A: Brief "Request declined" cue + 30s cooldown
+        Note over A,B: Link stays UP · Group membership & chat untouched
+    end
+```
+
+---
+
+### Sender Perspective
+
+#### Entry Points (All Consistent)
+
+| Surface | Element | Tap Behavior |
+| --- | --- | --- |
+| **`ConnectedDevicesSheet.tsx`** | Group-only row (`Connected · via group`) + **`Pair`** chip | Tapping **`Pair`** sends `PAIR_REQUEST`. Tapping the **row itself** opens a compact peer sheet (Avatar, Name, `Connected via Trek Crew`, TOFU fingerprint, primary **`Request 1-to-1 Pairing`** button) instead of silently opening `/chat/[id]`. |
+| **`group/[id]/info.tsx`** | Any `ACTIVE` member with `trustSource === 'GROUP_INTRODUCED'` | Tapping the member row opens the action sheet / alert: **`Pair 1-to-1`** (enabled if connected or in range; muted `Offline` label if out of range), **`Remove from group`** (if `canRemove`), and **`Cancel`**. |
+| **`group/[id]/index.tsx`** *(optional)* | Tapping a `GROUP_INTRODUCED` sender's avatar/name above a message bubble | Opens the same compact member sheet with **`Pair 1-to-1`**. |
+
+#### Sender States & Exact Micro-Copy
+
+| State | Chip / Button Label | Sub-status / Feedback | Tap Action |
+| --- | --- | --- | --- |
+| Connected via group | `Pair` | `Connected · via Trek Crew` | Sends `PAIR_REQUEST` |
+| In range (not linked yet) | `Pair` | `In range · via Trek Crew` | Auto-links via group (`requestConnection`), then sends `PAIR_REQUEST` on `handshakeComplete` (`Connecting…` → `Requested`) |
+| Offline | `Offline` *(disabled)* | `Move nearby to pair` | Disabled |
+| Pending outgoing (0–45s) | `Requested` *(or `Cancel`)* | `Waiting for Priya…` | Tapping opens 1-tap `Cancel request` (sends `PAIR_CANCEL`) |
+| Accepted | Row moves into `Connected devices` paired section | Banner: **`Paired with Priya`** / `1-to-1 chat ready` + **`Chat`** pill | Opens `/chat/[id]` |
+| Declined | `Declined` *(muted, 30s cooldown)* → resets to `Pair` | Toast: `Priya declined 1-to-1 pairing` | Disabled during 30s cooldown |
+| Timeout (45s) | Resets to `Pair` | Toast: `No response from Priya` | Can retry |
+| Peer went offline | Resets to `Offline` | Toast: `Priya went offline` | Disabled until in range |
+
+---
+
+### Receiver Perspective
+
+#### 1. In-App Notification Banner (`InAppNotificationBanner`)
+
+Triggered via `useNotificationStore.getState().notify(...)` (same gentle 35 ms vibration + chime as standard requests, auto-dismisses after 4.5s):
+
+- **Title:** `1-to-1 pair request`
+- **Body:** `Alice · via Trek Crew`
+- **Action Pill:** `View` → routes to `/(tabs)/alerts`
+
+#### 2. `Requests` Tab (`src/app/(tabs)/alerts.tsx`) & Tab Badge (`FloatingTabBar.tsx`)
+
+- `FloatingTabBar` badge count becomes:
+  `Object.keys(pendingIncoming).length + Object.keys(pendingIncomingPairRequests).length + pendingGroupInvitesCount`.
+- Inside `alerts.tsx`, render incoming 1-to-1 group pair requests in the main requests section (alongside Radar requests, visually distinct via the `via <GroupName>` subtitle — no confusing 4-digit Nearby auth code needed because the Nearby link is already authenticated and TOFU key is already verified against the group):
+  - **Title:** `Alice wants to pair 1-to-1`
+  - **Subtitle:** `via Trek Crew · now`
+  - **Warning pill (only if key mismatch):** `⚠ Key changed`
+  - **Buttons:** Circular Decline (`×`, `surfaceMuted`) and Circular Accept (`✓`, `accentSoft`) — identical geometry to existing request cards.
+
+#### 3. Receiver Accept vs. Decline Behavior
+
+| Action | Database & Store | Wire & Radio | Navigation / Feedback |
+| --- | --- | --- | --- |
+| **Accept (`✓`)** | Upserts `users` (`is_trusted = 1`, verified `publicKey`), runs `GroupRepository.upgradePeerTrustSourceToDirectTofu(userId)`, removes from `pendingIncomingPairRequests`, refreshes `trustedPeers`. | Sends `PAIR_ACCEPT` over existing link. **Radio link untouched.** Triggers `SyncCoordinator` ready hook for 1-to-1. | If no other pending requests remain, navigates straight to `/chat/[peerUserId]` (or shows inline `Open Chat →` card when multiple requests are queued — matching existing `alerts.tsx` behavior). |
+| **Decline (`×`)** | Removes from `pendingIncomingPairRequests`. **`users` untouched; `group_members` untouched.** | Sends `PAIR_DECLINE { reason: "DECLINED" }` over existing link. **Radio link stays UP.** Group messages & gossip continue with zero interruption. | Card disappears quietly. No modal or confirmation needed. |
+
+---
+
+### Flow B Edge Cases Matrix
+
+| Edge Case | Detection | Exact Handling (Both Devices) |
+| --- | --- | --- |
+| **1. Simultaneous pair requests (glare)** | Device receives `PAIR_REQUEST` from `senderId` while `outgoingPairRequests[senderId]` is active. | **If keys match:** auto-accept immediately on both sides! Each side sends `PAIR_ACCEPT` (idempotent), commits `users` (`is_trusted = 1`) + `DIRECT_TOFU`, clears both pending maps, and shows **`Paired with <Name>`** (`Chat` pill). **If either side has `keyMismatchWarning`:** do NOT auto-accept; downgrade glare to explicit key-mismatch prompt. |
+| **2. Peer goes offline before accepting** | `handleDisconnected(ev)` fires while `outgoingPairRequests[userId]` or `pendingIncomingPairRequests[userId]` is active. | **Sender:** clears outgoing entry, resets chip to `Offline`, shows quiet toast `Priya went offline`. **Receiver:** removes pending card from `Requests` immediately so user cannot tap Accept on a dead link. If Receiver tapped Accept in the same millisecond as disconnect, `sendEnvelopeToPeer` returns `false` → abort local trust commit and show `Priya went offline`. |
+| **3. Request timeout (45s TTL)** | Local `45_000 ms` timer (matching `INCOMING_REQUEST_TIMEOUT_MS`) fires on Receiver & Sender. | Receiver drops the card and sends best-effort `PAIR_DECLINE { reason: "TIMEOUT" }`. Sender clears `Requested` at 45s (even if `PAIR_DECLINE` was lost) and shows `No response from Priya`. |
+| **4. Sender cancels mid-flight (Accept/Cancel race)** | Sender taps `Cancel` → sends `PAIR_CANCEL`. Receiver taps `Accept` at the exact same instant. | **Normal cancel:** Receiver removes card quietly. **Race (Accept arrives at Sender after Cancel):** Sender ignores `PAIR_ACCEPT` because `outgoingPairRequests[peerId]` is gone, and immediately sends `PEER_UNPAIRED { scope: "DIRECT_ONLY" }` so Receiver doesn't stay asymmetrically paired. |
+| **5. Key mismatch warning** | `session.keyMismatchWarning === true`, OR `PAIR_REQUEST.publicKey !== group_members.publicKey`, OR `PAIR_REQUEST.publicKey !== session.publicKey`. | **Sender:** before sending, show compact warning alert: **`Key changed`** / `Priya's key doesn't match Trek Crew. Verify in person.` (`Cancel` \| `Request anyway`). **Receiver:** card shows amber/red **`⚠ Key changed`** chip; tapping `✓` pops a 2-button confirm (`Key doesn't match Trek Crew. Pair anyway?` → `Decline` \| `Pair anyway`). If confirmed, clear mismatch flag on explicit TOFU re-pin. |
+| **6. Peer leaves or is removed from shared group while request is pending** | `GROUP_MEMBER_LEAVE` / `GROUP_MEMBER_REMOVE` reduces shared active groups with `peerId` to `0`. | Keep the pending request valid **only while the active link is still up** (the user already saw it and can still Accept or Decline); if the link drops, Edge Case #2 cleans it up immediately. |
+| **7. Repeated pair spam after Decline** | Sender receives `PAIR_DECLINE { reason: "DECLINED" }`. | Set a `30 s` client-side cooldown (`pairDeclineCooldowns[peerId]`) on Sender showing muted `Declined` chip; Receiver also rate-limits duplicate `PAIR_REQUEST` from the same `senderId` within 30s of a decline. |
+| **8. Older app build without `PAIR_OVER_GROUP_V1`** | `NetworkingCoordinator.peerSupportsFeature(peerId, "PAIR_OVER_GROUP_V1") === false`. | Sender shows a 1-line cue: `Ask Priya to update Pulse to pair from a group` (never silently promotes one-sidedly). |
+
+---
+
+## Implementation Checklist (File Map)
+
+| File | Concrete Changes |
+| --- | --- |
+| `src/core/networking/protocol/envelope.ts` | Add `PAIR_REQUEST`, `PAIR_ACCEPT`, `PAIR_DECLINE`, `PAIR_CANCEL` types + Zod schemas; add optional `scope: "DIRECT_ONLY" \| "ALL"` to `peerUnpairedPayloadSchema`. |
+| `src/core/database/repositories/GroupRepository.ts` | Add `upgradePeerTrustSourceToDirectTofu(peerUserId: string): Promise<number>` (mirror of existing `downgradePeerTrustSourceToGroupIntroduced`). |
+| `src/core/state/connectionStore.ts` | Add `pendingIncomingPairRequests`, `outgoingPairRequests`, `pairDeclineCooldowns`, and `manualDisconnectUntil` maps + actions. |
+| `src/core/networking/NetworkingCoordinator.ts` | Add `PAIR_OVER_GROUP_V1` to `SUPPORTED_FEATURES`; update `disconnectPeer` (respect manual cooldown), `forgetPeer(userId, options?: { leaveSharedGroups?: boolean })`, `PEER_UNPAIRED` handler (honor `scope`, call `downgradePeerTrustSourceToGroupIntroduced`, use neutral `useNotificationStore`), and replace silent `promoteGroupPeerToTrusted` with `requestGroupPeerPairing`, `cancelGroupPeerPairing`, `acceptGroupPeerPairing`, `declineGroupPeerPairing` (with glare + 45s timeout + disconnect cleanup). |
+| `src/core/sync/SyncCoordinator.ts` | Gate `onPeerConnected`, `flushOutboxForPeer`, and incoming 1-to-1 `MESSAGE` / `SYNC_REQUEST` on `isTrustedPeer(peerUserId)`. |
+| `src/app/peer/[id].tsx` | Replace `Alert.alert` on shared-group peers with compact action sheets for Flow A1 (`Disconnect`) and Flow A2 (`Forget Device`: Disconnect temporarily / Forget 1-to-1 only / Forget & leave groups). |
+| `src/components/ConnectedDevicesSheet.tsx` | Wire group-only row & `Pair` chip to `requestGroupPeerPairing` / `cancelGroupPeerPairing` with `Pair` / `Connecting…` / `Requested` / `Declined` states. |
+| `src/app/group/[id]/info.tsx` | Add `Pair 1-to-1` option when tapping `GROUP_INTRODUCED` members (and live status for `Requested` / `Offline`). |
+| `src/app/(tabs)/alerts.tsx` & `src/components/FloatingTabBar.tsx` | Include `pendingIncomingPairRequests` in badge count and render 1-to-1 group pair cards (`via <GroupName>`, optional `⚠ Key changed` badge, Accept/Decline). |

@@ -11,17 +11,21 @@ import {
   readReceiptPayloadSchema,
   syncRequestPayloadSchema,
   syncResponsePayloadSchema,
+  typingPayloadSchema,
   type MessageAckPayload,
   type MessagePayload,
   type ReadReceiptPayload,
   type SyncMessageItem,
   type SyncRequestPayload,
   type SyncResponsePayload,
+  type TypingPayload,
 } from "@/core/networking/protocol/messages";
 import { useAppStore } from "@/core/state/appStore";
 import { useChatStore } from "@/core/state/chatStore";
 import { useConnectionStore } from "@/core/state/connectionStore";
+import { useGroupStore } from "@/core/state/groupStore";
 import { useNotificationStore } from "@/core/state/notificationStore";
+import { useTypingStore } from "@/core/state/typingStore";
 
 const SYNC_BATCH_MAX_BYTES = MAX_CONTROL_PAYLOAD_BYTES - 2048;
 
@@ -34,7 +38,14 @@ class SyncCoordinatorImpl {
   private started = false;
   private unsubEnvelope: (() => void) | null = null;
   private unsubReady: (() => void) | null = null;
+  private unsubPaired: (() => void) | null = null;
   private flushingPeers = new Set<string>();
+
+  private isTrustedPeer(peerUserId: string): boolean {
+    return useConnectionStore
+      .getState()
+      .trustedPeers.some((peer) => peer.id === peerUserId && peer.isTrusted);
+  }
 
   start(): void {
     if (this.started) return;
@@ -50,18 +61,25 @@ class SyncCoordinatorImpl {
       void this.onPeerConnected(peerUserId);
     });
 
+    this.unsubPaired = NetworkingCoordinator.onPeerPaired((peerUserId) => {
+      void this.onPeerConnected(peerUserId);
+    });
+
     void useChatStore.getState().refreshConversations();
   }
 
   stop(): void {
     this.unsubEnvelope?.();
     this.unsubReady?.();
+    this.unsubPaired?.();
     this.unsubEnvelope = null;
     this.unsubReady = null;
+    this.unsubPaired = null;
     this.started = false;
   }
 
   private async onPeerConnected(peerUserId: string): Promise<void> {
+    if (!this.isTrustedPeer(peerUserId)) return;
     await this.flushOutboxForPeer(peerUserId);
     await this.sendSyncRequest(peerUserId);
     await useChatStore.getState().refreshConversations();
@@ -116,9 +134,15 @@ class SyncCoordinatorImpl {
         peerUserId
       );
 
+    const peer = useConnectionStore
+      .getState()
+      .trustedPeers.find((p) => p.id === peerUserId);
     const payload: SyncRequestPayload = {
       lastReceivedSequence,
       missingMessageIds: [],
+      sinceTimestamp: peer?.createdAt
+        ? Math.max(0, peer.createdAt - 5000)
+        : undefined,
     };
     const envelope = createEnvelope({
       type: "SYNC_REQUEST",
@@ -169,6 +193,46 @@ class SyncCoordinatorImpl {
     await NetworkingCoordinator.sendEnvelopeToPeer(peerUserId, envelope);
   }
 
+  sendTypingStatus(peerUserId: string, isTyping: boolean): void {
+    const selfId = useAppStore.getState().profile?.id;
+    if (!selfId) return;
+    const connState = useConnectionStore.getState();
+    const ep = connState.userIdToEndpoint[peerUserId];
+    if (!ep || !connState.activeSessions[ep]?.handshakeComplete) return;
+
+    const payload: TypingPayload = { isTyping };
+    const envelope = createEnvelope({
+      type: "TYPING",
+      senderId: selfId,
+      recipientId: peerUserId,
+      conversationId: MessageRepository.getConversationId(selfId, peerUserId),
+      payload,
+    });
+    void NetworkingCoordinator.sendEnvelopeToPeer(peerUserId, envelope);
+  }
+
+  sendGroupTypingStatus(groupId: string, isTyping: boolean): void {
+    const selfId = useAppStore.getState().profile?.id;
+    if (!selfId) return;
+    const members = useGroupStore.getState().membersByGroup[groupId] ?? [];
+    const connState = useConnectionStore.getState();
+
+    for (const member of members) {
+      if (member.userId === selfId || member.state !== "ACTIVE") continue;
+      const ep = connState.userIdToEndpoint[member.userId];
+      if (!ep || !connState.activeSessions[ep]?.handshakeComplete) continue;
+
+      const payload: TypingPayload = { isTyping, groupId };
+      const envelope = createEnvelope({
+        type: "TYPING",
+        senderId: selfId,
+        recipientId: member.userId,
+        payload,
+      });
+      void NetworkingCoordinator.sendEnvelopeToPeer(member.userId, envelope);
+    }
+  }
+
   private async refreshUiForPeer(peerUserId: string): Promise<void> {
     const chatState = useChatStore.getState();
     await chatState.refreshConversations();
@@ -185,12 +249,31 @@ class SyncCoordinatorImpl {
     if (!selfId) return;
 
     switch (envelope.type) {
+      case "TYPING": {
+        const parsed = typingPayloadSchema.safeParse(envelope.payload);
+        if (!parsed.success) return;
+        const { isTyping, groupId } = parsed.data;
+        if (groupId) {
+          useTypingStore
+            .getState()
+            .setGroupTyping(groupId, envelope.senderId, isTyping);
+        } else {
+          if (!this.isTrustedPeer(envelope.senderId)) return;
+          useTypingStore
+            .getState()
+            .setDirectTyping(envelope.senderId, isTyping);
+        }
+        break;
+      }
+
       case "MESSAGE": {
+        if (!this.isTrustedPeer(envelope.senderId)) return;
         const parsed = messagePayloadSchema.safeParse(envelope.payload);
         if (!parsed.success) return;
 
         const payload = parsed.data;
         const peerId = envelope.senderId;
+        useTypingStore.getState().setDirectTyping(peerId, false);
         const conversationId = MessageRepository.getConversationId(
           selfId,
           peerId
@@ -232,6 +315,7 @@ class SyncCoordinatorImpl {
       }
 
       case "MESSAGE_ACK": {
+        if (!this.isTrustedPeer(envelope.senderId)) return;
         const parsed = messageAckPayloadSchema.safeParse(envelope.payload);
         if (!parsed.success) return;
 
@@ -244,6 +328,7 @@ class SyncCoordinatorImpl {
       }
 
       case "READ_RECEIPT": {
+        if (!this.isTrustedPeer(envelope.senderId)) return;
         const parsed = readReceiptPayloadSchema.safeParse(envelope.payload);
         if (!parsed.success) return;
 
@@ -256,6 +341,7 @@ class SyncCoordinatorImpl {
       }
 
       case "SYNC_REQUEST": {
+        if (!this.isTrustedPeer(envelope.senderId)) return;
         const parsed = syncRequestPayloadSchema.safeParse(envelope.payload);
         if (!parsed.success) return;
 
@@ -269,8 +355,11 @@ class SyncCoordinatorImpl {
           selfId,
           parsed.data.lastReceivedSequence
         );
+        const since = parsed.data.sinceTimestamp ?? 0;
+        const filtered =
+          since > 0 ? missing.filter((m) => m.createdAt >= since) : missing;
 
-        if (missing.length === 0) return;
+        if (filtered.length === 0) return;
 
         let batch: SyncMessageItem[] = [];
         const flushBatch = async () => {
@@ -287,7 +376,7 @@ class SyncCoordinatorImpl {
           batch = [];
         };
 
-        for (const msg of missing) {
+        for (const msg of filtered) {
           if (msg.messageType === "file") continue;
           const item: SyncMessageItem = {
             messageId: msg.id,
@@ -311,6 +400,7 @@ class SyncCoordinatorImpl {
       }
 
       case "SYNC_RESPONSE": {
+        if (!this.isTrustedPeer(envelope.senderId)) return;
         const parsed = syncResponsePayloadSchema.safeParse(envelope.payload);
         if (!parsed.success) return;
 
@@ -320,7 +410,13 @@ class SyncCoordinatorImpl {
           peerId
         );
 
+        const peer = useConnectionStore
+          .getState()
+          .trustedPeers.find((p) => p.id === peerId);
+        const minTs = peer?.createdAt ? Math.max(0, peer.createdAt - 5000) : 0;
+
         for (const item of parsed.data.messages) {
+          if (minTs > 0 && item.createdAt < minTs) continue;
           await MessageRepository.insertIncomingMessageIdempotent({
             id: item.messageId,
             conversationId,

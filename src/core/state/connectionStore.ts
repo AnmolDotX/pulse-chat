@@ -16,15 +16,40 @@ export interface ActiveSession {
   userId: string | null;
   displayName: string;
   avatarValue: string;
+  publicKey?: string;
   handshakeComplete: boolean;
   keyMismatchWarning: boolean;
   connectedAt: number;
   supportedFeatures: string[];
 }
 
+export interface IncomingPairRequest {
+  peerUserId: string;
+  endpointId: string;
+  displayName: string;
+  avatarType: "emoji" | "image";
+  avatarValue: string;
+  publicKey: string;
+  sharedGroupId: string | null;
+  sharedGroupName: string | null;
+  keyMismatchWarning: boolean;
+  receivedAt: number;
+}
+
+export interface OutgoingPairRequest {
+  peerUserId: string;
+  displayName: string;
+  sentAt: number;
+  status: "connecting" | "pending";
+}
+
 interface ConnectionStoreState {
   trustedPeers: PeerUser[];
   pendingIncoming: Record<string, IncomingConnectionRequest>;
+  pendingPairRequests: Record<string, IncomingPairRequest>;
+  outgoingPairRequests: Record<string, OutgoingPairRequest>;
+  pairDeclinedCooldowns: Record<string, number>;
+  manualDisconnectUntil: Record<string, number>;
   outgoingRequestEndpointId: string | null;
   outgoingRequestEndpointIds: Record<string, true>;
   activeSessions: Record<string, ActiveSession>;
@@ -34,6 +59,14 @@ interface ConnectionStoreState {
   setTrustedPeers: (peers: PeerUser[]) => void;
   addPendingIncoming: (request: IncomingConnectionRequest) => void;
   removePendingIncoming: (endpointId: string) => void;
+  addPendingPairRequest: (request: IncomingPairRequest) => void;
+  removePendingPairRequest: (peerUserId: string) => void;
+  setOutgoingPairRequest: (request: OutgoingPairRequest) => void;
+  removeOutgoingPairRequest: (peerUserId: string) => void;
+  setPairDeclinedCooldown: (peerUserId: string, until: number) => void;
+  clearPairDeclinedCooldown: (peerUserId: string) => void;
+  setManualDisconnectUntil: (peerUserId: string, until: number) => void;
+  clearManualDisconnectUntil: (peerUserId: string) => void;
   setOutgoingRequestEndpointId: (endpointId: string | null) => void;
   addOutgoingRequest: (endpointId: string) => void;
   removeOutgoingRequest: (endpointId: string) => void;
@@ -45,6 +78,10 @@ interface ConnectionStoreState {
 export const useConnectionStore = create<ConnectionStoreState>((set) => ({
   trustedPeers: [],
   pendingIncoming: {},
+  pendingPairRequests: {},
+  outgoingPairRequests: {},
+  pairDeclinedCooldowns: {},
+  manualDisconnectUntil: {},
   outgoingRequestEndpointId: null,
   outgoingRequestEndpointIds: {},
   activeSessions: {},
@@ -67,6 +104,70 @@ export const useConnectionStore = create<ConnectionStoreState>((set) => ({
       const next = { ...state.pendingIncoming };
       delete next[endpointId];
       return { pendingIncoming: next };
+    }),
+
+  addPendingPairRequest: (request) =>
+    set((state) => ({
+      pendingPairRequests: {
+        ...state.pendingPairRequests,
+        [request.peerUserId]: request,
+      },
+    })),
+
+  removePendingPairRequest: (peerUserId) =>
+    set((state) => {
+      if (!state.pendingPairRequests[peerUserId]) return state;
+      const next = { ...state.pendingPairRequests };
+      delete next[peerUserId];
+      return { pendingPairRequests: next };
+    }),
+
+  setOutgoingPairRequest: (request) =>
+    set((state) => ({
+      outgoingPairRequests: {
+        ...state.outgoingPairRequests,
+        [request.peerUserId]: request,
+      },
+    })),
+
+  removeOutgoingPairRequest: (peerUserId) =>
+    set((state) => {
+      if (!state.outgoingPairRequests[peerUserId]) return state;
+      const next = { ...state.outgoingPairRequests };
+      delete next[peerUserId];
+      return { outgoingPairRequests: next };
+    }),
+
+  setPairDeclinedCooldown: (peerUserId, until) =>
+    set((state) => ({
+      pairDeclinedCooldowns: {
+        ...state.pairDeclinedCooldowns,
+        [peerUserId]: until,
+      },
+    })),
+
+  clearPairDeclinedCooldown: (peerUserId) =>
+    set((state) => {
+      if (!state.pairDeclinedCooldowns[peerUserId]) return state;
+      const next = { ...state.pairDeclinedCooldowns };
+      delete next[peerUserId];
+      return { pairDeclinedCooldowns: next };
+    }),
+
+  setManualDisconnectUntil: (peerUserId, until) =>
+    set((state) => ({
+      manualDisconnectUntil: {
+        ...state.manualDisconnectUntil,
+        [peerUserId]: until,
+      },
+    })),
+
+  clearManualDisconnectUntil: (peerUserId) =>
+    set((state) => {
+      if (!state.manualDisconnectUntil[peerUserId]) return state;
+      const next = { ...state.manualDisconnectUntil };
+      delete next[peerUserId];
+      return { manualDisconnectUntil: next };
     }),
 
   setOutgoingRequestEndpointId: (outgoingRequestEndpointId) =>
@@ -159,6 +260,10 @@ export const useConnectionStore = create<ConnectionStoreState>((set) => ({
   resetConnections: () =>
     set({
       pendingIncoming: {},
+      pendingPairRequests: {},
+      outgoingPairRequests: {},
+      pairDeclinedCooldowns: {},
+      manualDisconnectUntil: {},
       outgoingRequestEndpointId: null,
       outgoingRequestEndpointIds: {},
       activeSessions: {},

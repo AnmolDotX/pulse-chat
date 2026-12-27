@@ -19,6 +19,12 @@ export const DatabaseManager = {
     initPromise = (async () => {
       const db = await SQLite.openDatabaseAsync(DATABASE_NAME);
       await migrateDatabaseIfNeeded(db);
+      await db.execAsync(
+        `CREATE TABLE IF NOT EXISTS app_settings (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );`
+      );
       dbInstance = db;
       return db;
     })();
@@ -34,6 +40,23 @@ export const DatabaseManager = {
   async getDatabase(): Promise<SQLite.SQLiteDatabase> {
     if (dbInstance) return dbInstance;
     return this.initialize();
+  },
+
+  async getSetting(key: string): Promise<string | null> {
+    const db = await this.getDatabase();
+    const row = await db.getFirstAsync<{ value: string }>(
+      "SELECT value FROM app_settings WHERE key = ? LIMIT 1",
+      [key]
+    );
+    return row?.value ?? null;
+  },
+
+  async setSetting(key: string, value: string): Promise<void> {
+    const db = await this.getDatabase();
+    await db.runAsync(
+      "INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      [key, value]
+    );
   },
 
   /**

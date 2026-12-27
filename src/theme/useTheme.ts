@@ -1,30 +1,30 @@
-import { useColorScheme } from "react-native";
-import { useAppStore, type ThemeMode } from "@/core/state/appStore";
-import { Colors, type ThemeColors } from "./colors";
+import { useAppStore } from "@/core/state/appStore";
+import {
+  buildDarkThemeColors,
+  DEFAULT_ORB_THEME,
+  ORB_THEMES_MAP,
+  type OrbThemeConfig,
+  type OrbThemeId,
+  type ThemeColors,
+} from "./colors";
 
 export interface UseThemeResult {
   colors: ThemeColors;
-  isDark: boolean;
-  mode: ThemeMode;
-  setThemeMode: (mode: ThemeMode) => void;
+  isDark: true;
+  orbTheme: OrbThemeId;
+  orbConfig: OrbThemeConfig;
+  setOrbTheme: (theme: OrbThemeId) => void;
 }
 
 export function useTheme(): UseThemeResult {
-  const mode = useAppStore((s) => s.themeMode);
-  const systemTheme = useAppStore((s) => s.systemTheme);
-  const setThemeMode = useAppStore((s) => s.setThemeMode);
-  const rnColorScheme = useColorScheme();
-
-  const resolvedSystem = rnColorScheme === "dark" || rnColorScheme === "light"
-    ? rnColorScheme
-    : systemTheme;
-
-  const isDark = mode === "dark" || (mode === "system" && resolvedSystem === "dark");
+  const orbTheme = useAppStore((s) => s.orbTheme);
+  const setOrbTheme = useAppStore((s) => s.setOrbTheme);
 
   return {
-    colors: isDark ? Colors.dark : Colors.light,
-    isDark,
-    mode,
-    setThemeMode,
+    colors: buildDarkThemeColors(orbTheme),
+    isDark: true,
+    orbTheme,
+    orbConfig: ORB_THEMES_MAP[orbTheme] ?? ORB_THEMES_MAP[DEFAULT_ORB_THEME],
+    setOrbTheme,
   };
 }

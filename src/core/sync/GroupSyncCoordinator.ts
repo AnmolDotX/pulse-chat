@@ -32,6 +32,7 @@ import { useAppStore } from "@/core/state/appStore";
 import { useConnectionStore } from "@/core/state/connectionStore";
 import { useGroupStore } from "@/core/state/groupStore";
 import { useNotificationStore } from "@/core/state/notificationStore";
+import { useTypingStore } from "@/core/state/typingStore";
 import type {
   GroupInvitePolicy,
   GroupMemberRecord,
@@ -801,6 +802,15 @@ class GroupSyncCoordinatorImpl {
           // Relay might have sent message from a newly added member before GROUP_STATE_SYNC
           await this.sendSyncRequest(msg.groupId, envelope.senderId, true);
           return;
+        }
+
+        useTypingStore
+          .getState()
+          .setGroupTyping(msg.groupId, envelope.senderId, false);
+        if (msg.originSenderId !== envelope.senderId) {
+          useTypingStore
+            .getState()
+            .setGroupTyping(msg.groupId, msg.originSenderId, false);
         }
 
         const now = Date.now();
