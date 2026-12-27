@@ -4,6 +4,24 @@ import chatPreview from "../../assets/images/app-chat-preview.jpg";
 import radarPreview from "../../assets/images/app-radar-preview.jpg";
 import { GITHUB_URL } from "../../data/content";
 import NotifyButton from "../ui/NotifyButton.astro";
+
+// 100% pure code-based orb themes — order matches the WebGL2 shader modes (0..3)
+const ORBS = [
+  { id: "doom", name: "Doctor Doom", accent: "#22C55E", glow: "#86EFAC" },
+  { id: "spiderman", name: "Spider-Man", accent: "#EF4444", glow: "#FCA5A5" },
+  { id: "batman", name: "Batman", accent: "#38BDF8", glow: "#93C5FD" },
+  { id: "ultron", name: "Ultron", accent: "#3B82F6", glow: "#67E8F9" },
+] as const;
+
+// Two laps of the 4 orbs so the 5 slots (−2…+2) always have seamless wraparound
+// while gliding behind the obsidian phone frame.
+const ORB_ITEMS = Array.from({ length: ORBS.length * 2 }, (_, k) => ({
+  orb: k % ORBS.length,
+  slot: ((k + 4) % 8) - 4,
+}));
+const orbMeta = JSON.stringify(
+  ORBS.map(({ name, accent, glow }) => ({ name, accent, glow })),
+);
 ---
 
 <section class="hero">
@@ -49,7 +67,12 @@ import NotifyButton from "../ui/NotifyButton.astro";
     </div>
 
     <div class="hero-visual-col" data-hero-item>
-      <div class="hero-visual" data-hero-visual data-active-mode="0">
+      <div
+        class="hero-visual"
+        data-hero-visual
+        data-active-mode="0"
+        style={`--orb-accent: ${ORBS[0].accent}`}
+      >
         <div class="hero-glow" aria-hidden="true"></div>
 
         <!-- Floating pill top-right above phone -->
@@ -99,12 +122,107 @@ import NotifyButton from "../ui/NotifyButton.astro";
         <!-- Soft contact shadow underneath phone -->
         <div class="phone-shadow" aria-hidden="true"></div>
 
+        <!-- Flanking CSS/SVG orb conveyor: sits strictly BEHIND the phone frame (z-index: 1 < 3) -->
+        <div
+          class="orb-conveyor"
+          role="group"
+          aria-label="Orb themes"
+          data-orb-conveyor
+          data-orbs={orbMeta}
+        >
+          {
+            ORB_ITEMS.map((item) => {
+              const orb = ORBS[item.orb];
+              return (
+                <button
+                  type="button"
+                  class="orb-item"
+                  data-orb-item
+                  data-theme={orb.id}
+                  data-slot={item.slot}
+                  style={`--item-accent: ${orb.accent}; --item-glow: ${orb.glow}`}
+                  aria-label={`Show ${orb.name} orb`}
+                  aria-current={item.slot === 0 ? "true" : undefined}
+                  aria-hidden={item.slot === 0 || Math.abs(item.slot) > 2 ? "true" : undefined}
+                  tabindex={item.slot === 0 || Math.abs(item.slot) > 2 ? -1 : 0}
+                >
+                  <span class="orb-item-inner" aria-hidden="true">
+                    <span class="orb-mini-sphere">
+                      {orb.id === "doom" && (
+                        <svg viewBox="0 0 64 64" fill="none" class="orb-mini-svg">
+                          <path
+                            d="M17 20C24 27 29 31 32 32C37 33 44 26 49 21M20 45C27 38 30 35 32 32C35 37 40 43 46 47M32 13C31 20 33 26 32 32C31 38 33 45 31 52"
+                            stroke="currentColor"
+                            stroke-width="1.8"
+                            stroke-linecap="round"
+                            opacity="0.9"
+                          />
+                          <circle cx="32" cy="32" r="5" fill="currentColor" opacity="0.65" />
+                        </svg>
+                      )}
+                      {orb.id === "spiderman" && (
+                        <svg viewBox="0 0 64 64" fill="none" class="orb-mini-svg">
+                          <g stroke="currentColor" stroke-width="1.05" opacity="0.48">
+                            <circle cx="32" cy="32" r="14" />
+                            <circle cx="32" cy="32" r="23" />
+                            <path d="M32 7v50M7 32h50M14 14l36 36M50 14L14 50" />
+                          </g>
+                          <ellipse cx="32" cy="27.5" rx="3.2" ry="3.6" fill="currentColor" />
+                          <ellipse cx="32" cy="36" rx="4.2" ry="5.6" fill="currentColor" />
+                          <path
+                            d="M29 27L21 21L23 14M35 27L43 21L41 14M28 30L18 28L15 22M36 30L46 28L49 22M28 33L18 36L15 43M36 33L46 36L49 43M29 36L21 43L23 50M35 36L43 43L41 50"
+                            stroke="currentColor"
+                            stroke-width="1.5"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                          />
+                        </svg>
+                      )}
+                      {orb.id === "batman" && (
+                        <svg viewBox="0 0 64 64" fill="none" class="orb-mini-svg">
+                          <path
+                            d="M32 42C30.2 37.5 26 36 22 38.5C21.5 34.8 18.2 33.8 13.5 35.8C16 29.5 19.5 24.8 25.2 24.4C26.4 27.6 28.4 28.4 29.4 26.8L30.2 21.8L31.6 25.5H32.4L33.8 21.8L34.6 26.8C35.6 28.4 37.6 27.6 38.8 24.4C44.5 24.8 48 29.5 50.5 35.8C45.8 33.8 42.5 34.8 42 38.5C38 36 33.8 37.5 32 42Z"
+                            fill="currentColor"
+                          />
+                        </svg>
+                      )}
+                      {orb.id === "ultron" && (
+                        <svg viewBox="0 0 64 64" fill="none" class="orb-mini-svg">
+                          <circle
+                            cx="32"
+                            cy="32"
+                            r="20"
+                            stroke="currentColor"
+                            stroke-width="1.4"
+                            stroke-dasharray="5 4"
+                            opacity="0.65"
+                          />
+                          <circle
+                            cx="32"
+                            cy="32"
+                            r="12.5"
+                            stroke="currentColor"
+                            stroke-width="1.3"
+                            stroke-dasharray="3 3"
+                            opacity="0.85"
+                          />
+                          <circle cx="32" cy="32" r="4.8" fill="currentColor" />
+                        </svg>
+                      )}
+                    </span>
+                  </span>
+                </button>
+              );
+            })
+          }
+        </div>
+
         <!-- Center Phone Frame -->
         <div class="phone-frame">
           <div class="phone-bezel-sheen" aria-hidden="true"></div>
           <div class="phone-notch" aria-hidden="true"></div>
           <div class="phone-screen phone-screen--stack">
-            <!-- Panel 0: Radar (LCP eager image) -->
+            <!-- Panel 0: Radar (LCP eager image + standalone 3D WebGL2 volumetric orb) -->
             <div
               id="hero-panel-0"
               class="hero-screen-layer is-active"
@@ -120,6 +238,19 @@ import NotifyButton from "../ui/NotifyButton.astro";
                 loading="eager"
                 fetchpriority="high"
               />
+              <div class="orb-mask" aria-hidden="true"></div>
+              <div class="orb-aura" aria-hidden="true"></div>
+              <canvas class="orb-gl" data-orb-gl aria-hidden="true"></canvas>
+              <div class="orb-header-mask" aria-hidden="true">
+                <div class="orb-status">
+                  <span class="orb-status-dot"></span>
+                  <span>Discovering…</span>
+                </div>
+              </div>
+              <div class="orb-label" data-orb-label aria-hidden="true">
+                <span class="orb-label-prefix">Theme ·</span>
+                <span data-orb-name>{ORBS[0].name}</span>
+              </div>
             </div>
 
             <!-- Panel 1: Chat (lazy image) -->
@@ -204,3 +335,325 @@ import NotifyButton from "../ui/NotifyButton.astro";
     </div>
   </div>
 </section>
+
+<script>
+  const visual = document.querySelector<HTMLElement>("[data-hero-visual]");
+  const conveyor = document.querySelector<HTMLElement>("[data-orb-conveyor]");
+
+  if (visual && conveyor) {
+    type Orb = { name: string; accent: string; glow: string };
+    const ORBS: Orb[] = JSON.parse(conveyor.dataset.orbs || "[]");
+    const count = ORBS.length;
+    const items = Array.from(
+      conveyor.querySelectorAll<HTMLButtonElement>("[data-orb-item]"),
+    );
+    const label = visual.querySelector<HTMLElement>("[data-orb-label]");
+    const labelName = visual.querySelector<HTMLElement>("[data-orb-name]");
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const N = items.length;
+    const HOLD_MS = 5000;
+
+    let active = 0; // unbounded virtual index; theme = active mod count
+    let timer = 0;
+    let hovering = false;
+    let onScreen = true;
+    let chat = false;
+
+    const mod = (n: number, m: number) => ((n % m) + m) % m;
+    const wrap = (p: number) => mod(p + N / 2, N) - N / 2; // → [−4, 4)
+    const setSlot = (el: HTMLElement, slot: number, animate = true) => {
+      if (!animate) {
+        el.style.transition = "none";
+        el.dataset.slot = String(slot);
+        void el.offsetWidth;
+        el.style.transition = "";
+      } else el.dataset.slot = String(slot);
+    };
+
+    const layout = (prev: number) => {
+      const delta = active - prev;
+      items.forEach((el, k) => {
+        const pp = wrap(k - prev);
+        const p = wrap(k - active);
+        const q = pp - delta;
+        const cur = Number(el.dataset.slot);
+        if (Math.abs(p) <= 2 && (q !== p || cur !== p + delta)) {
+          // Enter from the appropriate offscreen side without crossing the phone
+          setSlot(el, Math.max(-4, Math.min(4, p + delta)), false);
+          setSlot(el, p);
+        } else if (q !== p && Math.abs(pp) <= 2) {
+          setSlot(el, Math.max(-4, Math.min(4, q)));
+        } else if (q !== p) {
+          setSlot(el, p, false);
+        } else {
+          setSlot(el, p);
+        }
+        const side = p !== 0 && Math.abs(p) <= 2;
+        el.tabIndex = side ? 0 : -1;
+        el.toggleAttribute("aria-current", p === 0);
+        if (side) el.removeAttribute("aria-hidden");
+        else el.setAttribute("aria-hidden", "true");
+      });
+    };
+
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (reduced || hovering || chat || !onScreen || document.hidden) return;
+      timer = window.setTimeout(() => go(active + 1), HOLD_MS);
+    };
+
+    const go = (to: number) => {
+      if (to === active) return schedule();
+      const prev = active;
+      const dir = Math.sign(to - prev);
+      active = to;
+      layout(prev);
+      const orb = ORBS[mod(active, count)];
+      visual.style.setProperty("--orb-accent", orb.accent);
+      if (labelName) {
+        labelName.textContent = orb.name;
+      }
+      if (label) {
+        if (!reduced)
+          label.animate(
+            [
+              { opacity: 0, transform: "translate(-50%, 4px)" },
+              { opacity: 1, transform: "translate(-50%, 0)" },
+            ],
+            { duration: 420, delay: 320, easing: "ease-out", fill: "backwards" },
+          );
+      }
+      gl?.to(mod(active, count), dir);
+      schedule();
+    };
+
+    items.forEach((el, k) => {
+      el.addEventListener("click", () => go(active + wrap(k - active)));
+      el.addEventListener("pointerenter", () => {
+        hovering = true;
+        schedule();
+      });
+      el.addEventListener("pointerleave", () => {
+        hovering = false;
+        schedule();
+      });
+    });
+    conveyor.addEventListener("focusin", () => {
+      hovering = true;
+      schedule();
+    });
+    conveyor.addEventListener("focusout", () => {
+      hovering = false;
+      schedule();
+    });
+
+    // ---- Standalone 3D volumetric WebGL2 orb shader (zero raster images) ----
+    const gl = (() => {
+      const cv = visual.querySelector<HTMLCanvasElement>("[data-orb-gl]");
+      const c = cv?.getContext("webgl2", { antialias: false });
+      if (!cv || !c) return null;
+      const FS = `#version 300 es
+precision highp float;
+uniform vec2 R;uniform float T,M,P,K,S;uniform vec3 A,B,C,D;out vec4 o;
+float pw(float x,float y){return pow(max(x,1e-4),y);}
+float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float n2(vec2 p){vec2 i=floor(p),f=fract(p);f*=f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1.,0.)),f.x),mix(h(i+vec2(0.,1.)),h(i+1.),f.x),f.y);}
+float fb(vec2 p){float v=0.,a=.5;for(int i=0;i<4;i++){v+=a*n2(p);p=p*2.05+1.7;a*=.5;}return v;}
+float sg(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;return length(pa-ba*clamp(dot(pa,ba)/dot(ba,ba),0.,1.));}
+float spi(vec2 q){
+  vec2 s=vec2(abs(q.x),q.y);
+  float d=min(length((s-vec2(0.,.13))/vec2(.1,.11))*.1-.1,length((s-vec2(0.,-.14))/vec2(.13,.19))*.13-.13);
+  d=min(d,min(sg(s,vec2(.07,.15),vec2(.28,.28)),sg(s,vec2(.28,.28),vec2(.21,.48)))-.022);
+  d=min(d,min(sg(s,vec2(.09,.1),vec2(.36,.17)),sg(s,vec2(.36,.17),vec2(.43,.34)))-.022);
+  d=min(d,min(sg(s,vec2(.09,.03),vec2(.36,-.05)),sg(s,vec2(.36,-.05),vec2(.43,-.26)))-.022);
+  d=min(d,min(sg(s,vec2(.07,-.04),vec2(.29,-.22)),sg(s,vec2(.29,-.22),vec2(.22,-.45)))-.022);
+  return d;
+}
+float bat(vec2 q){
+  vec2 b=vec2(abs(q.x),q.y);
+  float w=length(vec2(b.x/.66,(b.y+.02)/.3))*.3-.3;
+  w=max(w,-(length(b-vec2(.17,.24))-.15));
+  w=max(w,-(length(b-vec2(.17,-.26))-.15));
+  w=max(w,-(length(b-vec2(.42,-.24))-.16));
+  float hd=length(vec2(b.x/.09,(b.y-.09)/.1))*.09-.09;
+  float er=sg(b,vec2(.055,.11),vec2(.082,.26))-.017;
+  float tl=sg(b,vec2(0.,-.07),vec2(0.,-.26))-mix(.055,.004,clamp((-.07-b.y)/.19,0.,1.));
+  return min(w,min(hd,min(er,tl)));
+}
+vec4 orb(float m,vec2 p,float t,vec3 c1,vec3 c2){
+  float r=length(p),sr=.54,rr=r/sr;
+  float ed=smoothstep(1.015,.965,rr);
+  float nz=sqrt(max(0.,1.-min(rr*rr,1.)));
+  vec3 N=vec3(p/sr,nz);
+  float fr=pw(1.-nz,2.6);
+  float ky=max(dot(N,normalize(vec3(-.45,.55,.7))),0.);
+  float spc=pw(dot(N,normalize(vec3(-.35,.45,.82))),26.);
+  vec2 sp=p/(sr*(.55+.45*nz)),q=p/sr;
+  float hm=pw(smoothstep(.98,.48,r),1.65);
+  vec3 sc=vec3(0.),hl=vec3(0.);
+  if(m<.5){
+    float a=t*.14+(1.-min(rr,1.))*.55;
+    vec2 rq=mat2(cos(a),-sin(a),sin(a),cos(a))*sp;
+    float w=fb(rq*2.3+1.3*fb(rq*2.6+vec2(t*.18,-t*.12)));
+    float ck=pw(1.-abs(2.*w-1.),7.5)+pw(1.-abs(2.*fb(rq*4.2-t*.1)-1.),10.)*.55;
+    sc=vec3(.055,.07,.065)+vec3(.09,.11,.1)*(ky*(.55+.65*w))+vec3(.18,.24,.2)*spc*.45;
+    sc+=c1*(ck*1.45+fr*.72)+c2*(pw(ck,2.2)*1.15+nz*ck*.55);
+    float s=t*.22+r*2.4;vec2 sq=mat2(cos(s),-sin(s),sin(s),cos(s))*p*2.4;
+    float wp=smoothstep(.3,.86,fb(sq+1.3*fb(sq*1.3+t*.25)));
+    hl=(c1*.85+c2*.4*wp)*(wp*.75+.2);
+  }else if(m<1.5){
+    float ag=atan(sp.y,sp.x+1e-5),rp=length(sp);
+    float spk=pw(1.-abs(sin(ag*6.)),16.)*smoothstep(.14,.3,rp);
+    float sg2=rp*(1.-.07*abs(sin(ag*6.)));
+    float rng=pw(1.-abs(sin(sg2*15.-t*.55)),12.)*smoothstep(.18,.32,rp);
+    float wb=clamp(spk+rng,0.,1.);
+    float jt=fb(p*5.+floor(t*10.)*.37)*.6;
+    float ar=pw(1.-abs(sin(ag*2.+jt*3.14)),28.)*(.4+.6*fb(p*6.-t*2.2));
+    float sd=spi(q);
+    float sm=smoothstep(.02,-.008,sd),sgl=exp(-max(sd,0.)*14.);
+    sc=vec3(.09,.025,.03)+c1*(.18*ky+.26*pw(nz,1.8)+.64*fr)+vec3(1.,.72,.72)*spc*.35;
+    sc+=c1*(wb*.68+ar*.9+sgl*.65)+c2*(sm*1.05+wb*.25+ar*.45);
+    hl=c1*(.3+ar*1.05)+c2*ar*.55;
+  }else if(m<2.5){
+    float smk=fb(sp*2.6+vec2(t*.16,-t*.22)+fb(sp*3.1-t*.15));
+    float ep=floor(t*2.4),ph=fract(t*2.4);
+    float stk=step(.48,h(vec2(ep,3.1)))*exp(-ph*7.5);
+    float blt=pw(1.-abs(fb(p*3.4+vec2(ep*1.7,t*.35)+smk*1.4)*2.-1.),16.);
+    float lgt=blt*(.45+1.8*stk)+pw(1.-abs(fb(sp*3.+t*.22)*2.-1.),14.)*.42;
+    float bd=bat(q);
+    float bm=smoothstep(.018,-.008,bd),bgl=exp(-max(bd,0.)*11.);
+    sc=vec3(.032,.045,.068)+vec3(.06,.09,.14)*ky+vec3(.55,.78,1.)*spc*.45+c1*fr*.68;
+    sc+=vec3(.07,.11,.16)*smoothstep(.35,.8,smk)*nz+c1*(lgt*.85+bgl*.62)+c2*(bm*1.08+lgt*.65);
+    hl=c1*(.22+smk*.35+lgt*1.05)+c2*lgt*.6;
+  }else{
+    float cr=exp(-rr*rr*5.2);
+    float ck=pw(1.-abs(2.*fb(sp*3.2+vec2(0.,t*.28)+fb(sp*2.4-t*.2))-1.),11.);
+    float pls=.75+.25*pw(.5+.5*sin(t*3.2),3.);
+    float ag=atan(p.y,p.x+1e-5);
+    float r1=pw(1.-abs(sin((r*6.5-t*.55)*3.14159)),18.)*smoothstep(.25,.55,sin(ag*8.+t*1.4));
+    vec2 tp=vec2(p.x*.86-p.y*.5,(p.x*.5+p.y*.86)*2.1);
+    float ob=smoothstep(.032,0.,abs(length(tp)-.72))*smoothstep(.1,.5,sin(atan(tp.y,tp.x+1e-5)*10.-t*2.4));
+    float mt=step(.74,h(floor(sp*11.)+floor(t*4.5)))*.35*smoothstep(.15,.75,rr);
+    sc=vec3(.03,.05,.1)+vec3(.11,.18,.3)*ky+vec3(.75,.92,1.)*spc*.85+c1*fr*.78;
+    sc+=c1*(ck*1.15*pls+r1*.5+mt)+c2*(cr*1.35+ck*.55+mt*.7)+vec3(.92,.98,1.)*pw(cr,2.2)*.9;
+    hl=c1*(.25+ck*.55+r1*.6)+c2*(ob*.95+r1*.45);
+  }
+  vec3 hlo=hl*hm;
+  float ha=clamp(max(hlo.r,max(hlo.g,hlo.b))*1.15,0.,.82);
+  float al=clamp(ed+ha*(1.-ed),0.,1.);
+  vec3 col=sc*ed+hlo*(1.-ed);
+  return vec4(min(col,vec3(al)),al);
+}
+void main(){
+  vec2 p=(gl_FragCoord.xy-.5*R)/R.y*2.;
+  if(K>.999){o=orb(P,p,T,B,D);return;}
+  float ek=K*K*(3.-2.*K);
+  vec4 f0=orb(M,p+vec2(ek*.52*S,0.),T,A,C);
+  vec4 f1=orb(P,p-vec2((1.-ek)*.52*S,0.),T,B,D);
+  o=mix(f0,f1,ek);
+}`;
+      const VS = `#version 300 es
+layout(location=0)in vec2 v;void main(){gl_Position=vec4(v,0.,1.);}`;
+      const prog = c.createProgram()!;
+      for (const [type, src] of [
+        [c.VERTEX_SHADER, VS],
+        [c.FRAGMENT_SHADER, FS],
+      ] as const) {
+        const s = c.createShader(type)!;
+        c.shaderSource(s, src);
+        c.compileShader(s);
+        c.attachShader(prog, s);
+      }
+      c.linkProgram(prog);
+      if (!c.getProgramParameter(prog, c.LINK_STATUS)) return null;
+      c.useProgram(prog);
+      c.bindBuffer(c.ARRAY_BUFFER, c.createBuffer());
+      c.bufferData(
+        c.ARRAY_BUFFER,
+        new Float32Array([-1, -1, 3, -1, -1, 3]),
+        c.STATIC_DRAW,
+      );
+      c.enableVertexAttribArray(0);
+      c.vertexAttribPointer(0, 2, c.FLOAT, false, 0, 0);
+      const u = (k: string) => c.getUniformLocation(prog, k);
+      const [uR, uT, uM, uP, uK, uS, uA, uB, uC, uD] = [
+        "R", "T", "M", "P", "K", "S", "A", "B", "C", "D",
+      ].map(u);
+      const rgb = (hex: string) =>
+        [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+
+      const size = Math.round(cv.clientWidth * Math.min(devicePixelRatio || 1, 2));
+      cv.width = cv.height = size || 480;
+      c.viewport(0, 0, cv.width, cv.height);
+      c.uniform2f(uR, cv.width, cv.height);
+
+      let from = 0;
+      let target = 0;
+      let slideDir = 1;
+      let fadeStart = -1e9;
+      let raf = 0;
+      const t0 = performance.now();
+
+      const draw = (now: number) => {
+        const k = Math.min(1, (now - fadeStart) / 860);
+        c.uniform1f(uT, reduced ? 12 : ((now - t0) / 1000) % 1000);
+        c.uniform1f(uM, from);
+        c.uniform1f(uP, target);
+        c.uniform1f(uK, k);
+        c.uniform1f(uS, reduced ? 0 : slideDir);
+        c.uniform3fv(uA, rgb(ORBS[from].accent));
+        c.uniform3fv(uB, rgb(ORBS[target].accent));
+        c.uniform3fv(uC, rgb(ORBS[from].glow));
+        c.uniform3fv(uD, rgb(ORBS[target].glow));
+        c.clear(c.COLOR_BUFFER_BIT);
+        c.drawArrays(c.TRIANGLES, 0, 3);
+      };
+      const loop = (now: number) => {
+        draw(now);
+        raf = requestAnimationFrame(loop);
+      };
+      const sync = () => {
+        cancelAnimationFrame(raf);
+        raf = 0;
+        if (reduced) draw(performance.now() + 1e4);
+        else if (onScreen && !chat && !document.hidden)
+          raf = requestAnimationFrame(loop);
+      };
+      visual.dataset.gl = "on";
+      return {
+        sync,
+        to(idx: number, dir: number) {
+          from = target;
+          target = idx;
+          slideDir = dir || 1;
+          fadeStart = performance.now();
+          if (reduced) draw(fadeStart + 1e4);
+        },
+      };
+    })();
+
+    const refresh = () => {
+      schedule();
+      gl?.sync();
+    };
+
+    // Chat tab active → park the conveyor and the shader
+    new MutationObserver(() => {
+      chat = visual.dataset.activeMode !== "0";
+      refresh();
+    }).observe(visual, { attributes: true, attributeFilter: ["data-active-mode"] });
+
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver(
+        ([entry]) => {
+          onScreen = entry.isIntersecting;
+          visual.dataset.offscreen = onScreen ? "false" : "true";
+          refresh();
+        },
+        { threshold: 0.05 },
+      ).observe(visual);
+    }
+    document.addEventListener("visibilitychange", refresh);
+    refresh();
+  }
+</script>

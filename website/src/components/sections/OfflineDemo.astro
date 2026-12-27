@@ -31,7 +31,7 @@ const MINI_BARS = [30, 58, 82, 46, 92, 68, 40, 76, 54, 88, 38, 62];
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
               </svg>
-              <span>Cloud server</span>
+              <span>No cloud server</span>
             </div>
           </div>
 
@@ -218,10 +218,10 @@ const MINI_BARS = [30, 58, 82, 46, 92, 68, 40, 76, 54, 88, 38, 62];
 
     const renderState = () => {
       const bothOffline = airA && airB;
-      const bothOnline = !airA && !airB;
       const busy = phase !== "idle" && phase !== "delivered";
 
-      root.dataset.offline = bothOffline ? "true" : "false";
+      // Pulse ALWAYS routes direct phone-to-phone — never through a cloud server.
+      root.dataset.offline = "true";
       root.dataset.phase = phase;
 
       if (packet) {
@@ -231,16 +231,16 @@ const MINI_BARS = [30, 58, 82, 46, 92, 68, 40, 76, 54, 88, 38, 62];
         bubbleIn.classList.toggle("is-arrived", phase === "delivered");
       }
       if (ticks) {
-        ticks.textContent = bothOffline ? "✓✓" : "✓";
+        ticks.textContent = "✓✓";
       }
       if (captionEl) {
         captionEl.textContent = bothOffline
           ? phase === "direct"
             ? "Sending straight from phone to phone…"
-            : "Direct via Bluetooth & Wi-Fi — no SIM, router, or server."
-          : bothOnline
-            ? "Ordinary chat apps bounce every message through a cloud server."
-            : "Turn on Airplane mode on both phones to test direct offline delivery.";
+            : "Direct via Bluetooth & Wi-Fi — zero SIM, router, or server."
+          : phase === "direct"
+            ? "Still sending direct — never touches a cloud server…"
+            : "Always direct phone-to-phone, even with internet on. Flip Airplane on to test offline.";
       }
       if (countEl) {
         countEl.textContent = String(receivedCount);
@@ -291,23 +291,13 @@ const MINI_BARS = [30, 58, 82, 46, 92, 68, 40, 76, 54, 88, 38, 62];
         return;
       }
 
-      if (airA && airB) {
-        setPhase("direct");
-        schedule(() => {
-          receivedCount += 1;
-          setPhase("delivered");
-        }, 720);
-        schedule(() => setPhase("idle"), 2400);
-      } else {
-        setPhase("to-cloud");
-        schedule(() => setPhase("at-cloud"), 520);
-        schedule(() => setPhase("from-cloud"), 980);
-        schedule(() => {
-          receivedCount += 1;
-          setPhase("delivered");
-        }, 1500);
-        schedule(() => setPhase("idle"), 2900);
-      }
+      // Always deliver directly phone-to-phone regardless of Airplane toggle.
+      setPhase("direct");
+      schedule(() => {
+        receivedCount += 1;
+        setPhase("delivered");
+      }, 720);
+      schedule(() => setPhase("idle"), 2400);
     };
 
     toggleA?.addEventListener("click", () => {

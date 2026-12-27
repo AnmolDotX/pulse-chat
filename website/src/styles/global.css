@@ -654,6 +654,11 @@ button {
 }
 
 .hero-visual {
+  --orb-y: 211px; /* radar centre of the screenshot, in hero-visual coords */
+  --s1: 182px;
+  --s2: 238px;
+  --s3: 284px;
+  --s4: 320px;
   position: relative;
   width: 100%;
   max-width: 460px;
@@ -662,6 +667,7 @@ button {
   align-items: center;
   justify-content: center;
   padding: 20px 0 36px;
+  transition: --orb-accent 0.9s var(--ease);
 }
 
 .phone-shadow {
@@ -693,6 +699,29 @@ button {
   filter: blur(28px);
   pointer-events: none;
   z-index: 0;
+}
+
+/* Ambient accent glow synced to the active orb */
+.hero-glow::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 300px;
+  height: 300px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--orb-accent) 34%, transparent) 0%,
+    transparent 68%
+  );
+  opacity: 0.7;
+  transition: opacity 0.5s var(--ease);
+}
+
+.hero-visual[data-active-mode="1"] .hero-glow::after {
+  opacity: 0;
 }
 
 .phone-frame {
@@ -744,6 +773,7 @@ button {
 }
 
 .hero-screen-layer {
+  position: relative;
   grid-area: 1 / 1;
   width: 100%;
   height: 100%;
@@ -766,6 +796,350 @@ button {
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+/* ---------- Hero orb conveyor ---------- */
+
+@property --orb-accent {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #22c55e;
+}
+
+/* Subtle dark core mask covering the screenshot's static avatar during transitions */
+.orb-mask {
+  position: absolute;
+  left: 50%;
+  top: 32.52%;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(circle, #0b0c0e 58%, transparent 100%);
+  pointer-events: none;
+}
+
+/* WebGL2 energy field + CSS fallback aura, centred on the radar inside the screen */
+.orb-gl,
+.orb-aura {
+  position: absolute;
+  left: 50%;
+  top: 32.52%;
+  width: 240px;
+  height: 240px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+/* Standalone 3D CSS sphere fallback when WebGL2 is unavailable */
+.orb-aura {
+  width: 148px;
+  height: 148px;
+  border-radius: 50%;
+  background: radial-gradient(
+      circle at 36% 32%,
+      color-mix(in srgb, var(--orb-accent) 42%, #ffffff) 0%,
+      color-mix(in srgb, var(--orb-accent) 68%, #0a0b0d) 28%,
+      #0c0f14 58%,
+      transparent 66%
+    ),
+    radial-gradient(
+      circle,
+      color-mix(in srgb, var(--orb-accent) 42%, transparent) 44%,
+      transparent 74%
+    );
+}
+
+.hero-visual[data-gl="on"] .orb-aura {
+  display: none;
+}
+
+/* Opaque header mask covering the screenshot's baked-in top bar (pill + bell) */
+.orb-header-mask {
+  position: absolute;
+  top: 20px;
+  left: 0;
+  right: 0;
+  height: 42px;
+  padding-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0a0b0d;
+  pointer-events: none;
+}
+
+/* Single centered zen indicator matching the redesigned Pulse mobile app */
+.orb-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: rgba(236, 238, 241, 0.88);
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.orb-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--orb-accent);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--orb-accent) 55%, transparent);
+  animation: orbDotPulse 2.2s ease-out infinite;
+}
+
+.orb-label {
+  position: absolute;
+  left: 50%;
+  top: calc(32.52% + 76px);
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(16, 18, 22, 0.88);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--orb-accent) 26%, transparent);
+  color: #e6e8eb;
+  font-size: 0.62rem;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.orb-label-prefix {
+  color: rgba(236, 238, 241, 0.52);
+  margin-right: 4px;
+}
+
+/* Flanking CSS/SVG mini-orb track: strictly BEHIND .phone-frame (z-index: 1 < 3) */
+.orb-conveyor {
+  position: absolute;
+  left: 50%;
+  top: var(--orb-y);
+  width: 0;
+  height: 0;
+  z-index: 1;
+  pointer-events: none;
+  transition: opacity 0.4s var(--ease), visibility 0.4s;
+}
+
+.hero-visual[data-active-mode="1"] .orb-conveyor {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.orb-item {
+  --x: 0px;
+  --k: 0.72;
+  --o: 1;
+  position: absolute;
+  left: -48px;
+  top: -48px;
+  width: 96px;
+  height: 96px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+  pointer-events: auto;
+  -webkit-tap-highlight-color: transparent;
+  opacity: var(--o);
+  transform: translate3d(var(--x), 0, 0) scale(var(--k));
+  transition: transform 0.92s cubic-bezier(0.65, 0, 0.25, 1),
+    opacity 0.92s var(--ease), visibility 0.92s;
+}
+
+.orb-item:focus-visible {
+  outline: calc(2px / var(--k)) solid var(--ink);
+  outline-offset: calc(4px / var(--k));
+}
+
+.orb-item-inner {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transition: transform 0.3s var(--ease);
+}
+
+.orb-mini-sphere {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+  color: var(--item-glow);
+  background: radial-gradient(
+      circle at 32% 28%,
+      color-mix(in srgb, var(--item-glow) 34%, transparent) 0%,
+      transparent 44%
+    ),
+    radial-gradient(
+      circle at 52% 54%,
+      color-mix(in srgb, var(--item-accent) 42%, #0c0e13) 0%,
+      #0c0f15 62%,
+      #07090d 100%
+    );
+  box-shadow: inset 0 0 0 1.5px
+      color-mix(in srgb, var(--item-accent) 48%, transparent),
+    inset -8px -10px 18px rgba(0, 0, 0, 0.65),
+    inset 4px 5px 12px color-mix(in srgb, var(--item-glow) 28%, transparent),
+    0 12px 24px -8px rgba(17, 18, 20, 0.38),
+    0 0 20px -4px color-mix(in srgb, var(--item-accent) 52%, transparent);
+  transition: box-shadow 0.3s var(--ease);
+}
+
+.orb-mini-sphere::before {
+  content: "";
+  position: absolute;
+  inset: -12%;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    color-mix(in srgb, var(--item-accent) 44%, transparent) 70deg,
+    transparent 150deg,
+    color-mix(in srgb, var(--item-glow) 34%, transparent) 245deg,
+    transparent 360deg
+  );
+  filter: blur(6px);
+  opacity: 0.72;
+  animation: orbSpin 22s linear infinite;
+}
+
+.orb-item[data-theme="ultron"] .orb-mini-sphere {
+  background: radial-gradient(
+      circle at 50% 50%,
+      #e0f7ff 0%,
+      color-mix(in srgb, var(--item-glow) 72%, transparent) 16%,
+      color-mix(in srgb, var(--item-accent) 46%, #090d16) 44%,
+      #070a12 100%
+    );
+}
+
+.orb-item[data-theme="batman"] .orb-mini-sphere {
+  background: radial-gradient(
+      circle at 30% 26%,
+      rgba(147, 197, 253, 0.24) 0%,
+      transparent 45%
+    ),
+    radial-gradient(
+      circle at 50% 55%,
+      #141e2c 0%,
+      #0a0e16 62%,
+      #06080d 100%
+    );
+}
+
+.orb-mini-svg {
+  position: relative;
+  z-index: 1;
+  width: 78%;
+  height: 78%;
+  filter: drop-shadow(0 0 5px var(--item-accent));
+}
+
+.hero-visual[data-offscreen="true"] .orb-mini-sphere::before,
+.hero-visual[data-offscreen="true"] .orb-status-dot {
+  animation-play-state: paused;
+}
+
+.orb-item:hover .orb-item-inner,
+.orb-item:focus-visible .orb-item-inner {
+  transform: scale(1.1);
+}
+
+.orb-item:hover .orb-mini-sphere,
+.orb-item:focus-visible .orb-mini-sphere {
+  box-shadow: inset 0 0 0 1.5px
+      color-mix(in srgb, var(--item-glow) 70%, transparent),
+    inset -8px -10px 18px rgba(0, 0, 0, 0.6),
+    inset 4px 5px 12px color-mix(in srgb, var(--item-glow) 40%, transparent),
+    0 14px 26px -6px rgba(17, 18, 20, 0.44),
+    0 0 26px -2px color-mix(in srgb, var(--item-accent) 72%, transparent);
+}
+
+.orb-item[data-slot="0"] {
+  --k: 0.72;
+  --o: 1;
+  cursor: default;
+  pointer-events: none;
+}
+
+.orb-item[data-slot="1"],
+.orb-item[data-slot="-1"] {
+  --k: 0.62;
+  --o: 0.96;
+}
+
+.orb-item[data-slot="2"],
+.orb-item[data-slot="-2"] {
+  --k: 0.4;
+  --o: 0.62;
+}
+
+.orb-item[data-slot="1"] { --x: var(--s1); }
+.orb-item[data-slot="-1"] { --x: calc(var(--s1) * -1); }
+.orb-item[data-slot="2"] { --x: var(--s2); }
+.orb-item[data-slot="-2"] { --x: calc(var(--s2) * -1); }
+.orb-item[data-slot="3"] { --x: var(--s3); }
+.orb-item[data-slot="-3"] { --x: calc(var(--s3) * -1); }
+.orb-item[data-slot="4"] { --x: var(--s4); }
+.orb-item[data-slot="-4"] { --x: calc(var(--s4) * -1); }
+
+.orb-item[data-slot="3"],
+.orb-item[data-slot="-3"],
+.orb-item[data-slot="4"],
+.orb-item[data-slot="-4"] {
+  --k: 0.24;
+  --o: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.orb-item[data-slot="2"]:hover,
+.orb-item[data-slot="-2"]:hover,
+.orb-item[data-slot="2"]:focus-visible,
+.orb-item[data-slot="-2"]:focus-visible {
+  --o: 0.92;
+}
+
+@keyframes orbSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes orbDotPulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--orb-accent) 55%, transparent);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+
+/* Narrower desktop column: drop the outer (small) previews */
+@media (min-width: 961px) and (max-width: 1120px) {
+  .orb-item[data-slot="2"],
+  .orb-item[data-slot="-2"] {
+    --o: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+}
+
+/* Phones: hide flanking conveyor so there is zero horizontal overflow */
+@media (max-width: 600px) {
+  .orb-conveyor {
+    display: none;
+  }
 }
 
 /* Segmented 2-mode switcher pill below hero phone */
@@ -809,21 +1183,21 @@ button {
   color: var(--ink);
 }
 
-/* Compact floating hero pills (all positioned above the phone with subtle hover lift) */
+/* Compact floating hero pills (straight horizontally above phone with subtle hover lift) */
 .float-card {
   position: absolute;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 13px;
+  gap: 6px;
+  padding: 6px 10px;
   width: max-content;
-  border-radius: 12px;
+  border-radius: 10px;
   background: rgba(255, 255, 255, 0.96);
   color: var(--ink);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  box-shadow: 0 14px 32px -10px rgba(17, 18, 20, 0.2),
-    0 2px 6px rgba(17, 18, 20, 0.06),
+  box-shadow: 0 12px 28px -10px rgba(17, 18, 20, 0.18),
+    0 2px 5px rgba(17, 18, 20, 0.05),
     inset 0 0 0 1px rgba(17, 18, 20, 0.04);
   transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 0.25s ease;
@@ -840,27 +1214,27 @@ button {
   z-index: 5;
   top: 86px;
   right: -24px;
-  transform: rotate(2deg);
+  transform: none;
   opacity: 1;
 }
 
 .float-card--reveal-ml {
   z-index: 5;
-  top: 232px;
+  top: 322px;
   left: -28px;
-  transform: rotate(-2deg);
+  transform: none;
   opacity: 1;
 }
 
 .float-card--reveal-tr:hover {
-  transform: translateY(-3px) rotate(2deg);
+  transform: translateY(-3px);
   box-shadow: 0 18px 36px -10px rgba(17, 18, 20, 0.24),
     0 4px 10px rgba(17, 18, 20, 0.08),
     inset 0 0 0 1px rgba(17, 18, 20, 0.05);
 }
 
 .float-card--reveal-ml:hover {
-  transform: translateY(-3px) rotate(-2deg);
+  transform: translateY(-3px);
   box-shadow: 0 18px 36px -10px rgba(17, 18, 20, 0.24),
     0 4px 10px rgba(17, 18, 20, 0.08),
     inset 0 0 0 1px rgba(17, 18, 20, 0.05);
@@ -874,9 +1248,9 @@ button {
 }
 
 .float-icon {
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
   background: var(--bg-subtle);
   color: var(--ink);
   display: inline-flex;
@@ -886,7 +1260,7 @@ button {
 }
 
 .float-title {
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   font-weight: 500;
   color: var(--ink);
   line-height: 1.2;
