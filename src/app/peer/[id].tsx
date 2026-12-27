@@ -1,5 +1,7 @@
+import { useEffect, useState } from "react";
 import {
   Alert,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -12,15 +14,31 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { GroupRepository } from "@/core/database/repositories/GroupRepository";
 import { NetworkingCoordinator } from "@/core/networking/NetworkingCoordinator";
-import { IdentityService } from "@/core/security/IdentityService";
 import { useConnectionStore } from "@/core/state/connectionStore";
 import { useDiscoveryStore } from "@/core/state/discoveryStore";
+import type { GroupRecord } from "@/core/types/models";
 import { useTheme } from "@/theme/useTheme";
+
+function formatSharedGroupSummary(groups: GroupRecord[]): string {
+  if (groups.length === 0) return "";
+  if (groups.length === 1) {
+    return `In 1 shared group: ${groups[0].name}`;
+  }
+  if (groups.length === 2) {
+    return `In 2 shared groups: ${groups[0].name}, ${groups[1].name}`;
+  }
+  return `In ${groups.length} shared groups: ${groups[0].name}, ${groups[1].name} +${groups.length - 2}`;
+}
 
 export default function PeerDetailSheet() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const { colors, isDark } = useTheme();
+  const [sharedGroups, setSharedGroups] = useState<GroupRecord[]>([]);
+  const [activeSheet, setActiveSheet] = useState<"disconnect" | "forget" | null>(
+    null
+  );
+  const [busyAction, setBusyAction] = useState(false);
 
   const peer = useConnectionStore((s) =>
     s.trustedPeers.find((p) => p.id === id)
@@ -34,6 +52,17 @@ export default function PeerDetailSheet() {
   const inRangeEndpointId = useDiscoveryStore((s) =>
     id ? s.inRangePeerEndpoints[id] : undefined
   );
+
+  useEffect(() => {
+    if (!id) return;
+    let mounted = true;
+    void GroupRepository.getSharedActiveGroupsWithPeer(id).then((groups) => {
+      if (mounted) setSharedGroups(groups);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [id]);
 
   if (!peer) {
     return (
@@ -66,45 +95,64 @@ export default function PeerDetailSheet() {
 
   const isConnected = Boolean(activeSession?.handshakeComplete);
   const isInRange = Boolean(inRangeEndpointId);
-  const fingerprint = IdentityService.formatPublicKeyFingerprint(
-    peer.publicKey ?? ""
-  );
 
-  const handleForget = () => {
-    void (async () => {
-      const sharedGroups = await GroupRepository.getSharedActiveGroupsWithPeer(
-        peer.id
-      );
-      const sharedNote =
-        sharedGroups.length > 0
-          ? `\n\nYou share ${sharedGroups.length} active group${sharedGroups.length === 1 ? "" : "s"} with ${peer.displayName}. Shared group history will stay intact.`
-          : "";
-      Alert.alert(
-        "Forget Device",
-        `Remove ${peer.displayName} from Connected devices? They will appear on Radar again if nearby.${sharedNote}`,
-        [
-          { text: "Cancel", style: "cancel" },
-          {
-            text: "Forget",
-            style: "destructive",
-            onPress: () => {
-              void NetworkingCoordinator.forgetPeer(peer.id)
-                .then(() => {
-                  router.back();
-                })
-                .catch((error: unknown) => {
-                  Alert.alert(
-                    "Forget Failed",
-                    error instanceof Error
-                      ? error.message
-                      : "Could not remove device."
-                  );
-                });
+  const sharedSummary = formatSharedGroupSummary(sharedGroups);
+
+  const runForget = (scope: "DIRECT_ONLY" | "ALL") => {
+    if (busyAction) return;
+    setBusyAction(true);
+    void NetworkingCoordinator.forgetPeer(peer.id, scope)
+      .then(() => {
+        setActiveSheet(null);
+        router.back();
+      })
+      .catch((error: unknown) => {
+        setActiveSheet(null);
+        Alert.alert(
+          "Forget Failed",
+          error instanceof Error ? error.message : "Could not remove device."
+        );
+      })
+      .finally(() => {
+        setBusyAction(false);
+      });
+  };
+
+  const handleDisconnectPress = () => {
+    void GroupRepository.getSharedActiveGroupsWithPeer(peer.id).then(
+      (groups) => {
+        setSharedGroups(groups);
+        if (groups.length > 0) {
+          setActiveSheet("disconnect");
+        } else {
+          void NetworkingCoordinator.disconnectPeer(peer.id);
+        }
+      }
+    );
+  };
+
+  const handleForgetPress = () => {
+    void GroupRepository.getSharedActiveGroupsWithPeer(peer.id).then(
+      (groups) => {
+        setSharedGroups(groups);
+        if (groups.length > 0) {
+          setActiveSheet("forget");
+          return;
+        }
+        Alert.alert(
+          `Forget ${peer.displayName}?`,
+          "Deletes 1-to-1 chat and unpairs both devices.",
+          [
+            { text: "Cancel", style: "cancel" },
+            {
+              text: "Forget",
+              style: "destructive",
+              onPress: () => runForget("ALL"),
             },
-          },
-        ]
-      );
-    })();
+          ]
+        );
+      }
+    );
   };
 
   return (
@@ -156,6 +204,14 @@ export default function PeerDetailSheet() {
             {isConnected ? "Connected" : isInRange ? "In range" : "Offline"}
           </Text>
         </View>
+        {sharedSummary ? (
+          <Text
+            style={[styles.sharedSub, { color: colors.textSecondary }]}
+            numberOfLines={1}
+          >
+            {sharedSummary}
+          </Text>
+        ) : null}
       </View>
 
       {activeSession?.keyMismatchWarning ? (
@@ -169,30 +225,6 @@ export default function PeerDetailSheet() {
           </Text>
         </View>
       ) : null}
-
-      <View style={[styles.card, { backgroundColor: colors.surface }]}>
-        <Text style={[styles.label, { color: colors.textMuted }]}>
-          Peer UUID
-        </Text>
-        <Text
-          style={[styles.valueMono, { color: colors.textPrimary }]}
-          selectable
-        >
-          {peer.id}
-        </Text>
-        <View
-          style={[styles.divider, { backgroundColor: colors.surfaceMuted }]}
-        />
-        <Text style={[styles.label, { color: colors.textMuted }]}>
-          Public Key Fingerprint (TOFU)
-        </Text>
-        <Text
-          style={[styles.fingerprint, { color: colors.accent }]}
-          selectable
-        >
-          {fingerprint}
-        </Text>
-      </View>
 
       <View style={styles.actions}>
         {!isConnected && isInRange && inRangeEndpointId ? (
@@ -223,9 +255,7 @@ export default function PeerDetailSheet() {
 
         {isConnected ? (
           <Pressable
-            onPress={() => {
-              void NetworkingCoordinator.disconnectPeer(peer.id);
-            }}
+            onPress={handleDisconnectPress}
             style={({ pressed }) => [
               styles.secondaryBtn,
               { backgroundColor: colors.surfaceMuted },
@@ -241,7 +271,7 @@ export default function PeerDetailSheet() {
         ) : null}
 
         <Pressable
-          onPress={handleForget}
+          onPress={handleForgetPress}
           style={({ pressed }) => [
             styles.dangerBtn,
             { backgroundColor: colors.dangerSoft },
@@ -253,6 +283,218 @@ export default function PeerDetailSheet() {
           </Text>
         </Pressable>
       </View>
+
+      <Modal
+        visible={activeSheet !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!busyAction) setActiveSheet(null);
+        }}
+      >
+        <Pressable
+          style={styles.sheetBackdrop}
+          onPress={() => {
+            if (!busyAction) setActiveSheet(null);
+          }}
+        >
+          <Pressable
+            style={[styles.sheetCard, { backgroundColor: colors.surface }]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <View
+              style={[styles.sheetHandle, { backgroundColor: colors.border }]}
+            />
+
+            {activeSheet === "disconnect" ? (
+              <>
+                <Text
+                  style={[styles.sheetTitle, { color: colors.textPrimary }]}
+                >
+                  Disconnect {peer.displayName}?
+                </Text>
+                <Text
+                  style={[
+                    styles.sheetSubtitle,
+                    { color: colors.textSecondary },
+                  ]}
+                >
+                  {sharedSummary}
+                </Text>
+                <Text
+                  style={[styles.sheetNote, { color: colors.textMuted }]}
+                >
+                  Pauses direct & group sync until you reconnect.
+                </Text>
+
+                <View style={styles.sheetActions}>
+                  <Pressable
+                    disabled={busyAction}
+                    onPress={() => {
+                      setActiveSheet(null);
+                      void NetworkingCoordinator.disconnectPeer(peer.id);
+                    }}
+                    style={({ pressed }) => [
+                      styles.sheetOptionBtn,
+                      { backgroundColor: colors.accent },
+                      pressed ? styles.pressed : null,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.sheetOptionTitle,
+                        { color: colors.accentText },
+                      ]}
+                    >
+                      Disconnect for now
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    disabled={busyAction}
+                    onPress={() => setActiveSheet(null)}
+                    style={({ pressed }) => [
+                      styles.sheetCancelBtn,
+                      { backgroundColor: colors.surfaceMuted },
+                      pressed ? styles.pressed : null,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.sheetOptionTitle,
+                        { color: colors.textPrimary },
+                      ]}
+                    >
+                      Cancel
+                    </Text>
+                  </Pressable>
+                </View>
+              </>
+            ) : activeSheet === "forget" ? (
+              <>
+                <Text
+                  style={[styles.sheetTitle, { color: colors.textPrimary }]}
+                >
+                  Forget {peer.displayName}?
+                </Text>
+                <Text
+                  style={[
+                    styles.sheetSubtitle,
+                    { color: colors.textSecondary },
+                  ]}
+                >
+                  {sharedSummary}
+                </Text>
+
+                <View style={styles.sheetActions}>
+                  <Pressable
+                    disabled={busyAction}
+                    onPress={() => {
+                      setActiveSheet(null);
+                      void NetworkingCoordinator.disconnectPeer(peer.id);
+                    }}
+                    style={({ pressed }) => [
+                      styles.sheetOptionRow,
+                      { backgroundColor: colors.surfaceMuted },
+                      pressed ? styles.pressed : null,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.sheetOptionTitle,
+                        { color: colors.textPrimary },
+                      ]}
+                    >
+                      Disconnect temporarily
+                    </Text>
+                    <Text
+                      style={[
+                        styles.sheetOptionSub,
+                        { color: colors.textSecondary },
+                      ]}
+                    >
+                      Pause link; keep chat & groups
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    disabled={busyAction}
+                    onPress={() => runForget("DIRECT_ONLY")}
+                    style={({ pressed }) => [
+                      styles.sheetOptionRow,
+                      { backgroundColor: colors.dangerSoft },
+                      pressed ? styles.pressed : null,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.sheetOptionTitle,
+                        { color: colors.danger },
+                      ]}
+                    >
+                      Forget 1-to-1 only
+                    </Text>
+                    <Text
+                      style={[
+                        styles.sheetOptionSub,
+                        { color: colors.danger },
+                      ]}
+                    >
+                      Delete DM history; stay in{" "}
+                      {sharedGroups.length === 1 ? "group" : "groups"}
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    disabled={busyAction}
+                    onPress={() => runForget("ALL")}
+                    style={({ pressed }) => [
+                      styles.sheetOptionRow,
+                      { backgroundColor: colors.danger },
+                      pressed ? styles.pressed : null,
+                    ]}
+                  >
+                    <Text style={[styles.sheetOptionTitle, { color: "#FFFFFF" }]}>
+                      Forget & leave{" "}
+                      {sharedGroups.length === 1 ? "group" : "groups"}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.sheetOptionSub,
+                        { color: "rgba(255,255,255,0.85)" },
+                      ]}
+                    >
+                      Delete DMs & leave{" "}
+                      {sharedGroups.length === 1
+                        ? sharedGroups[0].name
+                        : `${sharedGroups.length} groups`}
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    disabled={busyAction}
+                    onPress={() => setActiveSheet(null)}
+                    style={({ pressed }) => [
+                      styles.sheetCancelBtn,
+                      { backgroundColor: colors.surfaceMuted },
+                      pressed ? styles.pressed : null,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.sheetOptionTitle,
+                        { color: colors.textPrimary },
+                      ]}
+                    >
+                      Cancel
+                    </Text>
+                  </Pressable>
+                </View>
+              </>
+            ) : null}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </ScrollView>
   );
 }
@@ -312,6 +554,72 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "700",
   },
+  sharedSub: {
+    fontSize: 12.5,
+    fontWeight: "500",
+  },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.48)",
+    justifyContent: "flex-end",
+  },
+  sheetCard: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: 28,
+    gap: 6,
+  },
+  sheetHandle: {
+    alignSelf: "center",
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    marginBottom: 8,
+  },
+  sheetTitle: {
+    fontSize: 19,
+    fontWeight: "800",
+    letterSpacing: -0.2,
+  },
+  sheetSubtitle: {
+    fontSize: 13.5,
+    fontWeight: "600",
+  },
+  sheetNote: {
+    fontSize: 12.5,
+    marginTop: 2,
+  },
+  sheetActions: {
+    marginTop: 12,
+    gap: 8,
+  },
+  sheetOptionRow: {
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    gap: 2,
+  },
+  sheetOptionBtn: {
+    borderRadius: 999,
+    paddingVertical: 13,
+    alignItems: "center",
+  },
+  sheetCancelBtn: {
+    borderRadius: 999,
+    paddingVertical: 13,
+    alignItems: "center",
+    marginTop: 2,
+  },
+  sheetOptionTitle: {
+    fontSize: 14.5,
+    fontWeight: "700",
+  },
+  sheetOptionSub: {
+    fontSize: 12,
+    fontWeight: "500",
+  },
   warningCard: {
     flexDirection: "row",
     alignItems: "center",
@@ -324,37 +632,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "600",
     lineHeight: 18,
-  },
-  card: {
-    borderRadius: 20,
-    padding: 16,
-    gap: 8,
-    ...Platform.select({
-      android: { elevation: 2 },
-      ios: {
-        shadowColor: "#000",
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 6,
-      },
-    }),
-  },
-  label: {
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  valueMono: {
-    fontSize: 12,
-    fontFamily: "monospace",
-  },
-  fingerprint: {
-    fontSize: 15,
-    fontWeight: "700",
-    fontFamily: "monospace",
-  },
-  divider: {
-    height: 1,
-    marginVertical: 4,
   },
   actions: {
     gap: 10,

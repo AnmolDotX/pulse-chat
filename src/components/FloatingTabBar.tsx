@@ -1,32 +1,56 @@
-import type { ComponentProps } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { useEffect, useRef } from "react";
+import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import type { Tabs } from "expo-router";
+import type { MaterialTopTabBarProps } from "expo-router/js-top-tabs";
+import { HapticsManager } from "@/core/haptics/HapticsManager";
 import { useAppStore } from "@/core/state/appStore";
 import { useChatStore } from "@/core/state/chatStore";
+import { useConnectionStore } from "@/core/state/connectionStore";
 import { useGroupStore } from "@/core/state/groupStore";
 import { useTheme } from "@/theme/useTheme";
 
-type TabBarProps = Parameters<
-  NonNullable<ComponentProps<typeof Tabs>["tabBar"]>
->[0];
-
-const RIGHT_TABS = ["chats", "profile"] as const;
+const DOCK_PADDING_H = 10;
+const DOCK_HEIGHT = 60;
+const DOCK_BORDER_WIDTH = 1;
+const ITEM_WIDTH = 54;
+const ITEM_HEIGHT = 46;
+const ITEM_GAP = 8;
+const ITEM_STEP = ITEM_WIDTH + ITEM_GAP;
 
 export function FloatingTabBar({
   state,
   emitter,
   navigateToTab,
+  position,
   insets,
-}: TabBarProps) {
-  const { colors, isDark } = useTheme();
+}: MaterialTopTabBarProps) {
+  const { colors } = useTheme();
   const avatarValue = useAppStore((s) => s.profile?.avatarValue ?? "🦊");
   const unreadTotal = useChatStore((s) => s.unreadTotal);
   const unreadGroupTotal = useGroupStore((s) => s.unreadGroupTotal);
+  const pendingIncomingMap = useConnectionStore((s) => s.pendingIncoming);
+  const pendingPairRequestsMap = useConnectionStore(
+    (s) => s.pendingPairRequests
+  );
+  const pendingGroupInvitesCount = useGroupStore(
+    (s) => s.pendingInvites.length
+  );
+
   const combinedUnread = unreadTotal + unreadGroupTotal;
+  const pendingRequests =
+    Object.keys(pendingIncomingMap).length +
+    Object.keys(pendingPairRequestsMap).length +
+    pendingGroupInvitesCount;
 
   const activeRouteName = state.routes[state.index]?.name ?? "index";
-  const isOnRadar = activeRouteName === "index";
+  const prevIndexRef = useRef(state.index);
+
+  useEffect(() => {
+    if (prevIndexRef.current !== state.index) {
+      prevIndexRef.current = state.index;
+      HapticsManager.selection();
+    }
+  }, [state.index]);
 
   const navigateTo = (routeName: string) => {
     const route = state.routes.find((r) => r.name === routeName);
@@ -42,101 +66,137 @@ export function FloatingTabBar({
     }
   };
 
+  const inactiveColor = "rgba(255, 255, 255, 0.52)";
+
+  const indicatorTranslateX =
+    state.routes.length > 1
+      ? position.interpolate({
+          inputRange: state.routes.map((_, i) => i),
+          outputRange: state.routes.map((_, i) => i * ITEM_STEP),
+          extrapolate: "clamp",
+        })
+      : 0;
+
   return (
     <View
       pointerEvents="box-none"
-      style={[styles.wrapper, { bottom: Math.max(insets.bottom + 8, 16) }]}
+      style={[styles.wrapper, { bottom: Math.max(insets.bottom + 10, 18) }]}
     >
-      {/* Left floating pill: Radar */}
-      <Pressable
-        onPress={() => navigateTo("index")}
-        style={({ pressed }) => [
-          styles.radarPill,
-          isOnRadar
-            ? { backgroundColor: colors.accent }
-            : { backgroundColor: colors.surface },
-          pressed ? styles.pressed : null,
-        ]}
-      >
-        <Ionicons
-          name={isOnRadar ? "radio" : "radio-outline"}
-          size={19}
-          color={isOnRadar ? colors.accentText : colors.textPrimary}
-        />
-        <Text
+      <View style={styles.dock}>
+        <Animated.View
+          pointerEvents="none"
           style={[
-            styles.radarLabel,
+            styles.slidingHighlight,
             {
-              color: isOnRadar ? colors.accentText : colors.textPrimary,
+              backgroundColor: colors.accentSoft,
+              borderColor: colors.glowColor,
+              transform: [{ translateX: indicatorTranslateX }],
             },
           ]}
+        />
+
+        {/* 1. Radar */}
+        <Pressable
+          onPress={() => navigateTo("index")}
+          accessibilityLabel="Radar"
+          style={({ pressed }) => [
+            styles.item,
+            pressed ? styles.pressed : null,
+          ]}
         >
-          Radar
-        </Text>
-      </Pressable>
+          <Ionicons
+            name={activeRouteName === "index" ? "radio" : "radio-outline"}
+            size={21}
+            color={activeRouteName === "index" ? colors.accent : inactiveColor}
+          />
+        </Pressable>
 
-      {/* Right grouped obsidian pill: Chats, Profile */}
-      <View
-        style={[
-          styles.groupPill,
-          {
-            backgroundColor: isDark ? "#1C1F26" : "#14161A",
-          },
-        ]}
-      >
-        {RIGHT_TABS.map((tabName) => {
-          const isFocused = activeRouteName === tabName;
+        {/* 2. Chats */}
+        <Pressable
+          onPress={() => navigateTo("chats")}
+          accessibilityLabel="Chats"
+          style={({ pressed }) => [
+            styles.item,
+            pressed ? styles.pressed : null,
+          ]}
+        >
+          <View style={styles.iconWithBadge}>
+            <Ionicons
+              name={
+                activeRouteName === "chats" ? "chatbubble" : "chatbubble-outline"
+              }
+              size={20}
+              color={activeRouteName === "chats" ? colors.accent : inactiveColor}
+            />
+            {combinedUnread > 0 ? (
+              <View style={[styles.badge, { backgroundColor: colors.accent }]}>
+                <Text style={[styles.badgeText, { color: colors.accentText }]}>
+                  {combinedUnread > 99 ? "99+" : combinedUnread}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        </Pressable>
 
-          return (
-            <Pressable
-              key={tabName}
-              onPress={() => navigateTo(tabName)}
-              style={({ pressed }) => [
-                styles.iconTab,
-                isFocused
-                  ? { backgroundColor: "rgba(255, 255, 255, 0.16)" }
-                  : null,
-                pressed ? styles.pressed : null,
-              ]}
-            >
-              {tabName === "chats" ? (
-                <View style={styles.iconWithBadge}>
-                  <Ionicons
-                    name={isFocused ? "chatbubble" : "chatbubble-outline"}
-                    size={19}
-                    color={
-                      isFocused ? "#FFFFFF" : "rgba(255, 255, 255, 0.68)"
-                    }
-                  />
-                  {combinedUnread > 0 ? (
-                    <View
-                      style={[styles.badge, { backgroundColor: "#FFFFFF" }]}
-                    >
-                      <Text
-                        style={[styles.badgeText, { color: "#111214" }]}
-                      >
-                        {combinedUnread > 99 ? "99+" : combinedUnread}
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-              ) : (
-                <View
-                  style={[
-                    styles.avatarBadge,
-                    {
-                      backgroundColor: isFocused
-                        ? "rgba(255, 255, 255, 0.22)"
-                        : "rgba(255, 255, 255, 0.12)",
-                    },
-                  ]}
-                >
-                  <Text style={styles.avatarEmoji}>{avatarValue}</Text>
-                </View>
-              )}
-            </Pressable>
-          );
-        })}
+        {/* 3. Requests (person icon) */}
+        <Pressable
+          onPress={() => navigateTo("alerts")}
+          accessibilityLabel="Requests"
+          style={({ pressed }) => [
+            styles.item,
+            pressed ? styles.pressed : null,
+          ]}
+        >
+          <View style={styles.iconWithBadge}>
+            <Ionicons
+              name={
+                activeRouteName === "alerts" || pendingRequests > 0
+                  ? "person-add"
+                  : "person-add-outline"
+              }
+              size={20}
+              color={
+                activeRouteName === "alerts" ? colors.accent : inactiveColor
+              }
+            />
+            {pendingRequests > 0 ? (
+              <View style={[styles.badge, { backgroundColor: colors.accent }]}>
+                <Text style={[styles.badgeText, { color: colors.accentText }]}>
+                  {pendingRequests > 99 ? "99+" : pendingRequests}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        </Pressable>
+
+        {/* 4. Profile */}
+        <Pressable
+          onPress={() => navigateTo("profile")}
+          accessibilityLabel="Profile"
+          style={({ pressed }) => [
+            styles.item,
+            pressed ? styles.pressed : null,
+          ]}
+        >
+          <View
+            style={[
+              styles.avatarCircle,
+              {
+                backgroundColor:
+                  activeRouteName === "profile"
+                    ? "rgba(255, 255, 255, 0.14)"
+                    : "rgba(255, 255, 255, 0.09)",
+                borderWidth: activeRouteName === "profile" ? 1.5 : 1,
+                borderColor:
+                  activeRouteName === "profile"
+                    ? colors.accent
+                    : "rgba(255, 255, 255, 0.08)",
+              },
+            ]}
+          >
+            <Text style={styles.avatarEmoji}>{avatarValue}</Text>
+          </View>
+        </Pressable>
       </View>
     </View>
   );
@@ -145,56 +205,43 @@ export function FloatingTabBar({
 const styles = StyleSheet.create({
   wrapper: {
     position: "absolute",
-    left: 16,
-    right: 16,
-    flexDirection: "row",
+    left: 0,
+    right: 0,
     alignItems: "center",
-    justifyContent: "space-between",
-    gap: 12,
   },
-  radarPill: {
+  dock: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    height: 54,
-    paddingHorizontal: 20,
+    height: DOCK_HEIGHT,
+    paddingHorizontal: DOCK_PADDING_H,
+    gap: ITEM_GAP,
     borderRadius: 999,
+    backgroundColor: "#1E222C",
+    borderWidth: DOCK_BORDER_WIDTH,
+    borderColor: "rgba(255, 255, 255, 0.11)",
     ...Platform.select({
-      android: { elevation: 6 },
+      android: { elevation: 14 },
       ios: {
         shadowColor: "#000",
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.14,
-        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 10 },
+        shadowOpacity: 0.48,
+        shadowRadius: 20,
       },
     }),
   },
-  radarLabel: {
-    fontSize: 15,
-    fontWeight: "700",
-    letterSpacing: -0.2,
+  slidingHighlight: {
+    position: "absolute",
+    left: DOCK_PADDING_H,
+    top: (DOCK_HEIGHT - DOCK_BORDER_WIDTH * 2 - ITEM_HEIGHT) / 2,
+    width: ITEM_WIDTH,
+    height: ITEM_HEIGHT,
+    borderRadius: ITEM_HEIGHT / 2,
+    borderWidth: 1,
   },
-  groupPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    height: 54,
-    paddingHorizontal: 6,
-    borderRadius: 999,
-    gap: 4,
-    ...Platform.select({
-      android: { elevation: 6 },
-      ios: {
-        shadowColor: "#000",
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.12,
-        shadowRadius: 10,
-      },
-    }),
-  },
-  iconTab: {
-    width: 48,
-    height: 42,
-    borderRadius: 999,
+  item: {
+    width: ITEM_WIDTH,
+    height: ITEM_HEIGHT,
+    borderRadius: ITEM_HEIGHT / 2,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -205,8 +252,8 @@ const styles = StyleSheet.create({
   },
   badge: {
     position: "absolute",
-    top: -6,
-    right: -9,
+    top: -5,
+    right: -8,
     minWidth: 16,
     height: 16,
     borderRadius: 8,
@@ -218,7 +265,7 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: "800",
   },
-  avatarBadge: {
+  avatarCircle: {
     width: 28,
     height: 28,
     borderRadius: 14,
@@ -229,6 +276,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   pressed: {
-    opacity: 0.8,
+    opacity: 0.78,
   },
 });

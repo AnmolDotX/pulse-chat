@@ -1,4 +1,4 @@
-import { Tabs } from "expo-router";
+import { TopTabs } from "expo-router/js-top-tabs";
 import { FloatingTabBar } from "@/components/FloatingTabBar";
 import { useTheme } from "@/theme/useTheme";
 
@@ -6,18 +6,19 @@ export default function TabsLayout() {
   const { colors } = useTheme();
 
   return (
-    <Tabs
+    <TopTabs
+      tabBarPosition="bottom"
       screenOptions={{
-        headerShown: false,
-        lazy: false,
-        animation: "none",
+        swipeEnabled: true,
+        animationEnabled: true,
         sceneStyle: { backgroundColor: colors.background },
       }}
       tabBar={(props) => <FloatingTabBar {...props} />}
     >
-      <Tabs.Screen name="index" options={{ title: "Radar" }} />
-      <Tabs.Screen name="chats" options={{ title: "Chats" }} />
-      <Tabs.Screen name="profile" options={{ title: "Profile" }} />
-    </Tabs>
+      <TopTabs.Screen name="index" options={{ title: "Radar" }} />
+      <TopTabs.Screen name="chats" options={{ title: "Chats" }} />
+      <TopTabs.Screen name="alerts" options={{ title: "Requests" }} />
+      <TopTabs.Screen name="profile" options={{ title: "Profile" }} />
+    </TopTabs>
   );
 }

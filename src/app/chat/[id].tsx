@@ -35,7 +35,10 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as Sharing from "expo-sharing";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { TypingDotsBubble } from "@/components/TypingDotsBubble";
 import { VoiceNoteBubble } from "@/components/VoiceNoteBubble";
+import { useTypingEmitter } from "@/hooks/useTypingEmitter";
+import { HapticsManager } from "@/core/haptics/HapticsManager";
 import { NetworkingCoordinator } from "@/core/networking/NetworkingCoordinator";
 import {
   formatBytes,
@@ -49,6 +52,7 @@ import { useChatStore } from "@/core/state/chatStore";
 import { useConnectionStore } from "@/core/state/connectionStore";
 import { useDiscoveryStore } from "@/core/state/discoveryStore";
 import { useTransferStore } from "@/core/state/transferStore";
+import { useTypingStore } from "@/core/state/typingStore";
 import { FileTransferService } from "@/core/sync/FileTransferService";
 import { MessagingService } from "@/core/sync/MessagingService";
 import type { MessageRecord } from "@/core/types/models";
@@ -146,6 +150,16 @@ export default function ChatThreadScreen() {
 
   const isConnected = Boolean(activeSession?.handshakeComplete);
   const isInRange = Boolean(inRangeEndpointId);
+  const isPeerTyping = useTypingStore((s) =>
+    id ? Boolean(s.directTyping[id]) : false
+  );
+  const showPeerTyping = isConnected && isPeerTyping;
+
+  const { notifyTextChange, notifySent } = useTypingEmitter({
+    targetId: id,
+    isGroup: false,
+    enabled: Boolean(id && isConnected),
+  });
 
   useFocusEffect(
     useCallback(() => {
@@ -174,6 +188,8 @@ export default function ChatThreadScreen() {
     if (!id || !draft.trim() || sending) return;
     const text = draft;
     setDraft("");
+    notifySent();
+    HapticsManager.light();
     setSending(true);
     try {
       await MessagingService.sendTextMessage(id, text);
@@ -324,6 +340,7 @@ export default function ChatThreadScreen() {
       });
       await audioRecorder.prepareToRecordAsync();
       audioRecorder.record();
+      HapticsManager.medium();
     } catch (error) {
       Alert.alert(
         "Recording Error",
@@ -335,6 +352,7 @@ export default function ChatThreadScreen() {
   };
 
   const handleCancelRecording = async () => {
+    HapticsManager.light();
     try {
       await audioRecorder.stop();
     } catch {
@@ -361,6 +379,7 @@ export default function ChatThreadScreen() {
         Alert.alert("Recording Error", "No audio file was captured.");
         return;
       }
+      HapticsManager.success();
       await FileTransferService.sendFileToPeer(id, {
         uri: recordedUri,
         name: `voice_${Date.now()}.m4a`,
@@ -419,18 +438,22 @@ export default function ChatThreadScreen() {
               style={[
                 styles.headerStatus,
                 {
-                  color:
-                    isConnected || isInRange
+                  color: showPeerTyping
+                    ? colors.accent
+                    : isConnected || isInRange
                       ? colors.success
                       : colors.textSecondary,
+                  fontWeight: showPeerTyping ? "600" : "500",
                 },
               ]}
             >
-              {isConnected
-                ? "Connected"
-                : isInRange
-                  ? "In range"
-                  : "Offline"}
+              {showPeerTyping
+                ? "typing…"
+                : isConnected
+                  ? "Connected"
+                  : isInRange
+                    ? "In range"
+                    : "Offline"}
             </Text>
           </View>
         </Pressable>
@@ -508,6 +531,7 @@ export default function ChatThreadScreen() {
                 </Text>
               </View>
             }
+            ListFooterComponent={showPeerTyping ? <TypingDotsBubble /> : null}
             renderItem={({ item }) => {
               const isOwn = item.senderId === selfId;
               const fileMeta =
@@ -994,7 +1018,10 @@ export default function ChatThreadScreen() {
                 },
               ]}
               value={draft}
-              onChangeText={setDraft}
+              onChangeText={(text) => {
+                setDraft(text);
+                notifyTextChange(text);
+              }}
               onFocus={() => setAttachMenuOpen(false)}
               placeholder="Message"
               placeholderTextColor={colors.textMuted}

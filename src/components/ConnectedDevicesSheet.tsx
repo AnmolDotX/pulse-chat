@@ -1,9 +1,12 @@
+import { useEffect } from "react";
 import {
+  Alert,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -17,36 +20,30 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { NetworkingCoordinator } from "@/core/networking/NetworkingCoordinator";
 import { useConnectionStore } from "@/core/state/connectionStore";
 import { useDiscoveryStore } from "@/core/state/discoveryStore";
 import { useTheme } from "@/theme/useTheme";
 
-const EXPANDED_CONTENT_HEIGHT = 240;
-const SPRING_CONFIG = { damping: 22, stiffness: 260, mass: 0.8 };
-
-function formatRelativeTime(timestamp: number | null): string {
-  if (!timestamp) return "Offline";
-  const diffSec = Math.floor((Date.now() - timestamp) / 1000);
-  if (diffSec < 60) return "Just now";
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
-  const diffDay = Math.floor(diffHr / 24);
-  return `${diffDay}d ago`;
-}
+const SPRING_CONFIG = {
+  damping: 32,
+  stiffness: 320,
+  mass: 0.85,
+  overshootClamping: true,
+};
 
 interface ConnectedDevicesSheetProps {
   sheetProgress: SharedValue<number>;
-  onReconnect: (endpointId: string) => void;
+  sheetExpandedHeight: SharedValue<number>;
 }
 
 export function ConnectedDevicesSheet({
   sheetProgress,
-  onReconnect,
+  sheetExpandedHeight,
 }: ConnectedDevicesSheetProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const { colors, isDark } = useTheme();
   const dragStartProgress = useSharedValue(0);
   const chipBorderColor = isDark
@@ -56,27 +53,92 @@ export function ConnectedDevicesSheet({
   const trustedPeers = useConnectionStore((s) => s.trustedPeers);
   const activeSessions = useConnectionStore((s) => s.activeSessions);
   const userIdToEndpoint = useConnectionStore((s) => s.userIdToEndpoint);
-  const outgoingRequestEndpointId = useConnectionStore(
-    (s) => s.outgoingRequestEndpointId
+  const outgoingPairRequests = useConnectionStore(
+    (s) => s.outgoingPairRequests
+  );
+  const pairDeclinedCooldowns = useConnectionStore(
+    (s) => s.pairDeclinedCooldowns
   );
   const inRangePeerEndpoints = useDiscoveryStore((s) => s.inRangePeerEndpoints);
 
-  const snapTo = (target: 0 | 1) => {
-    sheetProgress.value = withSpring(target, SPRING_CONFIG);
+  const handleRequestPair = (
+    userId: string,
+    displayName: string,
+    ignoreKeyMismatch = false
+  ) => {
+    void NetworkingCoordinator.sendPairRequest(userId, {
+      ignoreKeyMismatch,
+    }).then((result) => {
+      if (result === "auto_accepted") {
+        router.push(`/chat/${userId}`);
+      } else if (result === "key_mismatch") {
+        Alert.alert(
+          "Key changed",
+          `${displayName}'s key doesn't match the group. Verify in person.`,
+          [
+            { text: "Cancel", style: "cancel" },
+            {
+              text: "Request anyway",
+              onPress: () => handleRequestPair(userId, displayName, true),
+            },
+          ]
+        );
+      } else if (result === "unsupported") {
+        Alert.alert(
+          "Update needed",
+          `Ask ${displayName} to update Pulse to pair from a group.`
+        );
+      } else if (result === "offline") {
+        Alert.alert(`${displayName} is offline`, "Move nearby to pair.");
+      }
+    });
   };
 
-  const toggleSheet = () => {
-    snapTo(sheetProgress.value >= 0.5 ? 0 : 1);
-  };
+  const trustedPeerIds = new Set(trustedPeers.map((p) => p.id));
+  const liveTrustedPeers = trustedPeers.filter((peer) => {
+    const activeEp = userIdToEndpoint[peer.id];
+    const isConnected = Boolean(
+      activeEp && activeSessions[activeEp]?.handshakeComplete
+    );
+    const isInRange = Boolean(inRangePeerEndpoints[peer.id]);
+    return isConnected || isInRange;
+  });
+  const groupOnlySessions = Object.values(activeSessions).filter(
+    (s): s is typeof s & { userId: string } =>
+      s.handshakeComplete &&
+      typeof s.userId === "string" &&
+      !trustedPeerIds.has(s.userId)
+  );
+  const totalDeviceCount = liveTrustedPeers.length + groupOnlySessions.length;
+
+  // FloatingTabBar sits at bottom: max(insets.bottom + 10, 18) with height 60 -> reserve 76dp above it.
+  const bottomClearance = Math.max(insets.bottom + 10, 18) + 76;
+  const maxHeightRatio = totalDeviceCount === 0 ? 0.5 : 0.6;
+  const expandedHeight = Math.max(
+    180,
+    Math.round(windowHeight * maxHeightRatio) - 64 - bottomClearance
+  );
+
+  useEffect(() => {
+    sheetExpandedHeight.value = expandedHeight;
+  }, [expandedHeight, sheetExpandedHeight]);
+
+  const tapGesture = Gesture.Tap()
+    .maxDistance(8)
+    .onEnd(() => {
+      const target: 0 | 1 = sheetProgress.value >= 0.5 ? 0 : 1;
+      sheetProgress.value = withSpring(target, SPRING_CONFIG);
+    });
 
   const panGesture = Gesture.Pan()
     .activeOffsetY([-8, 8])
+    .failOffsetX([-14, 14])
     .onStart(() => {
       dragStartProgress.value = sheetProgress.value;
     })
     .onUpdate((event) => {
       const next =
-        dragStartProgress.value - event.translationY / EXPANDED_CONTENT_HEIGHT;
+        dragStartProgress.value - event.translationY / expandedHeight;
       sheetProgress.value = Math.max(0, Math.min(1, next));
     })
     .onEnd((event) => {
@@ -88,44 +150,63 @@ export function ConnectedDevicesSheet({
       } else {
         target = sheetProgress.value >= 0.4 ? 1 : 0;
       }
-      sheetProgress.value = withSpring(target, SPRING_CONFIG);
+      const velocity = -event.velocityY / Math.max(expandedHeight, 1);
+      sheetProgress.value = withSpring(target, {
+        ...SPRING_CONFIG,
+        velocity,
+      });
     });
+
+  const headerGesture = Gesture.Exclusive(panGesture, tapGesture);
 
   const contentAnimatedStyle = useAnimatedStyle(() => ({
     height: interpolate(
       sheetProgress.value,
       [0, 1],
-      [0, EXPANDED_CONTENT_HEIGHT]
+      [0, expandedHeight],
+      "clamp"
     ),
-    opacity: interpolate(sheetProgress.value, [0, 0.25, 1], [0, 0.5, 1]),
+    opacity: interpolate(
+      sheetProgress.value,
+      [0, 0.25, 1],
+      [0, 0.5, 1],
+      "clamp"
+    ),
+  }));
+
+  const headerDividerStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(sheetProgress.value, [0, 0.15, 1], [0, 0.5, 1], "clamp"),
   }));
 
   const chevronAnimatedStyle = useAnimatedStyle(() => ({
     transform: [
-      { rotate: `${interpolate(sheetProgress.value, [0, 1], [0, 180])}deg` },
+      {
+        rotate: `${interpolate(
+          sheetProgress.value,
+          [0, 1],
+          [0, 180],
+          "clamp"
+        )}deg`,
+      },
     ],
   }));
-
-  // FloatingTabBar sits at bottom: max(insets.bottom + 8, 16) with height 54 -> reserve 72dp above it.
-  const bottomClearance = Math.max(insets.bottom + 8, 16) + 72;
 
   return (
     <View
       style={[
         styles.sheet,
         {
-          backgroundColor: colors.surface,
           paddingBottom: bottomClearance,
         },
       ]}
     >
-      <GestureDetector gesture={panGesture}>
-        <Pressable onPress={toggleSheet} style={styles.header}>
-          <View style={[styles.handle, { backgroundColor: colors.border }]} />
+      <GestureDetector gesture={headerGesture}>
+        <View style={styles.header}>
+          <View style={styles.handle} />
           <View style={styles.headerRow}>
             <View style={styles.titleRow}>
               <Text style={[styles.title, { color: colors.textPrimary }]}>
-                Connected devices
+                Active nearby
               </Text>
               <View
                 style={[
@@ -136,20 +217,14 @@ export function ConnectedDevicesSheet({
                 <Text
                   style={[styles.countText, { color: colors.textSecondary }]}
                 >
-                  {trustedPeers.length}
+                  {totalDeviceCount}
                 </Text>
               </View>
             </View>
-            <Pressable
-              hitSlop={12}
-              onPress={(e) => {
-                e.stopPropagation();
-                toggleSheet();
-              }}
-              style={({ pressed }) => [
+            <View
+              style={[
                 styles.chevronButton,
                 { backgroundColor: colors.surfaceMuted },
-                pressed ? styles.pressed : null,
               ]}
             >
               <Animated.View style={chevronAnimatedStyle}>
@@ -159,13 +234,15 @@ export function ConnectedDevicesSheet({
                   color={colors.textSecondary}
                 />
               </Animated.View>
-            </Pressable>
+            </View>
           </View>
-        </Pressable>
+        </View>
       </GestureDetector>
 
+      <Animated.View style={[styles.headerDivider, headerDividerStyle]} />
+
       <Animated.View style={[styles.animatedBody, contentAnimatedStyle]}>
-        {trustedPeers.length === 0 ? (
+        {totalDeviceCount === 0 ? (
           <View style={styles.emptyState}>
             <View
               style={[
@@ -175,36 +252,13 @@ export function ConnectedDevicesSheet({
             >
               <Ionicons
                 name="radio-outline"
-                size={26}
+                size={22}
                 color={colors.accent}
               />
             </View>
-            <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
-              No device connected
+            <Text style={[styles.emptyTitle, { color: colors.textSecondary }]}>
+              No active devices nearby
             </Text>
-            <Text
-              style={[styles.emptySubtitle, { color: colors.textSecondary }]}
-            >
-              Accepted peers leave the radar and appear here for quick
-              reconnects.
-            </Text>
-            <Pressable
-              onPress={() => snapTo(0)}
-              style={({ pressed }) => [
-                styles.findPeersButton,
-                { backgroundColor: colors.accent },
-                pressed ? styles.pressed : null,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.findPeersText,
-                  { color: colors.accentText },
-                ]}
-              >
-                Find peers
-              </Text>
-            </Pressable>
           </View>
         ) : (
           <ScrollView
@@ -212,15 +266,165 @@ export function ConnectedDevicesSheet({
             contentContainerStyle={styles.listContent}
             nestedScrollEnabled
           >
-            {trustedPeers.map((peer) => {
+            {groupOnlySessions.map((session, index) => {
+              const outgoingPair = outgoingPairRequests[session.userId];
+              const isDeclined = Boolean(pairDeclinedCooldowns[session.userId]);
+              const isPending = Boolean(outgoingPair);
+              const showDivider =
+                index < groupOnlySessions.length - 1 ||
+                liveTrustedPeers.length > 0;
+
+              const chipLabel =
+                outgoingPair?.status === "connecting"
+                  ? "Connecting…"
+                  : outgoingPair?.status === "pending"
+                    ? "Requested"
+                    : isDeclined
+                      ? "Declined"
+                      : "Pair";
+
+              const handleRowPress = () => {
+                if (isPending) {
+                  Alert.alert(
+                    `Cancel request to ${session.displayName}?`,
+                    "Waiting for their confirmation.",
+                    [
+                      { text: "Keep waiting", style: "cancel" },
+                      {
+                        text: "Cancel request",
+                        style: "destructive",
+                        onPress: () =>
+                          void NetworkingCoordinator.cancelPairRequest(
+                            session.userId
+                          ),
+                      },
+                    ]
+                  );
+                  return;
+                }
+                if (isDeclined) return;
+                Alert.alert(
+                  `Pair 1-to-1 with ${session.displayName}?`,
+                  "Sends a 1-to-1 request over your shared group link.",
+                  [
+                    { text: "Cancel", style: "cancel" },
+                    {
+                      text: "Send request",
+                      onPress: () =>
+                        handleRequestPair(session.userId, session.displayName),
+                    },
+                  ]
+                );
+              };
+
+              return (
+                <Pressable
+                  key={`group-${session.endpointId}`}
+                  onPress={handleRowPress}
+                  style={({ pressed }) => [
+                    styles.peerRow,
+                    pressed ? styles.rowPressed : null,
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.avatarBox,
+                      { backgroundColor: colors.surfaceMuted },
+                    ]}
+                  >
+                    <Text style={styles.avatarEmoji}>
+                      {session.avatarValue ?? "🦊"}
+                    </Text>
+                    <View
+                      style={[
+                        styles.statusDot,
+                        { backgroundColor: colors.success },
+                      ]}
+                    />
+                  </View>
+
+                  <View
+                    style={[
+                      styles.peerContent,
+                      showDivider ? styles.rowDivider : null,
+                    ]}
+                  >
+                    <View style={styles.peerMeta}>
+                      <Text
+                        style={[styles.peerName, { color: colors.textPrimary }]}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                      >
+                        {session.displayName}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.peerPreview,
+                          {
+                            color: isPending
+                              ? colors.textSecondary
+                              : colors.success,
+                          },
+                        ]}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                      >
+                        {isPending
+                          ? "Pair requested · tap to cancel"
+                          : "Connected · via group"}
+                      </Text>
+                    </View>
+
+                    <Pressable
+                      disabled={isDeclined}
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        if (isPending) {
+                          void NetworkingCoordinator.cancelPairRequest(
+                            session.userId
+                          );
+                        } else if (!isDeclined) {
+                          handleRequestPair(session.userId, session.displayName);
+                        }
+                      }}
+                      style={({ pressed }) => [
+                        styles.connectChip,
+                        {
+                          backgroundColor:
+                            isPending || isDeclined
+                              ? colors.surface
+                              : colors.accentSoft,
+                          borderColor: chipBorderColor,
+                        },
+                        isDeclined ? styles.pressed : null,
+                        pressed && !isDeclined ? styles.pressed : null,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.connectChipText,
+                          {
+                            color:
+                              isPending || isDeclined
+                                ? colors.textSecondary
+                                : colors.accent,
+                          },
+                        ]}
+                      >
+                        {chipLabel}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </Pressable>
+              );
+            })}
+
+            {liveTrustedPeers.map((peer, index) => {
               const activeEp = userIdToEndpoint[peer.id];
-              const session = activeEp ? activeSessions[activeEp] : undefined;
-              const isConnected = Boolean(session?.handshakeComplete);
-              const inRangeEndpointId = inRangePeerEndpoints[peer.id];
-              const isInRange = Boolean(inRangeEndpointId);
-              const isReconnecting =
-                Boolean(inRangeEndpointId) &&
-                outgoingRequestEndpointId === inRangeEndpointId;
+              const isConnected = Boolean(
+                activeEp && activeSessions[activeEp]?.handshakeComplete
+              );
+              const showDivider = index < liveTrustedPeers.length - 1;
 
               return (
                 <Pressable
@@ -228,14 +432,13 @@ export function ConnectedDevicesSheet({
                   onPress={() => router.push(`/chat/${peer.id}`)}
                   style={({ pressed }) => [
                     styles.peerRow,
-                    { backgroundColor: colors.surfaceMuted },
-                    pressed ? styles.pressed : null,
+                    pressed ? styles.rowPressed : null,
                   ]}
                 >
                   <View
                     style={[
                       styles.avatarBox,
-                      { backgroundColor: colors.surface },
+                      { backgroundColor: colors.surfaceMuted },
                     ]}
                   >
                     <Text style={styles.avatarEmoji}>
@@ -247,92 +450,47 @@ export function ConnectedDevicesSheet({
                         {
                           backgroundColor: isConnected
                             ? colors.success
-                            : isInRange
-                              ? "#4ADE80"
-                              : colors.textMuted,
+                            : "#4ADE80",
                         },
                       ]}
                     />
                   </View>
 
-                  <View style={styles.peerMeta}>
-                    <Text
-                      style={[styles.peerName, { color: colors.textPrimary }]}
-                      numberOfLines={1}
-                    >
-                      {peer.displayName}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.peerStatus,
-                        {
-                          color:
-                            isConnected || isInRange
+                  <View
+                    style={[
+                      styles.peerContent,
+                      showDivider ? styles.rowDivider : null,
+                    ]}
+                  >
+                    <View style={styles.peerMeta}>
+                      <Text
+                        style={[styles.peerName, { color: colors.textPrimary }]}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                      >
+                        {peer.displayName}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.peerPreview,
+                          {
+                            color: isConnected
                               ? colors.success
                               : colors.textSecondary,
-                        },
-                        isConnected || isInRange
-                          ? styles.peerStatusOnline
-                          : null,
-                      ]}
-                    >
-                      {isConnected
-                        ? "Connected"
-                        : isInRange
-                          ? "In range"
-                          : formatRelativeTime(peer.lastSeenAt)}
-                    </Text>
-                  </View>
-
-                  <View style={styles.rowActions}>
-                    {!isConnected && isInRange && inRangeEndpointId ? (
-                      <Pressable
-                        onPress={(e) => {
-                          e.stopPropagation();
-                          if (!isReconnecting) {
-                            onReconnect(inRangeEndpointId);
-                          }
-                        }}
-                        disabled={isReconnecting}
-                        style={({ pressed }) => [
-                          styles.connectChip,
-                          {
-                            backgroundColor: colors.accentSoft,
-                            borderColor: chipBorderColor,
                           },
-                          isReconnecting ? styles.pressed : null,
-                          pressed && !isReconnecting ? styles.pressed : null,
                         ]}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
                       >
-                        <Text
-                          style={[
-                            styles.connectChipText,
-                            { color: colors.accent },
-                          ]}
-                        >
-                          {isReconnecting ? "Reconnecting…" : "Reconnect"}
-                        </Text>
-                      </Pressable>
-                    ) : null}
+                        {isConnected ? "Connected" : "In range · tap to chat"}
+                      </Text>
+                    </View>
 
-                    <Pressable
-                      hitSlop={8}
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        router.push(`/peer/${peer.id}`);
-                      }}
-                      style={({ pressed }) => [
-                        styles.manageButton,
-                        { backgroundColor: colors.surface },
-                        pressed ? styles.pressed : null,
-                      ]}
-                    >
-                      <Ionicons
-                        name="ellipsis-horizontal"
-                        size={16}
-                        color={colors.textSecondary}
-                      />
-                    </Pressable>
+                    <Ionicons
+                      name="chevron-forward"
+                      size={16}
+                      color={colors.textMuted}
+                    />
                   </View>
                 </Pressable>
               );
@@ -346,29 +504,42 @@ export function ConnectedDevicesSheet({
 
 const styles = StyleSheet.create({
   sheet: {
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: 18,
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 10,
+    backgroundColor: "#111318",
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(255, 255, 255, 0.08)",
     paddingTop: 10,
     ...Platform.select({
       android: { elevation: 6 },
       ios: {
         shadowColor: "#000",
-        shadowOffset: { width: 0, height: -4 },
-        shadowOpacity: 0.06,
-        shadowRadius: 12,
+        shadowOffset: { width: 0, height: -6 },
+        shadowOpacity: 0.24,
+        shadowRadius: 16,
       },
     }),
   },
   header: {
     gap: 10,
+    paddingHorizontal: 18,
     paddingBottom: 12,
+  },
+  headerDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
   },
   handle: {
     alignSelf: "center",
-    width: 40,
+    width: 36,
     height: 4,
     borderRadius: 2,
+    backgroundColor: "rgba(255, 255, 255, 0.18)",
   },
   headerRow: {
     flexDirection: "row",
@@ -414,57 +585,41 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   emptyIconCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 2,
   },
   emptyTitle: {
-    fontSize: 16,
-    fontWeight: "700",
-  },
-  emptySubtitle: {
-    fontSize: 13,
-    lineHeight: 18,
-    textAlign: "center",
-  },
-  findPeersButton: {
-    marginTop: 8,
-    paddingHorizontal: 22,
-    paddingVertical: 10,
-    borderRadius: 999,
-  },
-  findPeersText: {
     fontSize: 14,
-    fontWeight: "700",
+    fontWeight: "600",
   },
   scroll: {
     flex: 1,
   },
   listContent: {
-    gap: 8,
-    paddingBottom: 10,
+    paddingBottom: 8,
   },
   peerRow: {
     flexDirection: "row",
     alignItems: "center",
+    paddingLeft: 18,
     gap: 12,
-    borderRadius: 16,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+  },
+  rowPressed: {
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
   },
   avatarBox: {
     position: "relative",
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
   },
   avatarEmoji: {
-    fontSize: 20,
+    fontSize: 21,
   },
   statusDot: {
     position: "absolute",
@@ -473,32 +628,31 @@ const styles = StyleSheet.create({
     width: 10,
     height: 10,
     borderRadius: 5,
+    borderWidth: 1.5,
+    borderColor: "#111318",
+  },
+  peerContent: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingRight: 18,
+    paddingVertical: 13,
+  },
+  rowDivider: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "rgba(255, 255, 255, 0.07)",
   },
   peerMeta: {
     flex: 1,
-    gap: 1,
+    gap: 2,
   },
   peerName: {
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  peerStatus: {
-    fontSize: 12,
-  },
-  peerStatusOnline: {
+    fontSize: 15.5,
     fontWeight: "600",
   },
-  rowActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  manageButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: "center",
-    justifyContent: "center",
+  peerPreview: {
+    fontSize: 13,
   },
   connectChip: {
     borderWidth: 1,

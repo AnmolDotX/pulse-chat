@@ -2,49 +2,63 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect, useRouter } from "expo-router";
-import { useSharedValue } from "react-native-reanimated";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useFocusEffect } from "expo-router";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import Animated, {
+  interpolate,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 import { ConnectedDevicesSheet } from "@/components/ConnectedDevicesSheet";
 import { RadarCanvas } from "@/components/RadarCanvas";
+import { HapticsManager } from "@/core/haptics/HapticsManager";
 import { NetworkingCoordinator } from "@/core/networking/NetworkingCoordinator";
 import { PermissionManager } from "@/core/permissions/PermissionManager";
 import { useAppStore } from "@/core/state/appStore";
 import { useConnectionStore } from "@/core/state/connectionStore";
-import { useGroupStore } from "@/core/state/groupStore";
 import {
   useDiscoveryStore,
   type NearbyStranger,
 } from "@/core/state/discoveryStore";
 import { useTheme } from "@/theme/useTheme";
 
+const PULL_THRESHOLD = 44;
+const PULL_MAX = 64;
+const PULL_SPRING_CONFIG = { damping: 20, stiffness: 260 };
+
 export default function RadarScreen() {
-  const router = useRouter();
   const [isFocused, setIsFocused] = useState(true);
-  const { colors, isDark } = useTheme();
+  const [isPullRefreshing, setIsPullRefreshing] = useState(false);
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const sheetProgress = useSharedValue(0);
+  const sheetExpandedHeight = useSharedValue(220);
+  const pullY = useSharedValue(0);
+  const isRefreshingSV = useSharedValue(0);
+  const collapsedSheetClearance = Math.max(insets.bottom + 10, 18) + 142;
 
   const profile = useAppStore((s) => s.profile);
   const permissionsGranted = useAppStore((s) => s.permissionsGranted);
   const radioStatus = useAppStore((s) => s.radioStatus);
 
   const isDiscovering = useDiscoveryStore((s) => s.isDiscovering);
-  const isAdvertising = useDiscoveryStore((s) => s.isAdvertising);
   const isTransitioning = useDiscoveryStore((s) => s.isTransitioning);
   const lastError = useDiscoveryStore((s) => s.lastError);
   const nearbyStrangersMap = useDiscoveryStore((s) => s.nearbyStrangers);
 
-  const pendingIncomingMap = useConnectionStore((s) => s.pendingIncoming);
-  const pendingGroupInvitesCount = useGroupStore(
-    (s) => s.pendingInvites.length
-  );
   const outgoingRequestEndpointId = useConnectionStore(
     (s) => s.outgoingRequestEndpointId
   );
@@ -52,10 +66,6 @@ export default function RadarScreen() {
   const strangers = useMemo(
     () => Object.values(nearbyStrangersMap),
     [nearbyStrangersMap]
-  );
-  const pendingCount = useMemo(
-    () => Object.keys(pendingIncomingMap).length + pendingGroupInvitesCount,
-    [pendingIncomingMap, pendingGroupInvitesCount]
   );
 
   const canRunNearby =
@@ -81,9 +91,10 @@ export default function RadarScreen() {
 
   const handleToggleDiscovery = () => {
     if (!profile || isTransitioning) return;
-    if (isDiscovering || isAdvertising) {
+    HapticsManager.light();
+    if (isDiscovering) {
       NetworkingCoordinator.setUserPaused(true);
-      void NetworkingCoordinator.stop();
+      void NetworkingCoordinator.pauseDiscoveryScan();
       return;
     }
 
@@ -102,12 +113,91 @@ export default function RadarScreen() {
       return;
     }
 
-    NetworkingCoordinator.setUserPaused(false);
-    void NetworkingCoordinator.start(profile);
+    void NetworkingCoordinator.triggerDiscoveryScan(profile);
   };
+
+  const handlePullRefresh = useCallback(() => {
+    if (!profile) return;
+    if (!canRunNearby) {
+      Alert.alert(
+        "Nearby Radios Off",
+        "Enable Bluetooth, Wi-Fi, and Nearby permissions to scan for devices.",
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Enable Bluetooth",
+            onPress: () => void PermissionManager.requestEnableBluetooth(),
+          },
+        ]
+      );
+      return;
+    }
+    HapticsManager.medium();
+    setIsPullRefreshing(true);
+    void NetworkingCoordinator.triggerDiscoveryScan(profile).finally(() => {
+      setIsPullRefreshing(false);
+    });
+  }, [canRunNearby, profile]);
+
+  useEffect(() => {
+    isRefreshingSV.value = withTiming(isPullRefreshing ? 1 : 0, {
+      duration: 180,
+    });
+  }, [isPullRefreshing, isRefreshingSV]);
+
+  const pullDownGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetY(18)
+        .failOffsetY(-10)
+        .failOffsetX([-16, 16])
+        .onUpdate((event) => {
+          if (event.translationY > 0) {
+            pullY.value = Math.min(PULL_MAX, event.translationY * 0.55);
+          }
+        })
+        .onEnd(() => {
+          if (pullY.value >= PULL_THRESHOLD) {
+            runOnJS(handlePullRefresh)();
+          }
+        })
+        .onFinalize(() => {
+          pullY.value = withSpring(0, PULL_SPRING_CONFIG);
+        }),
+    [handlePullRefresh, pullY]
+  );
+
+  const pullIndicatorStyle = useAnimatedStyle(() => {
+    const y = Math.max(pullY.value, isRefreshingSV.value * PULL_THRESHOLD);
+    return {
+      opacity: interpolate(y, [0, 12, PULL_THRESHOLD], [0, 0.55, 1], "clamp"),
+      transform: [
+        {
+          translateY: interpolate(y, [0, PULL_MAX], [-32, 14], "clamp"),
+        },
+        {
+          scale: interpolate(y, [0, PULL_THRESHOLD], [0.75, 1], "clamp"),
+        },
+      ],
+    };
+  });
+
+  const pullIconStyle = useAnimatedStyle(() => ({
+    transform: [
+      {
+        rotate: `${interpolate(
+          pullY.value,
+          [0, PULL_THRESHOLD],
+          [0, 180],
+          "clamp"
+        )}deg`,
+      },
+    ],
+  }));
 
   const handleSelectStranger = (stranger: NearbyStranger) => {
     if (outgoingRequestEndpointId === stranger.endpointId) return;
+    HapticsManager.medium();
     void NetworkingCoordinator.requestConnection(stranger.endpointId).catch(
       () => {
         Alert.alert(
@@ -118,26 +208,6 @@ export default function RadarScreen() {
     );
   };
 
-  const handleReconnect = (endpointId: string) => {
-    void NetworkingCoordinator.requestConnection(endpointId).catch(
-      (error: unknown) => {
-        Alert.alert(
-          "Reconnect Failed",
-          error instanceof Error
-            ? error.message
-            : "Could not reconnect. Make sure the device is still in range."
-        );
-      }
-    );
-  };
-
-  const subtleBorderColor = isDark
-    ? "rgba(255, 255, 255, 0.09)"
-    : "rgba(17, 18, 20, 0.08)";
-  const accentSubtleBorderColor = isDark
-    ? "rgba(255, 255, 255, 0.16)"
-    : "rgba(17, 18, 20, 0.14)";
-
   const showRadioBanner =
     !radioStatus.bluetoothEnabled || !radioStatus.wifiEnabled;
 
@@ -146,80 +216,43 @@ export default function RadarScreen() {
       edges={["top"]}
       style={[styles.safeArea, { backgroundColor: colors.background }]}
     >
-      {/* Top Bar: Discovery status toggle + Alerts bell */}
+      {/* Top Bar: zen borderless discovery toggle */}
       <View style={styles.topBar}>
         <Pressable
           onPress={handleToggleDiscovery}
           disabled={isTransitioning}
           style={({ pressed }) => [
             styles.statusPill,
-            {
-              backgroundColor: colors.surface,
-              borderColor: subtleBorderColor,
-            },
-            pressed && !isTransitioning ? styles.pressed : null,
+            pressed && !isTransitioning
+              ? { backgroundColor: colors.surfaceMuted }
+              : null,
           ]}
         >
           {isTransitioning ? (
-            <ActivityIndicator size="small" color={colors.accent} />
-          ) : (
+            <ActivityIndicator size="small" color={colors.textSecondary} />
+          ) : isDiscovering ? (
             <View
-              style={[
-                styles.statusDot,
-                {
-                  backgroundColor: isDiscovering
-                    ? colors.success
-                    : colors.textMuted,
-                },
-              ]}
+              style={[styles.statusDot, { backgroundColor: colors.success }]}
             />
+          ) : (
+            <Ionicons name="refresh-outline" size={14} color={colors.accent} />
           )}
-          <Text style={[styles.statusText, { color: colors.textPrimary }]}>
+          <Text
+            style={[
+              styles.statusText,
+              { color: isDiscovering ? colors.textSecondary : colors.accent },
+            ]}
+          >
             {isTransitioning
               ? isDiscovering
                 ? "Stopping…"
                 : "Starting…"
               : isDiscovering
                 ? "Discovering…"
-                : "Discovery paused"}
+                : "Scan again"}
           </Text>
-          {!isTransitioning ? (
-            <Ionicons
-              name={isDiscovering ? "pause" : "play"}
-              size={13}
-              color={colors.textSecondary}
-            />
-          ) : null}
-        </Pressable>
-
-        <Pressable
-          onPress={() => router.push("/alerts")}
-          style={({ pressed }) => [
-            styles.bellButton,
-            {
-              backgroundColor:
-                pendingCount > 0 ? colors.accentSoft : colors.surface,
-              borderColor:
-                pendingCount > 0
-                  ? accentSubtleBorderColor
-                  : subtleBorderColor,
-            },
-            pressed ? styles.pressed : null,
-          ]}
-        >
-          <Ionicons
-            name={pendingCount > 0 ? "notifications" : "notifications-outline"}
-            size={21}
-            color={pendingCount > 0 ? colors.accent : colors.textPrimary}
-          />
-          {pendingCount > 0 ? (
-            <View style={[styles.bellBadge, { backgroundColor: colors.accent }]}>
-              <Text
-                style={[styles.bellBadgeText, { color: colors.accentText }]}
-              >
-                {pendingCount > 9 ? "9+" : pendingCount}
-              </Text>
-            </View>
+          {!isTransitioning && isDiscovering ? (
+            <Ionicons name="pause" size={12} color={colors.textMuted} />
           ) : null}
         </Pressable>
       </View>
@@ -273,19 +306,45 @@ export default function RadarScreen() {
         </View>
       ) : null}
 
-      <RadarCanvas
-        localAvatar={profile?.avatarValue ?? "🦊"}
-        isDiscovering={isDiscovering}
-        isFocused={isFocused}
-        strangers={strangers}
-        outgoingRequestEndpointId={outgoingRequestEndpointId}
-        sheetProgress={sheetProgress}
-        onSelectStranger={handleSelectStranger}
-      />
+      <GestureDetector gesture={pullDownGesture}>
+        <View
+          style={[
+            styles.radarFlex,
+            { paddingBottom: collapsedSheetClearance },
+          ]}
+        >
+          <RadarCanvas
+            localAvatar={profile?.avatarValue ?? "🦊"}
+            isDiscovering={isDiscovering}
+            isFocused={isFocused}
+            strangers={strangers}
+            outgoingRequestEndpointId={outgoingRequestEndpointId}
+            sheetProgress={sheetProgress}
+            sheetExpandedHeight={sheetExpandedHeight}
+            onSelectStranger={handleSelectStranger}
+          />
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.pullIndicator, pullIndicatorStyle]}
+          >
+            {isPullRefreshing ? (
+              <ActivityIndicator size="small" color={colors.accent} />
+            ) : (
+              <Animated.View style={pullIconStyle}>
+                <Ionicons
+                  name="refresh-outline"
+                  size={18}
+                  color={colors.accent}
+                />
+              </Animated.View>
+            )}
+          </Animated.View>
+        </View>
+      </GestureDetector>
 
       <ConnectedDevicesSheet
         sheetProgress={sheetProgress}
-        onReconnect={handleReconnect}
+        sheetExpandedHeight={sheetExpandedHeight}
       />
     </SafeAreaView>
   );
@@ -298,70 +357,28 @@ const styles = StyleSheet.create({
   topBar: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    justifyContent: "center",
     paddingHorizontal: 18,
-    paddingTop: 8,
-    paddingBottom: 8,
+    paddingTop: 10,
+    paddingBottom: 6,
   },
   statusPill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    borderWidth: 1,
+    gap: 7,
     paddingHorizontal: 14,
-    paddingVertical: 9,
+    paddingVertical: 8,
     borderRadius: 999,
-    ...Platform.select({
-      android: { elevation: 2 },
-      ios: {
-        shadowColor: "#000",
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 6,
-      },
-    }),
   },
   statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
   },
   statusText: {
     fontSize: 13,
-    fontWeight: "700",
-  },
-  bellButton: {
-    position: "relative",
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    ...Platform.select({
-      android: { elevation: 2 },
-      ios: {
-        shadowColor: "#000",
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 6,
-      },
-    }),
-  },
-  bellBadge: {
-    position: "absolute",
-    top: -3,
-    right: -3,
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
-    paddingHorizontal: 4,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  bellBadgeText: {
-    fontSize: 10,
-    fontWeight: "800",
+    fontWeight: "500",
+    letterSpacing: 0.1,
   },
   banner: {
     marginHorizontal: 18,
@@ -402,6 +419,23 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 12,
     fontWeight: "600",
+  },
+  radarFlex: {
+    flex: 1,
+    overflow: "hidden",
+  },
+  pullIndicator: {
+    position: "absolute",
+    top: 0,
+    alignSelf: "center",
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "#1E222C",
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.08)",
   },
   pressed: {
     opacity: 0.78,

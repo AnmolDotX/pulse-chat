@@ -2,26 +2,29 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Alert,
   AppState,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { OrbShaderCanvas } from "@/components/OrbShaderCanvas";
 import NativePulseApisModule from "../../../modules/native-pulse-apis/src/NativePulseApisModule";
 import type { PulseStorageUsage } from "../../../modules/native-pulse-apis/src/NativePulseApis.types";
 import { GroupFileRepository } from "@/core/database/repositories/GroupFileRepository";
+import { HapticsManager } from "@/core/haptics/HapticsManager";
 import { PermissionManager } from "@/core/permissions/PermissionManager";
 import {
   CURATED_AVATARS,
   DISPLAY_NAME_MAX_LENGTH,
   IdentityService,
 } from "@/core/security/IdentityService";
-import { useAppStore, type ThemeMode } from "@/core/state/appStore";
+import { useAppStore } from "@/core/state/appStore";
 import { useTransferStore } from "@/core/state/transferStore";
+import { ORB_THEMES } from "@/theme/colors";
 import { useTheme } from "@/theme/useTheme";
 
 function formatBytes(bytes: number): string {
@@ -33,20 +36,16 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-const THEME_OPTIONS: { mode: ThemeMode; label: string }[] = [
-  { mode: "system", label: "System" },
-  { mode: "light", label: "Light" },
-  { mode: "dark", label: "Dark" },
-];
-
 export default function ProfileScreen() {
-  const { colors, mode, setThemeMode } = useTheme();
+  const { colors, orbTheme, setOrbTheme } = useTheme();
   const insets = useSafeAreaInsets();
   const profile = useAppStore((s) => s.profile);
   const setProfile = useAppStore((s) => s.setProfile);
   const permissionsGranted = useAppStore((s) => s.permissionsGranted);
   const radioStatus = useAppStore((s) => s.radioStatus);
   const refreshReadiness = useAppStore((s) => s.refreshReadiness);
+  const hapticsEnabled = useAppStore((s) => s.hapticsEnabled);
+  const setHapticsEnabled = useAppStore((s) => s.setHapticsEnabled);
 
   const [isEditing, setIsEditing] = useState(false);
   const [draftName, setDraftName] = useState(profile?.displayName ?? "");
@@ -156,9 +155,6 @@ export default function ProfileScreen() {
     }
   };
 
-  const fingerprint = IdentityService.formatPublicKeyFingerprint(
-    profile?.publicKey ?? ""
-  );
   const bottomPadding = Math.max(insets.bottom + 8, 16) + 78;
 
   return (
@@ -174,9 +170,8 @@ export default function ProfileScreen() {
       >
         <Text style={[styles.title, { color: colors.textPrimary }]}>Profile</Text>
 
-        <View
-          style={[styles.heroCard, { backgroundColor: colors.surface }]}
-        >
+        {/* Identity Section */}
+        <View style={[styles.section, styles.sectionDivider]}>
           <View style={styles.heroTop}>
             <View
               style={[
@@ -299,163 +294,178 @@ export default function ProfileScreen() {
           ) : null}
         </View>
 
-        {/* Appearance / Theme Switcher */}
-        <View
-          style={[styles.card, { backgroundColor: colors.surface }]}
-        >
-          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
-            Appearance
-          </Text>
-          <View
+        {/* Orb & Accent Theme Picker */}
+        <View style={[styles.themeSection, styles.sectionDivider]}>
+          <Text
             style={[
-              styles.segmentedTrack,
-              { backgroundColor: colors.surfaceMuted },
+              styles.sectionTitle,
+              styles.themeSectionTitle,
+              { color: colors.textPrimary },
             ]}
           >
-            {THEME_OPTIONS.map((option) => {
-              const active = mode === option.mode;
+            Orb &amp; Accent Theme
+          </Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.orbRow}
+          >
+            {ORB_THEMES.map((theme) => {
+              const active = orbTheme === theme.id;
               return (
                 <Pressable
-                  key={option.mode}
-                  onPress={() => setThemeMode(option.mode)}
+                  key={theme.id}
+                  onPress={() => {
+                    HapticsManager.selection();
+                    setOrbTheme(theme.id);
+                  }}
                   style={({ pressed }) => [
-                    styles.segmentedOption,
-                    active ? { backgroundColor: colors.surface } : null,
+                    styles.orbTile,
+                    {
+                      backgroundColor: active
+                        ? theme.accentSoft
+                        : colors.surfaceMuted,
+                      borderColor: active ? theme.accent : "transparent",
+                    },
                     pressed ? styles.pressed : null,
                   ]}
                 >
+                  <View style={styles.orbThumb}>
+                    <OrbShaderCanvas
+                      themeId={theme.id}
+                      size={56}
+                      active={orbTheme === theme.id}
+                    />
+                  </View>
                   <Text
                     style={[
-                      styles.segmentedLabel,
-                      {
-                        color: active ? colors.accent : colors.textSecondary,
-                        fontWeight: active ? "700" : "600",
-                      },
+                      styles.orbTileName,
+                      { color: active ? colors.textPrimary : colors.textSecondary },
                     ]}
+                    numberOfLines={1}
                   >
-                    {option.label}
+                    {theme.name}
                   </Text>
+                  <View
+                    style={[
+                      styles.orbAccentDot,
+                      { backgroundColor: theme.accent },
+                    ]}
+                  />
                 </Pressable>
               );
             })}
-          </View>
+          </ScrollView>
         </View>
 
-        <View
-          style={[styles.card, { backgroundColor: colors.surface }]}
-        >
+        {/* Preferences */}
+        <View style={[styles.section, styles.sectionDivider]}>
           <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
-            Cryptographic Identity
+            Preferences
           </Text>
-          <View style={styles.kvRow}>
-            <Text style={[styles.kvLabel, { color: colors.textMuted }]}>
-              Device UUID
-            </Text>
-            <Text
-              style={[styles.kvValue, { color: colors.textPrimary }]}
-              selectable
-            >
-              {profile?.id ?? "—"}
-            </Text>
+          <View style={styles.toggleRow}>
+            <View style={styles.toggleMeta}>
+              <Text style={[styles.toggleLabel, { color: colors.textPrimary }]}>
+                Haptic feedback
+              </Text>
+              <Text
+                style={[styles.toggleHint, { color: colors.textSecondary }]}
+              >
+                Tactile feedback on tabs, chats &amp; connections
+              </Text>
+            </View>
+            <Switch
+              value={hapticsEnabled}
+              onValueChange={(next) => {
+                setHapticsEnabled(next);
+                if (next) {
+                  HapticsManager.selection();
+                }
+              }}
+              trackColor={{
+                false: colors.surfaceMuted,
+                true: colors.accentSoft,
+              }}
+              thumbColor={hapticsEnabled ? colors.accent : colors.textMuted}
+            />
           </View>
-          <View
-            style={[styles.divider, { backgroundColor: colors.surfaceMuted }]}
-          />
-          <View style={styles.kvRow}>
-            <Text style={[styles.kvLabel, { color: colors.textMuted }]}>
-              Public Key Fingerprint (EC P-256)
-            </Text>
-            <Text
-              style={[styles.kvValueMono, { color: colors.accent }]}
-              selectable
-            >
-              {fingerprint}
-            </Text>
-          </View>
-          <Text style={[styles.hint, { color: colors.textSecondary }]}>
-            Private key is stored in hardware-backed Android Keystore and never
-            leaves this device.
-          </Text>
         </View>
 
-        <View style={styles.bentoRow}>
-          <View
-            style={[styles.bentoTile, { backgroundColor: colors.surface }]}
-          >
-            <View style={styles.sectionHeader}>
-              <Text style={[styles.bentoTitle, { color: colors.textPrimary }]}>
+        {/* Readiness */}
+        <View style={[styles.section, styles.sectionDivider]}>
+          <View style={styles.sectionHeader}>
+            <View style={styles.rowMeta}>
+              <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
                 Readiness
               </Text>
+              <Text style={[styles.statusLine, { color: colors.textSecondary }]}>
+                {permissionsGranted ? "Ready" : "Action needed"} · BT{" "}
+                {radioStatus.bluetoothEnabled ? "On" : "Off"} · Wi-Fi{" "}
+                {radioStatus.wifiEnabled ? "On" : "Off"} · Loc{" "}
+                {radioStatus.locationEnabled ? "On" : "Off"}
+              </Text>
+            </View>
+            <View style={styles.rowActions}>
+              {!radioStatus.bluetoothEnabled ? (
+                <Pressable
+                  onPress={() => void PermissionManager.requestEnableBluetooth()}
+                  style={[styles.tileButton, { backgroundColor: colors.accent }]}
+                >
+                  <Text
+                    style={[
+                      styles.inlineButtonText,
+                      { color: colors.accentText },
+                    ]}
+                  >
+                    Enable BT
+                  </Text>
+                </Pressable>
+              ) : null}
               <Pressable onPress={() => void refreshReadiness()} hitSlop={8}>
                 <Text style={[styles.refreshLink, { color: colors.textMuted }]}>
                   Sync
                 </Text>
               </Pressable>
             </View>
-            <Text style={[styles.bentoMetric, { color: colors.textPrimary }]}>
-              {permissionsGranted ? "Ready" : "Action"}
-            </Text>
-            <Text style={[styles.statusLine, { color: colors.textSecondary }]}>
-              BT {radioStatus.bluetoothEnabled ? "On" : "Off"} · Wi-Fi{" "}
-              {radioStatus.wifiEnabled ? "On" : "Off"}
-            </Text>
-            <Text style={[styles.statusLine, { color: colors.textMuted }]}>
-              Loc {radioStatus.locationEnabled ? "On" : "Off"}
-            </Text>
-
-            {!radioStatus.bluetoothEnabled ? (
-              <Pressable
-                onPress={() => void PermissionManager.requestEnableBluetooth()}
-                style={[styles.tileButton, { backgroundColor: colors.accent }]}
-              >
-                <Text
-                  style={[
-                    styles.inlineButtonText,
-                    { color: colors.accentText },
-                  ]}
-                >
-                  Enable BT
-                </Text>
-              </Pressable>
-            ) : null}
           </View>
+        </View>
 
-          <View
-            style={[styles.bentoTile, { backgroundColor: colors.surface }]}
-          >
-            <View style={styles.sectionHeader}>
-              <Text style={[styles.bentoTitle, { color: colors.textPrimary }]}>
+        {/* Storage */}
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <View style={styles.rowMeta}>
+              <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
                 Storage
               </Text>
+              <Text style={[styles.statusLine, { color: colors.textSecondary }]}>
+                {storageUsage ? formatBytes(storageUsage.total) : "—"}
+                {availableBytes !== null
+                  ? ` · ${formatBytes(availableBytes)} free`
+                  : " · Checking space…"}
+              </Text>
+            </View>
+            <View style={styles.rowActions}>
               <Pressable onPress={() => void refreshStorage()} hitSlop={8}>
                 <Text style={[styles.refreshLink, { color: colors.textMuted }]}>
                   Sync
                 </Text>
               </Pressable>
-            </View>
-            <Text style={[styles.bentoMetric, { color: colors.textPrimary }]}>
-              {storageUsage ? formatBytes(storageUsage.total) : "—"}
-            </Text>
-            <Text style={[styles.statusLine, { color: colors.textSecondary }]}>
-              {availableBytes !== null
-                ? `${formatBytes(availableBytes)} free`
-                : "Checking space…"}
-            </Text>
-            <Pressable
-              onPress={() => void handleClearTempCache()}
-              disabled={isClearingCache}
-              style={({ pressed }) => [
-                styles.tileButton,
-                { backgroundColor: colors.accentSoft },
-                pressed || isClearingCache ? styles.pressed : null,
-              ]}
-            >
-              <Text
-                style={[styles.inlineButtonText, { color: colors.accent }]}
+              <Pressable
+                onPress={() => void handleClearTempCache()}
+                disabled={isClearingCache}
+                style={({ pressed }) => [
+                  styles.tileButton,
+                  { backgroundColor: colors.accentSoft },
+                  pressed || isClearingCache ? styles.pressed : null,
+                ]}
               >
-                {isClearingCache ? "Clearing…" : "Clear cache"}
-              </Text>
-            </Pressable>
+                <Text
+                  style={[styles.inlineButtonText, { color: colors.accent }]}
+                >
+                  {isClearingCache ? "Clearing…" : "Clear cache"}
+                </Text>
+              </Pressable>
+            </View>
           </View>
         </View>
       </ScrollView>
@@ -466,24 +476,29 @@ export default function ProfileScreen() {
 const styles = StyleSheet.create({
   safeArea: { flex: 1 },
   scrollContent: {
-    paddingHorizontal: 20,
     paddingTop: 16,
-    gap: 16,
   },
-  title: { fontSize: 30, fontWeight: "800" },
-  heroCard: {
-    borderRadius: 24,
-    padding: 18,
-    gap: 16,
-    ...Platform.select({
-      android: { elevation: 2 },
-      ios: {
-        shadowColor: "#000",
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 6,
-      },
-    }),
+  title: {
+    fontSize: 30,
+    fontWeight: "800",
+    paddingHorizontal: 20,
+    marginBottom: 8,
+  },
+  section: {
+    paddingHorizontal: 20,
+    paddingVertical: 18,
+    gap: 12,
+  },
+  themeSection: {
+    paddingVertical: 18,
+    gap: 12,
+  },
+  themeSectionTitle: {
+    paddingHorizontal: 20,
+  },
+  sectionDivider: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "rgba(255, 255, 255, 0.08)",
   },
   heroTop: { flexDirection: "row", alignItems: "center", gap: 14 },
   avatarCircle: {
@@ -541,95 +556,76 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     fontSize: 14,
   },
-  segmentedTrack: {
+  orbRow: {
     flexDirection: "row",
-    borderRadius: 999,
-    padding: 4,
-    gap: 4,
+    gap: 10,
+    paddingHorizontal: 20,
+    paddingTop: 2,
+    paddingBottom: 2,
   },
-  segmentedOption: {
-    flex: 1,
-    paddingVertical: 9,
-    borderRadius: 999,
+  orbTile: {
+    width: 96,
+    borderRadius: 18,
+    borderWidth: 1.5,
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    alignItems: "center",
+    gap: 7,
+  },
+  orbThumb: {
+    width: 56,
+    height: 56,
     alignItems: "center",
     justifyContent: "center",
   },
-  segmentedLabel: {
-    fontSize: 13,
+  orbTileName: {
+    fontSize: 12,
+    fontWeight: "600",
+    textAlign: "center",
   },
-  card: {
-    borderRadius: 20,
-    padding: 18,
-    gap: 10,
-    ...Platform.select({
-      android: { elevation: 2 },
-      ios: {
-        shadowColor: "#000",
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 6,
-      },
-    }),
+  orbAccentDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
   },
   sectionHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-  },
-  sectionTitle: { fontSize: 16, fontWeight: "700" },
-  refreshLink: { fontSize: 13, fontWeight: "700" },
-  kvRow: { gap: 4 },
-  kvLabel: { fontSize: 12, fontWeight: "600" },
-  kvValue: { fontSize: 13, fontFamily: "monospace" },
-  kvValueMono: {
-    fontSize: 14,
-    fontWeight: "700",
-    fontFamily: "monospace",
-  },
-  divider: { height: 1 },
-  hint: { fontSize: 12, lineHeight: 18 },
-  statusLine: { fontSize: 13 },
-  inlineButton: {
-    marginTop: 4,
-    alignSelf: "flex-start",
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-  },
-  bentoRow: {
-    flexDirection: "row",
     gap: 12,
   },
-  bentoTile: {
+  rowMeta: {
     flex: 1,
-    borderRadius: 22,
-    padding: 16,
-    gap: 6,
-    ...Platform.select({
-      android: { elevation: 2 },
-      ios: {
-        shadowColor: "#000",
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 8,
-      },
-    }),
+    gap: 3,
   },
-  bentoTitle: {
-    fontSize: 13.5,
+  rowActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  sectionTitle: { fontSize: 16, fontWeight: "700" },
+  toggleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  toggleMeta: {
+    flex: 1,
+    gap: 2,
+  },
+  toggleLabel: {
+    fontSize: 15,
     fontWeight: "600",
   },
-  bentoMetric: {
-    fontSize: 22,
-    fontWeight: "700",
-    letterSpacing: -0.5,
-    marginTop: 2,
-    fontVariant: ["tabular-nums"],
+  toggleHint: {
+    fontSize: 12,
+    lineHeight: 17,
   },
+  refreshLink: { fontSize: 13, fontWeight: "700" },
+  statusLine: { fontSize: 13, fontVariant: ["tabular-nums"] },
   tileButton: {
-    marginTop: "auto",
-    alignSelf: "flex-start",
-    paddingHorizontal: 12,
+    paddingHorizontal: 13,
     paddingVertical: 7,
     borderRadius: 999,
   },

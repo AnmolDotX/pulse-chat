@@ -21,6 +21,7 @@ import { useChatStore } from "@/core/state/chatStore";
 import { useConnectionStore } from "@/core/state/connectionStore";
 import { useDiscoveryStore } from "@/core/state/discoveryStore";
 import { useGroupStore } from "@/core/state/groupStore";
+import { useTypingStore } from "@/core/state/typingStore";
 import type { GroupSummary, MessageStatus } from "@/core/types/models";
 import { useTheme } from "@/theme/useTheme";
 
@@ -30,16 +31,29 @@ type UnifiedListItem =
   | { kind: "direct"; sortTime: number; data: ConversationSummary }
   | { kind: "group"; sortTime: number; data: GroupSummary };
 
-function formatRelativeTime(timestamp: number | null): string {
+function formatChatTime(timestamp: number | null): string {
   if (!timestamp) return "";
-  const diffSec = Math.floor((Date.now() - timestamp) / 1000);
-  if (diffSec < 60) return "now";
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h`;
-  const diffDay = Math.floor(diffHr / 24);
-  return `${diffDay}d`;
+  const date = new Date(timestamp);
+  const now = new Date();
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate()
+  ).getTime();
+  const startOfYesterday = startOfToday - 86_400_000;
+
+  if (timestamp >= startOfToday) {
+    return date
+      .toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+      .toLowerCase();
+  }
+  if (timestamp >= startOfYesterday) {
+    return "Yesterday";
+  }
+  const dd = String(date.getDate()).padStart(2, "0");
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const yy = String(date.getFullYear()).slice(-2);
+  return `${dd}/${mm}/${yy}`;
 }
 
 function DeliveryTick({
@@ -80,6 +94,9 @@ export default function ChatsScreen() {
   const activeSessions = useConnectionStore((s) => s.activeSessions);
   const userIdToEndpoint = useConnectionStore((s) => s.userIdToEndpoint);
   const inRangePeerEndpoints = useDiscoveryStore((s) => s.inRangePeerEndpoints);
+  const membersByGroup = useGroupStore((s) => s.membersByGroup);
+  const directTyping = useTypingStore((s) => s.directTyping);
+  const groupTyping = useTypingStore((s) => s.groupTyping);
 
   useFocusEffect(
     useCallback(() => {
@@ -291,40 +308,197 @@ export default function ChatsScreen() {
             </Text>
           </View>
         ) : (
-          items.map((item) => {
-            if (item.kind === "group") {
-              const summary = item.data;
-              const { group, activeMemberCount, unreadCount, lastMessage, lastMessageSenderName } = summary;
-              const isOwnLast = Boolean(selfId) && lastMessage?.senderId === selfId;
-              const lastFileMeta = parseFileMessageContent(
-                lastMessage?.content ?? null
+          <View style={styles.listWrap}>
+            {items.map((item, index) => {
+              const showDivider = index < items.length - 1;
+              if (item.kind === "group") {
+                const summary = item.data;
+                const {
+                  group,
+                  activeMemberCount,
+                  unreadCount,
+                  lastMessage,
+                  lastMessageSenderName,
+                } = summary;
+                const isOwnLast =
+                  Boolean(selfId) && lastMessage?.senderId === selfId;
+                const lastFileMeta = parseFileMessageContent(
+                  lastMessage?.content ?? null
+                );
+                const rawPreview = lastFileMeta
+                  ? isAudioFile(lastFileMeta.mimeType, lastFileMeta.fileName)
+                    ? "🎤 Voice note"
+                    : `📎 ${lastFileMeta.fileName}`
+                  : lastMessage?.content;
+
+                const preview = !lastMessage
+                  ? `${activeMemberCount} members · No messages yet`
+                  : lastMessage.messageType === "system"
+                    ? rawPreview ?? ""
+                    : isOwnLast
+                      ? `You: ${rawPreview ?? ""}`
+                      : `${lastMessageSenderName ?? "Member"}: ${rawPreview ?? ""}`;
+
+                const timeLabel = formatChatTime(
+                  lastMessage?.createdAt ?? group.updatedAt
+                );
+                const typingIds = Object.keys(groupTyping[group.id] ?? {}).filter(
+                  (uid) => uid !== selfId
+                );
+                const isGroupTyping = typingIds.length > 0;
+                const groupTypingText = (() => {
+                  if (typingIds.length === 0) return "";
+                  const members = membersByGroup[group.id] ?? [];
+                  if (typingIds.length === 1) {
+                    const name = members.find(
+                      (m) => m.userId === typingIds[0]
+                    )?.displayName;
+                    return name ? `${name} is typing…` : "typing…";
+                  }
+                  return `${typingIds.length} typing…`;
+                })();
+
+                return (
+                  <Pressable
+                    key={`group-${group.id}`}
+                    onPress={() => router.push(`/group/${group.id}`)}
+                    style={({ pressed }) => [
+                      styles.peerRow,
+                      pressed ? styles.rowPressed : null,
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.avatar,
+                        { backgroundColor: colors.surfaceMuted },
+                      ]}
+                    >
+                      <Text style={styles.avatarEmoji}>
+                        {group.avatarValue ?? "👥"}
+                      </Text>
+                      <View
+                        style={[
+                          styles.memberCountBadge,
+                          {
+                            backgroundColor: colors.accent,
+                            borderColor: colors.background,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.memberCountText,
+                            { color: colors.accentText },
+                          ]}
+                        >
+                          {activeMemberCount}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View
+                      style={[
+                        styles.meta,
+                        showDivider ? styles.rowDivider : null,
+                      ]}
+                    >
+                      <View style={styles.topRow}>
+                        <Text
+                          style={[
+                            styles.peerName,
+                            { color: colors.textPrimary },
+                          ]}
+                          numberOfLines={1}
+                          ellipsizeMode="tail"
+                        >
+                          {group.name}
+                        </Text>
+                        {timeLabel ? (
+                          <Text
+                            style={[
+                              styles.timeText,
+                              {
+                                color:
+                                  unreadCount > 0
+                                    ? colors.accent
+                                    : colors.textMuted,
+                              },
+                            ]}
+                          >
+                            {timeLabel}
+                          </Text>
+                        ) : null}
+                      </View>
+
+                      <View style={styles.previewRow}>
+                        <Text
+                          style={[
+                            styles.peerPreview,
+                            {
+                              color: isGroupTyping
+                                ? colors.accent
+                                : colors.textSecondary,
+                              fontWeight: isGroupTyping ? "600" : "400",
+                            },
+                          ]}
+                          numberOfLines={1}
+                          ellipsizeMode="tail"
+                        >
+                          {isGroupTyping ? groupTypingText : preview}
+                        </Text>
+
+                        {unreadCount > 0 ? (
+                          <View
+                            style={[
+                              styles.unreadBadge,
+                              { backgroundColor: colors.accent },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.unreadText,
+                                { color: colors.accentText },
+                              ]}
+                            >
+                              {unreadCount > 99 ? "99+" : unreadCount}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+                    </View>
+                  </Pressable>
+                );
+              }
+
+              const conv = item.data;
+              const activeEp = userIdToEndpoint[conv.peerId];
+              const isConnected = Boolean(
+                activeEp && activeSessions[activeEp]?.handshakeComplete
               );
-              const rawPreview = lastFileMeta
+              const isInRange = Boolean(inRangePeerEndpoints[conv.peerId]);
+              const isPeerTyping =
+                isConnected && Boolean(directTyping[conv.peerId]);
+              const isOwnLastMessage =
+                Boolean(selfId) && conv.lastMessageSenderId === selfId;
+              const lastFileMeta = parseFileMessageContent(
+                conv.lastMessageContent
+              );
+              const lastPreviewText = lastFileMeta
                 ? isAudioFile(lastFileMeta.mimeType, lastFileMeta.fileName)
                   ? "🎤 Voice note"
                   : `📎 ${lastFileMeta.fileName}`
-                : lastMessage?.content;
-
-              const preview = !lastMessage
-                ? `${activeMemberCount} members · No messages yet`
-                : lastMessage.messageType === "system"
-                  ? rawPreview ?? ""
-                  : isOwnLast
-                    ? `You: ${rawPreview ?? ""}`
-                    : `${lastMessageSenderName ?? "Member"}: ${rawPreview ?? ""}`;
-
-              const timeLabel = formatRelativeTime(
-                lastMessage?.createdAt ?? group.updatedAt
+                : conv.lastMessageContent;
+              const timeLabel = formatChatTime(
+                conv.lastMessageAt ?? conv.lastSeenAt
               );
 
               return (
                 <Pressable
-                  key={`group-${group.id}`}
-                  onPress={() => router.push(`/group/${group.id}`)}
+                  key={`direct-${conv.peerId}`}
+                  onPress={() => router.push(`/chat/${conv.peerId}`)}
                   style={({ pressed }) => [
-                    styles.peerCard,
-                    { backgroundColor: colors.surface },
-                    pressed ? styles.pressed : null,
+                    styles.peerRow,
+                    pressed ? styles.rowPressed : null,
                   ]}
                 >
                   <View
@@ -334,36 +508,47 @@ export default function ChatsScreen() {
                     ]}
                   >
                     <Text style={styles.avatarEmoji}>
-                      {group.avatarValue ?? "👥"}
+                      {conv.avatarValue ?? "🦊"}
                     </Text>
                     <View
                       style={[
-                        styles.memberCountBadge,
-                        { backgroundColor: colors.accent },
+                        styles.statusDot,
+                        {
+                          backgroundColor:
+                            isConnected || isInRange
+                              ? colors.success
+                              : colors.textMuted,
+                          borderColor: colors.background,
+                        },
                       ]}
-                    >
-                      <Text
-                        style={[
-                          styles.memberCountText,
-                          { color: colors.accentText },
-                        ]}
-                      >
-                        {activeMemberCount}
-                      </Text>
-                    </View>
+                    />
                   </View>
 
-                  <View style={styles.meta}>
+                  <View
+                    style={[
+                      styles.meta,
+                      showDivider ? styles.rowDivider : null,
+                    ]}
+                  >
                     <View style={styles.topRow}>
                       <Text
                         style={[styles.peerName, { color: colors.textPrimary }]}
                         numberOfLines={1}
+                        ellipsizeMode="tail"
                       >
-                        {group.name}
+                        {conv.displayName}
                       </Text>
                       {timeLabel ? (
                         <Text
-                          style={[styles.timeText, { color: colors.textMuted }]}
+                          style={[
+                            styles.timeText,
+                            {
+                              color:
+                                conv.unreadCount > 0
+                                  ? colors.accent
+                                  : colors.textMuted,
+                            },
+                          ]}
                         >
                           {timeLabel}
                         </Text>
@@ -371,17 +556,42 @@ export default function ChatsScreen() {
                     </View>
 
                     <View style={styles.previewRow}>
-                      <Text
-                        style={[
-                          styles.peerPreview,
-                          { color: colors.textSecondary },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {preview}
-                      </Text>
+                      <View style={styles.previewLeft}>
+                        {!isPeerTyping && isOwnLastMessage ? (
+                          <DeliveryTick
+                            status={conv.lastMessageStatus}
+                            mutedColor={colors.textMuted}
+                            readColor={isDark ? "#60A5FA" : "#2563EB"}
+                          />
+                        ) : null}
+                        <Text
+                          style={[
+                            styles.peerPreview,
+                            {
+                              color: isPeerTyping
+                                ? colors.accent
+                                : colors.textSecondary,
+                              fontWeight: isPeerTyping ? "600" : "400",
+                            },
+                          ]}
+                          numberOfLines={1}
+                          ellipsizeMode="tail"
+                        >
+                          {isPeerTyping
+                            ? "typing…"
+                            : lastPreviewText
+                              ? isOwnLastMessage
+                                ? `You: ${lastPreviewText}`
+                                : lastPreviewText
+                              : isConnected
+                                ? "You're connected! Say hello."
+                                : isInRange
+                                  ? "In range · Tap to message"
+                                  : "Offline · Messages queue locally"}
+                        </Text>
+                      </View>
 
-                      {unreadCount > 0 ? (
+                      {conv.unreadCount > 0 ? (
                         <View
                           style={[
                             styles.unreadBadge,
@@ -394,7 +604,7 @@ export default function ChatsScreen() {
                               { color: colors.accentText },
                             ]}
                           >
-                            {unreadCount > 99 ? "99+" : unreadCount}
+                            {conv.unreadCount > 99 ? "99+" : conv.unreadCount}
                           </Text>
                         </View>
                       ) : null}
@@ -402,127 +612,8 @@ export default function ChatsScreen() {
                   </View>
                 </Pressable>
               );
-            }
-
-            const conv = item.data;
-            const activeEp = userIdToEndpoint[conv.peerId];
-            const isConnected = Boolean(
-              activeEp && activeSessions[activeEp]?.handshakeComplete
-            );
-            const isInRange = Boolean(inRangePeerEndpoints[conv.peerId]);
-            const isOwnLastMessage =
-              Boolean(selfId) && conv.lastMessageSenderId === selfId;
-            const lastFileMeta = parseFileMessageContent(
-              conv.lastMessageContent
-            );
-            const lastPreviewText = lastFileMeta
-              ? isAudioFile(lastFileMeta.mimeType, lastFileMeta.fileName)
-                ? "🎤 Voice note"
-                : `📎 ${lastFileMeta.fileName}`
-              : conv.lastMessageContent;
-            const timeLabel = formatRelativeTime(
-              conv.lastMessageAt ?? conv.lastSeenAt
-            );
-
-            return (
-              <Pressable
-                key={`direct-${conv.peerId}`}
-                onPress={() => router.push(`/chat/${conv.peerId}`)}
-                style={({ pressed }) => [
-                  styles.peerCard,
-                  { backgroundColor: colors.surface },
-                  pressed ? styles.pressed : null,
-                ]}
-              >
-                <View
-                  style={[
-                    styles.avatar,
-                    { backgroundColor: colors.accentSoft },
-                  ]}
-                >
-                  <Text style={styles.avatarEmoji}>
-                    {conv.avatarValue ?? "🦊"}
-                  </Text>
-                  <View
-                    style={[
-                      styles.statusDot,
-                      {
-                        backgroundColor:
-                          isConnected || isInRange
-                            ? colors.success
-                            : colors.textMuted,
-                      },
-                    ]}
-                  />
-                </View>
-
-                <View style={styles.meta}>
-                  <View style={styles.topRow}>
-                    <Text
-                      style={[styles.peerName, { color: colors.textPrimary }]}
-                      numberOfLines={1}
-                    >
-                      {conv.displayName}
-                    </Text>
-                    {timeLabel ? (
-                      <Text
-                        style={[styles.timeText, { color: colors.textMuted }]}
-                      >
-                        {timeLabel}
-                      </Text>
-                    ) : null}
-                  </View>
-
-                  <View style={styles.previewRow}>
-                    <View style={styles.previewLeft}>
-                      {isOwnLastMessage ? (
-                        <DeliveryTick
-                          status={conv.lastMessageStatus}
-                          mutedColor={colors.textMuted}
-                          readColor={isDark ? "#60A5FA" : "#2563EB"}
-                        />
-                      ) : null}
-                      <Text
-                        style={[
-                          styles.peerPreview,
-                          { color: colors.textSecondary },
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {lastPreviewText
-                          ? isOwnLastMessage
-                            ? `You: ${lastPreviewText}`
-                            : lastPreviewText
-                          : isConnected
-                            ? "You're connected! Say hello."
-                            : isInRange
-                              ? "In range · Tap to message"
-                              : "Offline · Messages queue locally"}
-                      </Text>
-                    </View>
-
-                    {conv.unreadCount > 0 ? (
-                      <View
-                        style={[
-                          styles.unreadBadge,
-                          { backgroundColor: colors.accent },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.unreadText,
-                            { color: colors.accentText },
-                          ]}
-                        >
-                          {conv.unreadCount > 99 ? "99+" : conv.unreadCount}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-                </View>
-              </Pressable>
-            );
-          })
+            })}
+          </View>
         )}
       </ScrollView>
     </SafeAreaView>
@@ -532,7 +623,6 @@ export default function ChatsScreen() {
 const styles = StyleSheet.create({
   safeArea: { flex: 1 },
   scrollContent: {
-    paddingHorizontal: 20,
     paddingTop: 16,
     gap: 12,
   },
@@ -540,6 +630,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    paddingHorizontal: 18,
     marginBottom: 2,
   },
   title: {
@@ -563,6 +654,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
+    marginHorizontal: 18,
     paddingHorizontal: 13,
     paddingVertical: 11,
     borderRadius: 16,
@@ -582,6 +674,7 @@ const styles = StyleSheet.create({
   searchBar: {
     flexDirection: "row",
     alignItems: "center",
+    marginHorizontal: 18,
     borderRadius: 999,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -595,6 +688,7 @@ const styles = StyleSheet.create({
   filterRow: {
     flexDirection: "row",
     alignItems: "center",
+    paddingHorizontal: 18,
     gap: 8,
     marginBottom: 2,
   },
@@ -608,6 +702,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   card: {
+    marginHorizontal: 18,
     borderRadius: 20,
     padding: 20,
     gap: 6,
@@ -623,21 +718,17 @@ const styles = StyleSheet.create({
   },
   cardTitle: { fontSize: 16, fontWeight: "700" },
   cardBody: { fontSize: 14, lineHeight: 20 },
-  peerCard: {
+  listWrap: {
+    marginTop: 2,
+  },
+  peerRow: {
     flexDirection: "row",
     alignItems: "center",
-    borderRadius: 18,
-    padding: 13,
-    gap: 12,
-    ...Platform.select({
-      android: { elevation: 2 },
-      ios: {
-        shadowColor: "#000",
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 6,
-      },
-    }),
+    paddingLeft: 18,
+    gap: 13,
+  },
+  rowPressed: {
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
   },
   avatar: {
     position: "relative",
@@ -650,11 +741,12 @@ const styles = StyleSheet.create({
   avatarEmoji: { fontSize: 22 },
   statusDot: {
     position: "absolute",
-    bottom: 0,
-    right: 0,
-    width: 10,
-    height: 10,
-    borderRadius: 5,
+    bottom: 1,
+    right: 1,
+    width: 11,
+    height: 11,
+    borderRadius: 5.5,
+    borderWidth: 2,
   },
   memberCountBadge: {
     position: "absolute",
@@ -663,6 +755,7 @@ const styles = StyleSheet.create({
     minWidth: 18,
     height: 18,
     borderRadius: 9,
+    borderWidth: 1.5,
     paddingHorizontal: 4,
     alignItems: "center",
     justifyContent: "center",
@@ -671,14 +764,23 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: "800",
   },
-  meta: { flex: 1, gap: 4 },
+  meta: {
+    flex: 1,
+    gap: 4,
+    paddingRight: 18,
+    paddingVertical: 13,
+  },
+  rowDivider: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "rgba(255, 255, 255, 0.07)",
+  },
   topRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
   },
-  peerName: { flex: 1, fontSize: 16, fontWeight: "700" },
+  peerName: { flex: 1, fontSize: 16, fontWeight: "600" },
   timeText: { fontSize: 12, fontVariant: ["tabular-nums"] },
   previewRow: {
     flexDirection: "row",
@@ -692,7 +794,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
   },
-  peerPreview: { flex: 1, fontSize: 13 },
+  peerPreview: { flex: 1, fontSize: 13.5 },
   unreadBadge: {
     minWidth: 20,
     height: 20,

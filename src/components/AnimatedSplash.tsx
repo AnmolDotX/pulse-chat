@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { StyleSheet, Text, useColorScheme, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -9,7 +9,6 @@ import Animated, {
   withSequence,
   withTiming,
 } from "react-native-reanimated";
-import { useAppStore } from "@/core/state/appStore";
 import { PULSE_LOGO_DOTS, RING_COUNT, type PulseLogoDot } from "./pulseLogoDots";
 
 const LOGO_SIZE = 200;
@@ -94,15 +93,7 @@ export function AnimatedSplash({
   readyToDismiss,
   onFinish,
 }: AnimatedSplashProps) {
-  const themeMode = useAppStore((s) => s.themeMode);
-  const systemTheme = useAppStore((s) => s.systemTheme);
-  const rnColorScheme = useColorScheme();
-  const resolvedSystem =
-    rnColorScheme === "dark" || rnColorScheme === "light"
-      ? rnColorScheme
-      : systemTheme;
-  const isDark =
-    themeMode === "dark" || (themeMode === "system" && resolvedSystem === "dark");
+  const isDark = true;
 
   const [minDone, setMinDone] = useState(false);
 

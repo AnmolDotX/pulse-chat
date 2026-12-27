@@ -101,13 +101,6 @@ export default function RootLayout() {
         <Stack.Protected guard={onboardingCompleted}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen
-            name="alerts"
-            options={{
-              presentation: "modal",
-              animation: "slide_from_bottom",
-            }}
-          />
-          <Stack.Screen
             name="peer/[id]"
             options={{
               presentation: "formSheet",

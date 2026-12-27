@@ -29,7 +29,10 @@ import * as Sharing from "expo-sharing";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { GroupMessageInfoSheet } from "@/components/GroupMessageInfoSheet";
+import { TypingDotsBubble } from "@/components/TypingDotsBubble";
 import { VoiceNoteBubble } from "@/components/VoiceNoteBubble";
+import { useTypingEmitter } from "@/hooks/useTypingEmitter";
+import { HapticsManager } from "@/core/haptics/HapticsManager";
 import {
   formatBytes,
   formatSpeed,
@@ -41,6 +44,7 @@ import { useAppStore } from "@/core/state/appStore";
 import { useConnectionStore } from "@/core/state/connectionStore";
 import { useDiscoveryStore } from "@/core/state/discoveryStore";
 import { useGroupStore } from "@/core/state/groupStore";
+import { useTypingStore } from "@/core/state/typingStore";
 import { GroupFileTransferService } from "@/core/sync/GroupFileTransferService";
 import { GroupMessagingService } from "@/core/sync/GroupMessagingService";
 import { GroupSyncCoordinator } from "@/core/sync/GroupSyncCoordinator";
@@ -56,6 +60,7 @@ const EMPTY_MEMBERS: GroupMemberRecord[] = [];
 const EMPTY_MESSAGES: GroupMessageRecord[] = [];
 const EMPTY_RECEIPTS: Record<string, GroupReceiptSummary> = {};
 const EMPTY_ASSETS: Record<string, GroupFileAssetRecord> = {};
+const EMPTY_TYPING_MAP: Record<string, boolean> = {};
 const keyExtractor = (item: GroupMessageRecord) => item.id;
 const GROUP_COLLAPSE_WINDOW_MS = 120_000;
 
@@ -142,6 +147,9 @@ export default function GroupThreadScreen() {
   const activeSessions = useConnectionStore((s) => s.activeSessions);
   const userIdToEndpoint = useConnectionStore((s) => s.userIdToEndpoint);
   const inRangePeerEndpoints = useDiscoveryStore((s) => s.inRangePeerEndpoints);
+  const typingMap = useTypingStore((s) =>
+    id ? (s.groupTyping[id] ?? EMPTY_TYPING_MAP) : EMPTY_TYPING_MAP
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -199,10 +207,28 @@ export default function GroupThreadScreen() {
   const isReadOnly =
     group?.localStatus === "LEFT" || group?.localStatus === "REMOVED";
 
+  const typingLabel = useMemo(() => {
+    const names = Object.keys(typingMap)
+      .filter((uid) => uid !== selfId)
+      .map((uid) => memberById.get(uid)?.displayName ?? "Someone");
+    if (names.length === 0) return "";
+    if (names.length === 1) return `${names[0]} is typing…`;
+    if (names.length === 2) return `${names[0]} and ${names[1]} are typing…`;
+    return `${names.length} people are typing…`;
+  }, [memberById, selfId, typingMap]);
+
+  const { notifyTextChange, notifySent } = useTypingEmitter({
+    targetId: id,
+    isGroup: true,
+    enabled: Boolean(id && !isReadOnly),
+  });
+
   const handleSend = () => {
     if (!id || !draft.trim() || isReadOnly) return;
     const text = draft;
     setDraft("");
+    notifySent();
+    HapticsManager.light();
     void GroupMessagingService.sendGroupTextMessage(id, text);
   };
 
@@ -316,6 +342,7 @@ export default function GroupThreadScreen() {
       });
       await audioRecorder.prepareToRecordAsync();
       audioRecorder.record();
+      HapticsManager.medium();
     } catch (error) {
       Alert.alert(
         "Recording Error",
@@ -327,6 +354,7 @@ export default function GroupThreadScreen() {
   };
 
   const handleCancelRecording = async () => {
+    HapticsManager.light();
     try {
       await audioRecorder.stop();
     } catch {
@@ -354,6 +382,7 @@ export default function GroupThreadScreen() {
         Alert.alert("Recording Error", "No audio file was captured.");
         return;
       }
+      HapticsManager.success();
       await GroupFileTransferService.sendGroupFile(id, {
         uri: recordedUri,
         name: `voice_${Date.now()}.m4a`,
@@ -589,15 +618,21 @@ export default function GroupThreadScreen() {
                 style={[
                   styles.headerSubtitle,
                   {
-                    color:
-                      nearbyCount > 0 ? colors.success : colors.textSecondary,
+                    color: typingLabel
+                      ? colors.accent
+                      : nearbyCount > 0
+                        ? colors.success
+                        : colors.textSecondary,
+                    fontWeight: typingLabel ? "600" : "400",
                   },
                 ]}
                 numberOfLines={1}
               >
-                {nearbyCount > 0
-                  ? `${nearbyCount} of ${Math.max(0, activeMembers.length - 1)} nearby · Tap for info`
-                  : `${activeMembers.length} members · Tap for info`}
+                {typingLabel
+                  ? typingLabel
+                  : nearbyCount > 0
+                    ? `${nearbyCount} of ${Math.max(0, activeMembers.length - 1)} nearby · Tap for info`
+                    : `${activeMembers.length} members · Tap for info`}
               </Text>
             </View>
           </Pressable>
@@ -672,6 +707,9 @@ export default function GroupThreadScreen() {
                   members and catch up automatically when friends return.
                 </Text>
               </View>
+            }
+            ListFooterComponent={
+              typingLabel ? <TypingDotsBubble label={typingLabel} /> : null
             }
             renderItem={({ item, index }) => {
               if (item.messageType === "system") {
@@ -909,7 +947,10 @@ export default function GroupThreadScreen() {
                 <TextInput
                   style={[styles.composerInput, { color: colors.textPrimary }]}
                   value={draft}
-                  onChangeText={setDraft}
+                  onChangeText={(text) => {
+                    setDraft(text);
+                    notifyTextChange(text);
+                  }}
                   onFocus={() => {
                     setAttachMenuOpen(false);
                     setTimeout(() => {

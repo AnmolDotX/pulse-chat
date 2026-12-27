@@ -14,6 +14,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { GroupRepository } from "@/core/database/repositories/GroupRepository";
+import { NetworkingCoordinator } from "@/core/networking/NetworkingCoordinator";
 import {
   MAX_GROUP_MEMBERS,
   MAX_GROUP_NAME_LENGTH,
@@ -50,6 +51,12 @@ export default function GroupInfoScreen() {
   const trustedPeers = useConnectionStore((s) => s.trustedPeers);
   const activeSessions = useConnectionStore((s) => s.activeSessions);
   const userIdToEndpoint = useConnectionStore((s) => s.userIdToEndpoint);
+  const outgoingPairRequests = useConnectionStore(
+    (s) => s.outgoingPairRequests
+  );
+  const pairDeclinedCooldowns = useConnectionStore(
+    (s) => s.pairDeclinedCooldowns
+  );
   const inRangePeerEndpoints = useDiscoveryStore((s) => s.inRangePeerEndpoints);
 
   const [editing, setEditing] = useState(false);
@@ -116,6 +123,43 @@ export default function GroupInfoScreen() {
       avatarValue: group.avatarValue ?? "👥",
       invitePolicy: editPolicy,
     }).then(() => setEditing(false));
+  };
+
+  const handlePairMember = (
+    member: GroupMemberRecord,
+    ignoreKeyMismatch = false
+  ) => {
+    void NetworkingCoordinator.sendPairRequest(member.userId, {
+      sharedGroupId: group.id,
+      sharedGroupName: group.name,
+      ignoreKeyMismatch,
+    }).then((result) => {
+      if (result === "auto_accepted") {
+        router.push(`/chat/${member.userId}`);
+      } else if (result === "key_mismatch") {
+        Alert.alert(
+          "Key changed",
+          `${member.displayName}'s key doesn't match ${group.name}. Verify in person.`,
+          [
+            { text: "Cancel", style: "cancel" },
+            {
+              text: "Request anyway",
+              onPress: () => handlePairMember(member, true),
+            },
+          ]
+        );
+      } else if (result === "unsupported") {
+        Alert.alert(
+          "Update needed",
+          `Ask ${member.displayName} to update Pulse to pair from a group.`
+        );
+      } else if (result === "offline") {
+        Alert.alert(
+          `${member.displayName} is offline`,
+          "Move nearby to pair 1-to-1."
+        );
+      }
+    });
   };
 
   const handleLeave = () => {
@@ -334,6 +378,22 @@ export default function GroupInfoScreen() {
             !isArchived &&
             (myRole === "CREATOR" ||
               (myRole === "ADMIN" && member.role === "MEMBER"));
+          const isGroupIntroduced =
+            !isSelf &&
+            member.state === "ACTIVE" &&
+            member.trustSource === "GROUP_INTRODUCED";
+          const outgoingPair = outgoingPairRequests[member.userId];
+          const isPairDeclined = Boolean(pairDeclinedCooldowns[member.userId]);
+          const pairChipLabel =
+            outgoingPair?.status === "connecting"
+              ? "Connecting…"
+              : outgoingPair?.status === "pending"
+                ? "Requested"
+                : isPairDeclined
+                  ? "Declined"
+                  : isConnected || isInRange
+                    ? "Pair"
+                    : null;
 
           return (
             <Pressable
@@ -347,9 +407,30 @@ export default function GroupInfoScreen() {
                 }> = [];
                 if (member.trustSource === "DIRECT_TOFU") {
                   buttons.push({
+                    text: "Open 1-to-1 chat",
+                    onPress: () => router.push(`/chat/${member.userId}`),
+                  });
+                  buttons.push({
                     text: "View peer info",
                     onPress: () => router.push(`/peer/${member.userId}`),
                   });
+                } else if (isGroupIntroduced) {
+                  if (outgoingPair) {
+                    buttons.push({
+                      text: "Cancel pair request",
+                      style: "destructive",
+                      onPress: () => {
+                        void NetworkingCoordinator.cancelPairRequest(
+                          member.userId
+                        );
+                      },
+                    });
+                  } else if (!isPairDeclined && (isConnected || isInRange)) {
+                    buttons.push({
+                      text: "Pair 1-to-1",
+                      onPress: () => handlePairMember(member),
+                    });
+                  }
                 }
                 if (canRemove) {
                   buttons.push({
@@ -365,7 +446,11 @@ export default function GroupInfoScreen() {
                 }
                 if (buttons.length === 0) return;
                 buttons.push({ text: "Cancel", style: "cancel" });
-                Alert.alert(member.displayName, statusLabel, buttons);
+                Alert.alert(
+                  member.displayName,
+                  isPairDeclined ? `${statusLabel} · Declined` : statusLabel,
+                  buttons
+                );
               }}
               style={({ pressed }) => [
                 styles.memberRow,
@@ -425,6 +510,47 @@ export default function GroupInfoScreen() {
                   {member.keyMismatchWarning ? " · Key changed" : ""}
                 </Text>
               </View>
+
+              {isGroupIntroduced && pairChipLabel ? (
+                <Pressable
+                  disabled={isPairDeclined}
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    if (outgoingPair) {
+                      void NetworkingCoordinator.cancelPairRequest(
+                        member.userId
+                      );
+                    } else if (!isPairDeclined) {
+                      handlePairMember(member);
+                    }
+                  }}
+                  style={({ pressed }) => [
+                    styles.pairChip,
+                    {
+                      backgroundColor:
+                        outgoingPair || isPairDeclined
+                          ? colors.surfaceMuted
+                          : colors.accentSoft,
+                    },
+                    isPairDeclined ? styles.pressed : null,
+                    pressed && !isPairDeclined ? styles.pressed : null,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.pairChipText,
+                      {
+                        color:
+                          outgoingPair || isPairDeclined
+                            ? colors.textSecondary
+                            : colors.accent,
+                      },
+                    ]}
+                  >
+                    {pairChipLabel}
+                  </Text>
+                </Pressable>
+              ) : null}
             </Pressable>
           );
         })}
@@ -645,6 +771,15 @@ const styles = StyleSheet.create({
   rolePill: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999 },
   roleText: { fontSize: 10, fontWeight: "700" },
   memberStatus: { fontSize: 12 },
+  pairChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  pairChipText: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
   addMembersBtn: {
     flexDirection: "row",
     alignItems: "center",
