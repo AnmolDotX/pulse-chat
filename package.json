@@ -53,6 +53,7 @@
     "android:device": "expo run:android --device",
     "android:sync": "expo prebuild --platform android",
     "android:clean": "cd android && ./gradlew clean",
+    "android:release": "expo run:android --variant release --device",
     "adb:devices": "adb devices",
     "adb:reverse": "adb reverse tcp:8081 tcp:8081",
     "typecheck": "tsc --noEmit",
