@@ -17,6 +17,7 @@ import { NetworkingCoordinator } from "@/core/networking/NetworkingCoordinator";
 import { useConnectionStore } from "@/core/state/connectionStore";
 import { useDiscoveryStore } from "@/core/state/discoveryStore";
 import type { GroupRecord } from "@/core/types/models";
+import { TYPOGRAPHY } from "@/theme/typography";
 import { useTheme } from "@/theme/useTheme";
 
 function formatSharedGroupSummary(groups: GroupRecord[]): string {
@@ -534,8 +535,7 @@ const styles = StyleSheet.create({
     fontSize: 36,
   },
   name: {
-    fontSize: 24,
-    fontWeight: "800",
+    ...TYPOGRAPHY.detailTitle,
   },
   statusPill: {
     flexDirection: "row",
@@ -579,8 +579,8 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   sheetTitle: {
-    fontSize: 19,
-    fontWeight: "800",
+    fontSize: 18,
+    fontWeight: "600",
     letterSpacing: -0.2,
   },
   sheetSubtitle: {

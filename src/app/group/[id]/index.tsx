@@ -55,6 +55,7 @@ import type {
   GroupReceiptSummary,
 } from "@/core/types/models";
 import { useTheme } from "@/theme/useTheme";
+import { isEmojiOnlyMessage } from "@/utils/emoji";
 
 const EMPTY_MEMBERS: GroupMemberRecord[] = [];
 const EMPTY_MESSAGES: GroupMessageRecord[] = [];
@@ -65,10 +66,19 @@ const keyExtractor = (item: GroupMessageRecord) => item.id;
 const GROUP_COLLAPSE_WINDOW_MS = 120_000;
 
 function formatClock(ts: number): string {
-  return new Date(ts).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return new Date(ts)
+    .toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    .toLowerCase();
+}
+
+function isDarkHex(hex: string): boolean {
+  const clean = hex.replace("#", "");
+  if (clean.length < 6) return false;
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return false;
+  return 0.299 * r + 0.587 * g + 0.114 * b < 128;
 }
 
 function formatRecordingTimer(seconds: number): string {
@@ -411,7 +421,12 @@ export default function GroupThreadScreen() {
     );
   };
 
-  const renderFileContent = (item: GroupMessageRecord, isOwn: boolean) => {
+  const renderFileContent = (
+    item: GroupMessageRecord,
+    isOwn: boolean,
+    timeMetaNode: React.ReactNode,
+    overlayMetaNode: React.ReactNode
+  ) => {
     const meta = parseFileMessageContent(item.content);
     const fileId = item.fileId ?? meta?.fileId;
     const asset = fileId ? assets[fileId] : undefined;
@@ -421,12 +436,16 @@ export default function GroupThreadScreen() {
     const isCompleted =
       asset?.localStatus === "COMPLETED" && Boolean(asset.localUri);
     const isDownloading = asset?.localStatus === "DOWNLOADING";
+    const darkTextOnOwn = isOwn && isDarkHex(colors.accentText);
     const subColor = isOwn
-      ? isDark
+      ? darkTextOnOwn
         ? "rgba(14,15,18,0.62)"
         : "rgba(255,255,255,0.72)"
       : colors.textSecondary;
     const fgColor = isOwn ? colors.accentText : colors.textPrimary;
+    const ownIconBg = darkTextOnOwn
+      ? "rgba(0,0,0,0.09)"
+      : "rgba(255,255,255,0.18)";
 
     if (isCompleted && asset?.localUri) {
       if (isAudioFile(mimeType, fileName)) {
@@ -436,6 +455,7 @@ export default function GroupThreadScreen() {
             fileSize={fileSize}
             isOwn={isOwn}
             subColor={subColor}
+            trailingMeta={timeMetaNode}
           />
         );
       }
@@ -445,12 +465,14 @@ export default function GroupThreadScreen() {
             onPress={() =>
               setPreviewImage({ uri: asset.localUri!, name: fileName })
             }
+            style={styles.mediaWrap}
           >
             <Image
               source={{ uri: asset.localUri }}
               style={styles.mediaThumb}
               resizeMode="cover"
             />
+            {overlayMetaNode}
           </Pressable>
         );
       }
@@ -459,33 +481,33 @@ export default function GroupThreadScreen() {
           onPress={() => {
             void Sharing.shareAsync(asset.localUri!).catch(() => undefined);
           }}
-          style={styles.fileCardRow}
+          style={styles.fileBlock}
         >
-          <View
-            style={[
-              styles.fileIconBox,
-              {
-                backgroundColor: isOwn
-                  ? isDark
-                    ? "rgba(14,15,18,0.12)"
-                    : "rgba(255,255,255,0.18)"
-                  : colors.surfaceMuted,
-              },
-            ]}
-          >
-            <Ionicons name="document-outline" size={18} color={fgColor} />
-          </View>
-          <View style={styles.fileMeta}>
-            <Text
-              style={[styles.fileName, { color: fgColor }]}
-              numberOfLines={1}
+          <View style={styles.fileCardRow}>
+            <View
+              style={[
+                styles.fileIconBox,
+                {
+                  backgroundColor: isOwn ? ownIconBg : colors.surfaceMuted,
+                },
+              ]}
             >
-              {fileName}
-            </Text>
-            <Text style={[styles.fileSub, { color: subColor }]}>
-              {formatBytes(fileSize)} · Tap to open
-            </Text>
+              <Ionicons name="document-outline" size={18} color={fgColor} />
+            </View>
+            <View style={styles.fileMeta}>
+              <Text
+                style={[styles.fileName, { color: fgColor }]}
+                numberOfLines={1}
+                ellipsizeMode="middle"
+              >
+                {fileName}
+              </Text>
+              <Text style={[styles.fileSub, { color: subColor }]}>
+                {formatBytes(fileSize)} · Tap to open
+              </Text>
+            </View>
           </View>
+          <View style={styles.fileTimeRow}>{timeMetaNode}</View>
         </Pressable>
       );
     }
@@ -502,67 +524,67 @@ export default function GroupThreadScreen() {
         onPress={() => {
           if (fileId) handleDownloadAsset(fileId);
         }}
-        style={styles.fileCardRow}
+        style={styles.fileBlock}
       >
-        <View
-          style={[
-            styles.fileIconBox,
-            {
-              backgroundColor: isOwn
-                ? isDark
-                  ? "rgba(14,15,18,0.12)"
-                  : "rgba(255,255,255,0.18)"
-                : colors.surfaceMuted,
-            },
-          ]}
-        >
-          <Ionicons
-            name={
-              isDownloading
-                ? "hourglass-outline"
-                : isAudioFile(mimeType, fileName)
-                  ? "mic-outline"
-                  : isImageFile(mimeType, fileName)
-                    ? "image-outline"
-                    : "arrow-down-outline"
-            }
-            size={18}
-            color={fgColor}
-          />
-        </View>
-        <View style={styles.fileMeta}>
-          <Text
-            style={[styles.fileName, { color: fgColor }]}
-            numberOfLines={1}
+        <View style={styles.fileCardRow}>
+          <View
+            style={[
+              styles.fileIconBox,
+              {
+                backgroundColor: isOwn ? ownIconBg : colors.surfaceMuted,
+              },
+            ]}
           >
-            {isAudioFile(mimeType, fileName) ? "Voice note" : fileName}
-          </Text>
-          <Text style={[styles.fileSub, { color: subColor }]}>
-            {isDownloading
-              ? `${pct}%${speed > 0 ? ` · ${formatSpeed(speed)}` : ""}`
-              : asset?.localStatus === "FAILED"
-                ? `${formatBytes(fileSize)} · Tap to retry`
-                : `${formatBytes(fileSize)} · Tap to download`}
-          </Text>
-          {isDownloading ? (
-            <View
-              style={[
-                styles.progressTrack,
-                { backgroundColor: colors.surfaceMuted },
-              ]}
+            <Ionicons
+              name={
+                isDownloading
+                  ? "hourglass-outline"
+                  : isAudioFile(mimeType, fileName)
+                    ? "mic-outline"
+                    : isImageFile(mimeType, fileName)
+                      ? "image-outline"
+                      : "arrow-down-outline"
+              }
+              size={18}
+              color={fgColor}
+            />
+          </View>
+          <View style={styles.fileMeta}>
+            <Text
+              style={[styles.fileName, { color: fgColor }]}
+              numberOfLines={1}
+              ellipsizeMode="middle"
             >
+              {isAudioFile(mimeType, fileName) ? "Voice note" : fileName}
+            </Text>
+            <Text style={[styles.fileSub, { color: subColor }]}>
+              {isDownloading
+                ? `${pct}%${speed > 0 ? ` · ${formatSpeed(speed)}` : ""}`
+                : asset?.localStatus === "FAILED"
+                  ? `${formatBytes(fileSize)} · Tap to retry`
+                  : `${formatBytes(fileSize)} · Tap to download`}
+            </Text>
+            {isDownloading ? (
               <View
                 style={[
-                  styles.progressFill,
-                  {
-                    width: `${pct}%`,
-                    backgroundColor: fgColor,
-                  },
+                  styles.progressTrack,
+                  { backgroundColor: colors.surfaceMuted },
                 ]}
-              />
-            </View>
-          ) : null}
+              >
+                <View
+                  style={[
+                    styles.progressFill,
+                    {
+                      width: `${pct}%`,
+                      backgroundColor: fgColor,
+                    },
+                  ]}
+                />
+              </View>
+            ) : null}
+          </View>
         </View>
+        <View style={styles.fileTimeRow}>{timeMetaNode}</View>
       </Pressable>
     );
   };
@@ -750,6 +772,79 @@ export default function GroupThreadScreen() {
               const read = summary?.readCount ?? 0;
               const allRead = total > 0 && read >= total;
 
+              const fileMeta =
+                item.messageType === "file"
+                  ? parseFileMessageContent(item.content)
+                  : null;
+              const fileId = item.fileId ?? fileMeta?.fileId;
+              const asset = fileId ? assets[fileId] : undefined;
+              const hasLocalImage =
+                Boolean(fileMeta) &&
+                isImageFile(
+                  asset?.mimeType ?? fileMeta?.mimeType ?? "",
+                  asset?.fileName ?? fileMeta?.fileName ?? ""
+                ) &&
+                asset?.localStatus === "COMPLETED" &&
+                Boolean(asset.localUri);
+              const hasLocalAudio =
+                Boolean(fileMeta) &&
+                isAudioFile(
+                  asset?.mimeType ?? fileMeta?.mimeType ?? "",
+                  asset?.fileName ?? fileMeta?.fileName ?? ""
+                ) &&
+                asset?.localStatus === "COMPLETED" &&
+                Boolean(asset.localUri);
+              const isEmojiOnly =
+                item.messageType !== "file" && isEmojiOnlyMessage(item.content);
+
+              const darkTextOnOwn = isOwn && isDarkHex(colors.accentText);
+              const metaColor = isOwn
+                ? darkTextOnOwn
+                  ? "rgba(14,15,18,0.62)"
+                  : "rgba(255,255,255,0.72)"
+                : colors.textMuted;
+              const timeText = formatClock(item.createdAt);
+
+              const renderMeta = (overrideColor?: string) => {
+                const c = overrideColor ?? metaColor;
+                const readTickColor = overrideColor
+                  ? "#60A5FA"
+                  : darkTextOnOwn
+                    ? "#2563EB"
+                    : "#60A5FA";
+                return (
+                  <View style={styles.inlineMeta}>
+                    <Text style={[styles.bubbleTime, { color: c }]}>
+                      {timeText}
+                    </Text>
+                    {isOwn ? (
+                      <View style={styles.tickGroup}>
+                        <Ionicons
+                          name={
+                            delivered > 0 || allRead
+                              ? "checkmark-done"
+                              : "checkmark"
+                          }
+                          size={13}
+                          color={allRead ? readTickColor : c}
+                        />
+                        {total > 1 && delivered > 0 && delivered < total ? (
+                          <Text style={[styles.tickCount, { color: c }]}>
+                            {delivered}/{total}
+                          </Text>
+                        ) : null}
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              };
+
+              const overlayMetaNode = (
+                <View style={styles.mediaTimePill}>
+                  {renderMeta("rgba(255,255,255,0.92)")}
+                </View>
+              );
+
               return (
                 <View
                   style={[
@@ -778,16 +873,38 @@ export default function GroupThreadScreen() {
                   <Pressable
                     onLongPress={() => setSelectedInfoMsg(item)}
                     style={[
-                      styles.bubble,
-                      isOwn
-                        ? { backgroundColor: colors.accent }
-                        : { backgroundColor: colors.surface },
+                      isEmojiOnly
+                        ? styles.emojiBubble
+                        : [
+                            styles.bubble,
+                            hasLocalImage ? styles.imageBubble : null,
+                            hasLocalAudio ? styles.voiceBubble : null,
+                            item.messageType === "file" &&
+                            !hasLocalImage &&
+                            !hasLocalAudio
+                              ? styles.fileBubble
+                              : null,
+                            isOwn
+                              ? [
+                                  !isGrouped ? styles.bubbleOwn : null,
+                                  !hasLocalImage
+                                    ? { backgroundColor: colors.accent }
+                                    : null,
+                                ]
+                              : [
+                                  !isGrouped ? styles.bubblePeer : null,
+                                  !hasLocalImage || !isGrouped
+                                    ? { backgroundColor: colors.surface }
+                                    : null,
+                                ],
+                          ],
                     ]}
                   >
-                    {!isOwn && !isGrouped ? (
+                    {!isOwn && !isGrouped && !isEmojiOnly ? (
                       <Text
                         style={[
                           styles.senderName,
+                          hasLocalImage ? styles.senderNameMedia : null,
                           { color: colors.textSecondary },
                         ]}
                       >
@@ -796,73 +913,45 @@ export default function GroupThreadScreen() {
                     ) : null}
 
                     {item.messageType === "file" ? (
-                      renderFileContent(item, isOwn)
-                    ) : (
-                      <Text
-                        style={[
-                          styles.bubbleText,
-                          {
-                            color: isOwn
-                              ? colors.accentText
-                              : colors.textPrimary,
-                          },
-                        ]}
-                      >
-                        {item.content ?? ""}
-                      </Text>
-                    )}
-
-                    <View style={styles.bubbleMeta}>
-                      <Text
-                        style={[
-                          styles.bubbleTime,
-                          {
-                            color: isOwn
-                              ? isDark
-                                ? "rgba(14,15,18,0.58)"
-                                : "rgba(255,255,255,0.68)"
-                              : colors.textMuted,
-                          },
-                        ]}
-                      >
-                        {formatClock(item.createdAt)}
-                      </Text>
-                      {isOwn ? (
-                        <View style={styles.tickGroup}>
-                          <Ionicons
-                            name={
-                              delivered > 0 || allRead
-                                ? "checkmark-done"
-                                : "checkmark"
-                            }
-                            size={13}
-                            color={
-                              allRead
-                                ? isDark
-                                  ? "#2563EB"
-                                  : "#60A5FA"
-                                : isDark
-                                  ? "rgba(14,15,18,0.58)"
-                                  : "rgba(255,255,255,0.68)"
-                            }
-                          />
-                          {total > 1 && delivered > 0 && delivered < total ? (
-                            <Text
-                              style={[
-                                styles.tickCount,
-                                {
-                                  color: isDark
-                                    ? "rgba(14,15,18,0.58)"
-                                    : "rgba(255,255,255,0.68)",
-                                },
-                              ]}
-                            >
-                              {delivered}/{total}
-                            </Text>
-                          ) : null}
+                      renderFileContent(item, isOwn, renderMeta(), overlayMetaNode)
+                    ) : isEmojiOnly ? (
+                      <View style={styles.emojiWrap}>
+                        {!isOwn && !isGrouped ? (
+                          <Text
+                            style={[
+                              styles.senderName,
+                              { color: colors.textSecondary },
+                            ]}
+                          >
+                            {sender?.displayName ?? "Member"}
+                          </Text>
+                        ) : null}
+                        <Text style={styles.emojiText}>
+                          {(item.content ?? "").trim()}
+                        </Text>
+                        <View style={styles.emojiTimePill}>
+                          {renderMeta("rgba(255,255,255,0.88)")}
                         </View>
-                      ) : null}
-                    </View>
+                      </View>
+                    ) : (
+                      <View style={styles.textInlineWrap}>
+                        <Text
+                          style={[
+                            styles.bubbleText,
+                            {
+                              color: isOwn
+                                ? colors.accentText
+                                : colors.textPrimary,
+                            },
+                          ]}
+                        >
+                          {item.content ?? ""}
+                        </Text>
+                        <View style={styles.textTimeInline}>
+                          {renderMeta()}
+                        </View>
+                      </View>
+                    )}
                   </Pressable>
                 </View>
               );
@@ -1142,7 +1231,7 @@ const styles = StyleSheet.create({
   },
   headerEmoji: { fontSize: 19 },
   headerMeta: { flex: 1, gap: 1 },
-  headerTitle: { fontSize: 16, fontWeight: "800" },
+  headerTitle: { fontSize: 15.5, fontWeight: "600" },
   headerSubtitle: { fontSize: 12 },
   banner: {
     flexDirection: "row",
@@ -1187,30 +1276,92 @@ const styles = StyleSheet.create({
   },
   senderEmoji: { fontSize: 14 },
   bubble: {
-    maxWidth: "78%",
-    borderRadius: 18,
-    paddingHorizontal: 13,
-    paddingVertical: 9,
+    maxWidth: "80%",
+    borderRadius: 15,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+  },
+  bubbleOwn: { borderBottomRightRadius: 4 },
+  bubblePeer: { borderBottomLeftRadius: 4 },
+  imageBubble: {
+    padding: 0,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+    backgroundColor: "transparent",
+    overflow: "hidden",
+  },
+  voiceBubble: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  fileBubble: {
+    padding: 10,
+    width: 244,
+  },
+  emojiBubble: {
+    paddingHorizontal: 2,
+    paddingVertical: 2,
+  },
+  emojiWrap: {
+    alignItems: "flex-end",
     gap: 3,
   },
-  senderName: { fontSize: 11, fontWeight: "700", marginBottom: 1 },
-  bubbleText: { fontSize: 15, lineHeight: 20 },
-  bubbleMeta: {
+  emojiText: {
+    fontSize: 36,
+    lineHeight: 42,
+  },
+  emojiTimePill: {
+    backgroundColor: "rgba(24, 27, 34, 0.84)",
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  senderName: { fontSize: 11, fontWeight: "600", marginBottom: 2 },
+  senderNameMedia: { paddingHorizontal: 8, paddingTop: 4, paddingBottom: 4 },
+  textInlineWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "flex-end",
+    justifyContent: "flex-end",
+    columnGap: 8,
+    rowGap: 1,
+  },
+  bubbleText: { fontSize: 15, lineHeight: 20, flexShrink: 1 },
+  textTimeInline: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "flex-end",
-    gap: 4,
-    marginTop: 1,
+    marginLeft: "auto",
+    marginBottom: -1,
   },
-  bubbleTime: { fontSize: 10, fontVariant: ["tabular-nums"] },
+  inlineMeta: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+  },
+  bubbleTime: { fontSize: 10.5, fontVariant: ["tabular-nums"] },
   tickGroup: { flexDirection: "row", alignItems: "center", gap: 2 },
   tickCount: { fontSize: 10, fontVariant: ["tabular-nums"] },
-  mediaThumb: { width: 210, height: 180, borderRadius: 12 },
+  mediaWrap: { position: "relative", borderRadius: 15, overflow: "hidden" },
+  mediaThumb: { width: 232, height: 236, borderRadius: 15 },
+  mediaTimePill: {
+    position: "absolute",
+    right: 6,
+    bottom: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+    backgroundColor: "rgba(0, 0, 0, 0.54)",
+  },
+  fileBlock: { gap: 6 },
   fileCardRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    minWidth: 196,
+  },
+  fileTimeRow: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    marginTop: -2,
   },
   fileIconBox: {
     width: 36,
@@ -1219,10 +1370,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  fileMeta: { flex: 1, gap: 3 },
-  fileName: { fontSize: 13.5, fontWeight: "700" },
+  fileMeta: { flex: 1, gap: 2 },
+  fileName: { fontSize: 13.5, fontWeight: "600" },
   fileSub: { fontSize: 11.5, fontVariant: ["tabular-nums"] },
-  progressTrack: { height: 4, borderRadius: 2, overflow: "hidden", marginTop: 2 },
+  progressTrack: { height: 3.5, borderRadius: 2, overflow: "hidden", marginTop: 2 },
   progressFill: { height: "100%", borderRadius: 2 },
   attachTray: {
     flexDirection: "row",

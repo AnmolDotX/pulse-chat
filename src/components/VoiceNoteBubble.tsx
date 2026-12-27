@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
@@ -5,7 +6,7 @@ import { formatBytes } from "@/core/networking/protocol/files";
 import { useTheme } from "@/theme/useTheme";
 
 const WAVEFORM_BARS = [
-  6, 12, 9, 17, 13, 21, 10, 15, 22, 14, 18, 9, 16, 20, 11, 15, 8, 12,
+  5, 11, 8, 15, 11, 18, 9, 13, 19, 12, 16, 8, 14, 17, 10, 13, 7, 11,
 ];
 
 function formatDuration(seconds: number): string {
@@ -16,12 +17,23 @@ function formatDuration(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
 
+function isDarkHex(hex: string): boolean {
+  const clean = hex.replace("#", "");
+  if (clean.length < 6) return false;
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return false;
+  return 0.299 * r + 0.587 * g + 0.114 * b < 128;
+}
+
 interface VoiceNoteBubbleProps {
   uri: string;
   fileSize: number;
   isOwn: boolean;
   subColor: string;
   statusLabel?: string;
+  trailingMeta?: ReactNode;
 }
 
 export function VoiceNoteBubble({
@@ -30,6 +42,7 @@ export function VoiceNoteBubble({
   isOwn,
   subColor,
   statusLabel,
+  trailingMeta,
 }: VoiceNoteBubbleProps) {
   const { colors } = useTheme();
   const player = useAudioPlayer({ uri }, { updateInterval: 120 });
@@ -55,12 +68,19 @@ export function VoiceNoteBubble({
     player.play();
   };
 
-  const buttonBg = isOwn ? "rgba(255,255,255,0.22)" : colors.accentSoft;
+  const darkTextOnOwn = isOwn && isDarkHex(colors.accentText);
+  const buttonBg = isOwn
+    ? darkTextOnOwn
+      ? "rgba(0,0,0,0.12)"
+      : "rgba(255,255,255,0.20)"
+    : colors.accentSoft;
   const buttonIconColor = isOwn ? colors.accentText : colors.accent;
   const activeBarColor = isOwn ? colors.accentText : colors.accent;
   const inactiveBarColor = isOwn
-    ? "rgba(255,255,255,0.30)"
-    : colors.surfaceMuted;
+    ? darkTextOnOwn
+      ? "rgba(0,0,0,0.22)"
+      : "rgba(255,255,255,0.30)"
+    : "rgba(255,255,255,0.18)";
 
   const timeLabel =
     currentTime > 0 && (status.playing || currentTime < duration - 0.1)
@@ -85,7 +105,7 @@ export function VoiceNoteBubble({
       >
         <Ionicons
           name={status.playing ? "pause" : "play"}
-          size={17}
+          size={15}
           color={buttonIconColor}
           style={!status.playing ? styles.playIconOffset : undefined}
         />
@@ -107,10 +127,13 @@ export function VoiceNoteBubble({
             />
           ))}
         </View>
-        <Text style={[styles.metaText, { color: subColor }]} numberOfLines={1}>
-          {timeLabel} · {formatBytes(fileSize)}
-          {statusLabel ? ` · ${statusLabel}` : ""}
-        </Text>
+        <View style={styles.metaRow}>
+          <Text style={[styles.metaText, { color: subColor }]} numberOfLines={1}>
+            {timeLabel} · {formatBytes(fileSize)}
+            {statusLabel ? ` · ${statusLabel}` : ""}
+          </Text>
+          {trailingMeta ? trailingMeta : null}
+        </View>
       </View>
     </View>
   );
@@ -121,12 +144,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    minWidth: 214,
+    minWidth: 224,
   },
   playBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -135,20 +158,27 @@ const styles = StyleSheet.create({
   },
   body: {
     flex: 1,
-    gap: 5,
+    gap: 4,
   },
   waveformRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 3,
-    height: 24,
+    height: 20,
   },
   waveBar: {
     width: 3,
-    borderRadius: 2,
+    borderRadius: 1.5,
+  },
+  metaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
   },
   metaText: {
-    fontSize: 11.5,
+    flexShrink: 1,
+    fontSize: 11,
     fontVariant: ["tabular-nums"],
   },
   pressed: {

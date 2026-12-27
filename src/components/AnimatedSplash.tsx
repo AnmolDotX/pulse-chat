@@ -1,86 +1,217 @@
-import { useEffect, useMemo, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Platform,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import {
+  Canvas,
+  Fill,
+  Group,
+  Path,
+  Shader,
+  Skia,
+  type SkPath,
+  type SkRuntimeEffect,
+} from "@shopify/react-native-skia";
 import Animated, {
   Easing,
+  runOnJS,
   useAnimatedStyle,
+  useDerivedValue,
+  useFrameCallback,
   useSharedValue,
   withDelay,
-  withRepeat,
   withSequence,
   withTiming,
+  type SharedValue,
 } from "react-native-reanimated";
-import { PULSE_LOGO_DOTS, RING_COUNT, type PulseLogoDot } from "./pulseLogoDots";
+import { PULSE_LOGO_DOTS, RING_COUNT } from "./pulseLogoDots";
 
 const LOGO_SIZE = 200;
-const RING_STAGGER_MS = 85;
-const RING_DURATION_MS = 480;
-const MIN_DISPLAY_MS = 1750;
-const EXIT_DURATION_MS = 320;
+const FORMATION_DURATION_MS = 1150;
+const MIN_DISPLAY_MS = 1550;
+const EXIT_DURATION_MS = 360;
 
-interface RingLayerProps {
-  dots: PulseLogoDot[];
-  ringIndex: number;
-  coreColor: string;
-  haloColor: string;
+const BG_COLOR = "#0A0B0D";
+const CORE_COLOR = "#F5F6F8";
+const HALO_COLOR = "#4A505C";
+const TITLE_COLOR = "#F5F6F8";
+const SUBTITLE_COLOR = "#9BA0AA";
+
+// Lightweight 3-octave FBM volumetric mist backdrop behind the logo.
+export const SPLASH_MIST_SKSL = `
+uniform float2 u_resolution;
+uniform float u_time;
+uniform float u_reveal;
+
+float hash21(float2 p) {
+  p = fract(p * float2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
 }
 
-function LogoRingLayer({
-  dots,
+float vnoise(float2 p) {
+  float2 i = floor(p);
+  float2 f = fract(p);
+  float2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash21(i), hash21(i + float2(1.0, 0.0)), u.x),
+    mix(hash21(i + float2(0.0, 1.0)), hash21(i + float2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+
+float fbm3(float2 p) {
+  float v = 0.0;
+  float amp = 0.5;
+  for (int i = 0; i < 3; i++) {
+    v += amp * vnoise(p);
+    p = float2(p.x * 1.65 - p.y * 1.15, p.x * 1.15 + p.y * 1.65) + float2(2.3, 5.7);
+    amp *= 0.5;
+  }
+  return v;
+}
+
+half4 main(float2 fragCoord) {
+  float minDim = min(u_resolution.x, u_resolution.y);
+  float2 uv = (fragCoord - 0.5 * u_resolution) / (0.5 * minDim);
+  float r = length(uv);
+  float t = u_time;
+
+  float angle = t * 0.08;
+  float ca = cos(angle);
+  float sa = sin(angle);
+  float2 ruv = float2(ca * uv.x - sa * uv.y, sa * uv.x + ca * uv.y);
+
+  float n1 = fbm3(ruv * 1.35 + float2(t * 0.06, -t * 0.04));
+  float n2 = fbm3(ruv * 2.1 - n1 * 0.8 + float2(-t * 0.04, t * 0.05));
+  float mist = smoothstep(0.28, 0.86, n2);
+
+  float vignette = smoothstep(1.9, 0.25, r);
+  float coreGlow = exp(-r * r * 2.4);
+
+  float3 base = float3(0.039, 0.043, 0.051);
+  float3 cloud = float3(0.09, 0.096, 0.112) * mist * vignette * 0.85;
+  float3 glow = float3(0.11, 0.118, 0.138) * coreGlow * (0.72 + 0.16 * sin(t * 1.1));
+
+  float3 col = base + (cloud + glow) * u_reveal;
+  return half4(half3(col), 1.0);
+}
+`;
+
+interface RingPathPair {
+  corePath: SkPath | null;
+  haloPath: SkPath | null;
+}
+
+let cachedMistEffect: SkRuntimeEffect | null | undefined;
+let cachedRingPaths: RingPathPair[] | null | undefined;
+
+function getMistEffect(): SkRuntimeEffect | null {
+  if (cachedMistEffect !== undefined) {
+    return cachedMistEffect;
+  }
+  if (Platform.OS === "web") {
+    cachedMistEffect = null;
+    return cachedMistEffect;
+  }
+  try {
+    cachedMistEffect = Skia.RuntimeEffect.Make(SPLASH_MIST_SKSL);
+  } catch {
+    cachedMistEffect = null;
+  }
+  return cachedMistEffect;
+}
+
+function getLogoRingPaths(): RingPathPair[] {
+  if (cachedRingPaths !== undefined && cachedRingPaths !== null) {
+    return cachedRingPaths;
+  }
+  if (Platform.OS === "web") {
+    cachedRingPaths = [];
+    return cachedRingPaths;
+  }
+
+  const pairs: RingPathPair[] = [];
+  for (let ringIdx = 0; ringIdx < RING_COUNT; ringIdx += 1) {
+    const coreBuilder = Skia.PathBuilder.Make();
+    const haloBuilder = Skia.PathBuilder.Make();
+    let hasCore = false;
+    let hasHalo = false;
+
+    for (const dot of PULSE_LOGO_DOTS) {
+      if (Math.max(0, Math.min(RING_COUNT - 1, dot.ring)) !== ringIdx) {
+        continue;
+      }
+      const cx = dot.x * LOGO_SIZE;
+      const cy = dot.y * LOGO_SIZE;
+      const radius = Math.max(1.3, dot.r * LOGO_SIZE);
+      if (dot.isCore) {
+        coreBuilder.addCircle(cx, cy, radius);
+        hasCore = true;
+      } else {
+        haloBuilder.addCircle(cx, cy, radius);
+        hasHalo = true;
+      }
+    }
+
+    pairs.push({
+      corePath: hasCore ? coreBuilder.build() : null,
+      haloPath: hasHalo ? haloBuilder.build() : null,
+    });
+  }
+
+  cachedRingPaths = pairs;
+  return cachedRingPaths;
+}
+
+interface SplashRingProps {
+  ringIndex: number;
+  corePath: SkPath | null;
+  haloPath: SkPath | null;
+  formation: SharedValue<number>;
+}
+
+const LOGO_ORIGIN = { x: LOGO_SIZE / 2, y: LOGO_SIZE / 2 };
+
+function SplashRing({
   ringIndex,
-  coreColor,
-  haloColor,
-}: RingLayerProps) {
-  const scale = useSharedValue(1.32);
-  const opacity = useSharedValue(0);
+  corePath,
+  haloPath,
+  formation,
+}: SplashRingProps) {
+  const start = ringIndex * 0.065;
+  const span = 0.54;
+  const dir = ringIndex % 2 === 0 ? 1 : -1;
 
-  useEffect(() => {
-    const delay = ringIndex * RING_STAGGER_MS;
-    scale.value = withDelay(
-      delay,
-      withTiming(1, {
-        duration: RING_DURATION_MS,
-        easing: Easing.out(Easing.cubic),
-      })
-    );
-    opacity.value = withDelay(
-      delay,
-      withTiming(1, {
-        duration: Math.round(RING_DURATION_MS * 0.85),
-        easing: Easing.out(Easing.quad),
-      })
-    );
-  }, [opacity, ringIndex, scale]);
+  const transform = useDerivedValue(() => {
+    const raw = (formation.value - start) / span;
+    const p = raw < 0 ? 0 : raw > 1 ? 1 : raw;
+    const eased = 1 - Math.pow(1 - p, 3);
+    const scale = 1.36 - 0.36 * eased;
+    const rotate = (1 - eased) * 0.1 * dir;
+    return [{ scale }, { rotate }];
+  });
 
-  const animStyle = useAnimatedStyle(() => ({
-    opacity: opacity.value,
-    transform: [{ scale: scale.value }],
-  }));
+  const opacity = useDerivedValue(() => {
+    const raw = (formation.value - start) / span;
+    const p = raw < 0 ? 0 : raw > 1 ? 1 : raw;
+    const eased = 1 - Math.pow(1 - p, 3);
+    return Math.min(1, eased * 1.15);
+  });
+
+  if (!corePath && !haloPath) {
+    return null;
+  }
 
   return (
-    <Animated.View
-      pointerEvents="none"
-      style={[StyleSheet.absoluteFill, animStyle]}
-    >
-      {dots.map((dot, idx) => {
-        const diameter = Math.max(2.6, dot.r * 2 * LOGO_SIZE);
-        return (
-          <View
-            key={idx}
-            style={[
-              styles.dot,
-              {
-                width: diameter,
-                height: diameter,
-                borderRadius: diameter / 2,
-                left: dot.x * LOGO_SIZE - diameter / 2,
-                top: dot.y * LOGO_SIZE - diameter / 2,
-                backgroundColor: dot.isCore ? coreColor : haloColor,
-              },
-            ]}
-          />
-        );
-      })}
-    </Animated.View>
+    <Group origin={LOGO_ORIGIN} transform={transform} opacity={opacity}>
+      {haloPath ? <Path path={haloPath} color={HALO_COLOR} /> : null}
+      {corePath ? <Path path={corePath} color={CORE_COLOR} /> : null}
+    </Group>
   );
 }
 
@@ -93,118 +224,110 @@ export function AnimatedSplash({
   readyToDismiss,
   onFinish,
 }: AnimatedSplashProps) {
-  const isDark = true;
-
+  const { width, height } = useWindowDimensions();
   const [minDone, setMinDone] = useState(false);
+  const exitingRef = useRef(false);
 
-  // Overlay & assembled logo animation values
-  const overlayOpacity = useSharedValue(1);
+  const mistEffect = useMemo(() => getMistEffect(), []);
+  const ringPaths = useMemo(() => getLogoRingPaths(), []);
+
+  // Single UI-thread drivers for silky 60/120fps motion
+  const mistTime = useSharedValue(0);
+  const mistReveal = useSharedValue(0);
+  const formation = useSharedValue(0);
   const logoBreath = useSharedValue(1);
   const textOpacity = useSharedValue(0);
   const textTranslateY = useSharedValue(12);
+  const overlayOpacity = useSharedValue(1);
+  const overlayScale = useSharedValue(1);
 
-  // Foggy/cloudy ambient motion behind the logo (inspired by soft spiral mist)
-  const fogScaleA = useSharedValue(0.96);
-  const fogRotateA = useSharedValue(0);
-  const fogDriftX = useSharedValue(-14);
-  const fogDriftY = useSharedValue(10);
-
-  const groupedRings = useMemo(() => {
-    const groups: PulseLogoDot[][] = Array.from(
-      { length: RING_COUNT },
-      () => []
-    );
-    for (const dot of PULSE_LOGO_DOTS) {
-      const idx = Math.max(0, Math.min(RING_COUNT - 1, dot.ring));
-      groups[idx].push(dot);
-    }
-    return groups;
-  }, []);
+  const clock = useFrameCallback((frame) => {
+    const dtMs = Math.min(frame.timeSincePreviousFrame ?? 16, 48);
+    mistTime.value += dtMs / 1000;
+  }, false);
 
   useEffect(() => {
-    // Ambient foggy background motion
-    fogScaleA.value = withRepeat(
-      withSequence(
-        withTiming(1.06, { duration: 3600, easing: Easing.inOut(Easing.ease) }),
-        withTiming(0.96, { duration: 3600, easing: Easing.inOut(Easing.ease) })
-      ),
-      -1,
-      true
-    );
-    fogRotateA.value = withRepeat(
-      withTiming(360, { duration: 28000, easing: Easing.linear }),
-      -1,
-      false
-    );
-    fogDriftX.value = withRepeat(
-      withSequence(
-        withTiming(16, { duration: 4200, easing: Easing.inOut(Easing.ease) }),
-        withTiming(-14, { duration: 4200, easing: Easing.inOut(Easing.ease) })
-      ),
-      -1,
-      true
-    );
-    fogDriftY.value = withRepeat(
-      withSequence(
-        withTiming(-12, { duration: 3800, easing: Easing.inOut(Easing.ease) }),
-        withTiming(10, { duration: 3800, easing: Easing.inOut(Easing.ease) })
-      ),
-      -1,
-      true
-    );
+    if (mistEffect) {
+      clock.setActive(true);
+    }
 
-    // Subtle single breathing pulse after outside -> inside formation completes
+    mistReveal.value = withTiming(1, {
+      duration: 900,
+      easing: Easing.out(Easing.cubic),
+    });
+
+    // Single continuous linear driver; each ring applies its own cubic-out stagger.
+    formation.value = withTiming(1, {
+      duration: FORMATION_DURATION_MS,
+      easing: Easing.linear,
+    });
+
+    // Subtle breathing settle pulse after outside -> inside convergence
     logoBreath.value = withDelay(
-      920,
+      980,
       withSequence(
-        withTiming(1.03, { duration: 340, easing: Easing.out(Easing.quad) }),
-        withTiming(1, { duration: 360, easing: Easing.inOut(Easing.quad) })
+        withTiming(1.032, {
+          duration: 340,
+          easing: Easing.out(Easing.quad),
+        }),
+        withTiming(1, {
+          duration: 380,
+          easing: Easing.inOut(Easing.quad),
+        })
       )
     );
 
-    // Wordmark & tagline entrance
     textOpacity.value = withDelay(
-      680,
-      withTiming(1, { duration: 520, easing: Easing.out(Easing.cubic) })
+      520,
+      withTiming(1, { duration: 580, easing: Easing.out(Easing.cubic) })
     );
     textTranslateY.value = withDelay(
-      680,
-      withTiming(0, { duration: 520, easing: Easing.out(Easing.cubic) })
+      520,
+      withTiming(0, { duration: 580, easing: Easing.out(Easing.cubic) })
     );
 
     const timer = setTimeout(() => {
       setMinDone(true);
     }, MIN_DISPLAY_MS);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      clock.setActive(false);
+    };
   }, [
-    fogDriftX,
-    fogDriftY,
-    fogRotateA,
-    fogScaleA,
+    clock,
+    formation,
     logoBreath,
+    mistEffect,
+    mistReveal,
     textOpacity,
     textTranslateY,
   ]);
 
   useEffect(() => {
-    if (!minDone || !readyToDismiss) return;
-    overlayOpacity.value = withTiming(0, {
+    if (!minDone || !readyToDismiss || exitingRef.current) return;
+    exitingRef.current = true;
+    overlayScale.value = withTiming(1.035, {
       duration: EXIT_DURATION_MS,
-      easing: Easing.out(Easing.quad),
+      easing: Easing.inOut(Easing.cubic),
     });
-    const exitTimer = setTimeout(() => {
-      onFinish();
-    }, EXIT_DURATION_MS + 20);
-    return () => clearTimeout(exitTimer);
-  }, [minDone, onFinish, overlayOpacity, readyToDismiss]);
+    overlayOpacity.value = withTiming(
+      0,
+      {
+        duration: EXIT_DURATION_MS,
+        easing: Easing.inOut(Easing.cubic),
+      },
+      (finished) => {
+        if (finished) {
+          runOnJS(onFinish)();
+        }
+      }
+    );
+  }, [minDone, onFinish, overlayOpacity, overlayScale, readyToDismiss]);
 
   const overlayStyle = useAnimatedStyle(() => ({
     opacity: overlayOpacity.value,
-  }));
-
-  const logoWrapStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: logoBreath.value }],
+    transform: [{ scale: overlayScale.value }],
   }));
 
   const textStyle = useAnimatedStyle(() => ({
@@ -212,41 +335,23 @@ export function AnimatedSplash({
     transform: [{ translateY: textTranslateY.value }],
   }));
 
-  const fogRingStyle = useAnimatedStyle(() => ({
-    transform: [
-      { scale: fogScaleA.value },
-      { rotate: `${fogRotateA.value}deg` },
-    ],
-  }));
+  const mistUniforms = useDerivedValue(
+    () => ({
+      u_resolution: [width, height],
+      u_time: mistTime.value,
+      u_reveal: mistReveal.value,
+    }),
+    [width, height]
+  );
 
-  const fogOrbTopStyle = useAnimatedStyle(() => ({
-    transform: [
-      { translateX: fogDriftX.value },
-      { translateY: fogDriftY.value },
-    ],
-  }));
+  const logoLeft = (width - LOGO_SIZE) / 2;
+  const logoTop = (height - LOGO_SIZE) / 2 - 42;
 
-  const fogOrbBottomStyle = useAnimatedStyle(() => ({
-    transform: [
-      { translateX: -fogDriftX.value },
-      { translateY: -fogDriftY.value },
-    ],
-  }));
-
-  const bgColor = isDark ? "#0A0B0D" : "#F7F8FA";
-  const coreColor = isDark ? "#F5F6F8" : "#111214";
-  const haloColor = isDark ? "#454A54" : "#B9BEC8";
-  const titleColor = isDark ? "#F5F6F8" : "#0E0F12";
-  const subtitleColor = isDark ? "#9BA0AA" : "#646872";
-  const mistRingColor = isDark
-    ? "rgba(255, 255, 255, 0.045)"
-    : "rgba(17, 18, 20, 0.045)";
-  const mistOrbColor = isDark
-    ? "rgba(255, 255, 255, 0.035)"
-    : "rgba(17, 18, 20, 0.03)";
-  const mistWhiteGlow = isDark
-    ? "rgba(255, 255, 255, 0.025)"
-    : "rgba(255, 255, 255, 0.72)";
+  const logoGroupTransform = useDerivedValue(() => [
+    { translateX: logoLeft },
+    { translateY: logoTop },
+    { scale: logoBreath.value },
+  ]);
 
   return (
     <Animated.View
@@ -254,72 +359,43 @@ export function AnimatedSplash({
       style={[
         StyleSheet.absoluteFill,
         styles.overlay,
-        { backgroundColor: bgColor },
+        { backgroundColor: BG_COLOR },
         overlayStyle,
       ]}
     >
-      {/* Subtle foggy/cloudy ambient motion backdrop */}
-      <View
+      {Platform.OS !== "web" && width > 0 && height > 0 ? (
+        <Canvas pointerEvents="none" style={[StyleSheet.absoluteFill, { width, height }]}>
+          {mistEffect ? (
+            <Fill>
+              <Shader source={mistEffect} uniforms={mistUniforms} />
+            </Fill>
+          ) : null}
+
+          <Group origin={LOGO_ORIGIN} transform={logoGroupTransform}>
+            {ringPaths.map((pair, ringIndex) => (
+              <SplashRing
+                key={ringIndex}
+                ringIndex={ringIndex}
+                corePath={pair.corePath}
+                haloPath={pair.haloPath}
+                formation={formation}
+              />
+            ))}
+          </Group>
+        </Canvas>
+      ) : null}
+
+      <Animated.View
         pointerEvents="none"
-        style={[StyleSheet.absoluteFill, styles.fogContainer]}
+        style={[
+          styles.textBlock,
+          { top: logoTop + LOGO_SIZE + 26 },
+          textStyle,
+        ]}
       >
-        <Animated.View
-          style={[
-            styles.fogOrbTop,
-            { backgroundColor: mistOrbColor },
-            fogOrbTopStyle,
-          ]}
-        />
-        <Animated.View
-          style={[
-            styles.fogOrbBottom,
-            { backgroundColor: mistWhiteGlow },
-            fogOrbBottomStyle,
-          ]}
-        />
-        <Animated.View style={[styles.fogRingsGroup, fogRingStyle]}>
-          <View
-            style={[
-              styles.fogRingOuter,
-              { borderColor: mistRingColor },
-            ]}
-          />
-          <View
-            style={[
-              styles.fogRingMid,
-              { borderColor: mistOrbColor },
-            ]}
-          />
-          <View
-            style={[
-              styles.fogRingInner,
-              { borderColor: mistRingColor },
-            ]}
-          />
-        </Animated.View>
-      </View>
-
-      {/* Center logo formation + wordmark */}
-      <View style={styles.centerContent}>
-        <Animated.View style={[styles.logoFrame, logoWrapStyle]}>
-          {groupedRings.map((dots, ringIndex) => (
-            <LogoRingLayer
-              key={ringIndex}
-              dots={dots}
-              ringIndex={ringIndex}
-              coreColor={coreColor}
-              haloColor={haloColor}
-            />
-          ))}
-        </Animated.View>
-
-        <Animated.View style={[styles.textBlock, textStyle]}>
-          <Text style={[styles.wordmark, { color: titleColor }]}>Pulse</Text>
-          <Text style={[styles.tagline, { color: subtitleColor }]}>
-            Offline messaging without internet
-          </Text>
-        </Animated.View>
-      </View>
+        <Text style={styles.wordmark}>Pulse</Text>
+        <Text style={styles.tagline}>Offline messaging without internet</Text>
+      </Animated.View>
     </Animated.View>
   );
 }
@@ -327,82 +403,25 @@ export function AnimatedSplash({
 const styles = StyleSheet.create({
   overlay: {
     zIndex: 100,
-    alignItems: "center",
-    justifyContent: "center",
     overflow: "hidden",
   },
-  fogContainer: {
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  fogRingsGroup: {
-    position: "absolute",
-    width: 640,
-    height: 640,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  fogRingOuter: {
-    position: "absolute",
-    width: 620,
-    height: 620,
-    borderRadius: 310,
-    borderWidth: 58,
-  },
-  fogRingMid: {
-    position: "absolute",
-    width: 440,
-    height: 440,
-    borderRadius: 220,
-    borderWidth: 48,
-  },
-  fogRingInner: {
-    position: "absolute",
-    width: 270,
-    height: 270,
-    borderRadius: 135,
-    borderWidth: 42,
-  },
-  fogOrbTop: {
-    position: "absolute",
-    top: -110,
-    right: -90,
-    width: 340,
-    height: 340,
-    borderRadius: 170,
-  },
-  fogOrbBottom: {
-    position: "absolute",
-    bottom: -100,
-    left: -80,
-    width: 360,
-    height: 360,
-    borderRadius: 180,
-  },
-  centerContent: {
-    alignItems: "center",
-    gap: 24,
-  },
-  logoFrame: {
-    width: LOGO_SIZE,
-    height: LOGO_SIZE,
-    position: "relative",
-  },
-  dot: {
-    position: "absolute",
-  },
   textBlock: {
+    position: "absolute",
+    left: 24,
+    right: 24,
     alignItems: "center",
     gap: 6,
   },
   wordmark: {
-    fontSize: 30,
-    fontWeight: "700",
-    letterSpacing: -0.8,
+    color: TITLE_COLOR,
+    fontSize: 26,
+    fontWeight: "600",
+    letterSpacing: -0.5,
   },
   tagline: {
-    fontSize: 14.5,
-    fontWeight: "500",
+    color: SUBTITLE_COLOR,
+    fontSize: 13.5,
+    fontWeight: "400",
     letterSpacing: -0.1,
   },
 });

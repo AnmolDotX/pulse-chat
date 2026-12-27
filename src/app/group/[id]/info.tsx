@@ -28,6 +28,7 @@ import {
   GroupMessagingService,
 } from "@/core/sync/GroupMessagingService";
 import type { GroupInvitePolicy, GroupMemberRecord } from "@/core/types/models";
+import { TYPOGRAPHY } from "@/theme/typography";
 import { useTheme } from "@/theme/useTheme";
 
 const EMPTY_MEMBERS: GroupMemberRecord[] = [];
@@ -709,7 +710,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   avatarEmoji: { fontSize: 34 },
-  name: { fontSize: 22, fontWeight: "800", textAlign: "center" },
+  name: { ...TYPOGRAPHY.detailTitle, textAlign: "center" },
   metaSub: { fontSize: 13 },
   editPill: {
     flexDirection: "row",

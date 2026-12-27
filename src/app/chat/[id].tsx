@@ -57,13 +57,27 @@ import { FileTransferService } from "@/core/sync/FileTransferService";
 import { MessagingService } from "@/core/sync/MessagingService";
 import type { MessageRecord } from "@/core/types/models";
 import { useTheme } from "@/theme/useTheme";
+import { isEmojiOnlyMessage } from "@/utils/emoji";
 
 const EMPTY_MESSAGES: MessageRecord[] = [];
 const keyExtractor = (item: MessageRecord) => item.id;
+const GROUP_COLLAPSE_WINDOW_MS = 120_000;
 
 function formatMessageTime(timestamp: number): string {
   const date = new Date(timestamp);
-  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return date
+    .toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    .toLowerCase();
+}
+
+function isDarkHex(hex: string): boolean {
+  const clean = hex.replace("#", "");
+  if (clean.length < 6) return false;
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return false;
+  return 0.299 * r + 0.587 * g + 0.114 * b < 128;
 }
 
 function formatRecordingTimer(seconds: number): string {
@@ -532,8 +546,15 @@ export default function ChatThreadScreen() {
               </View>
             }
             ListFooterComponent={showPeerTyping ? <TypingDotsBubble /> : null}
-            renderItem={({ item }) => {
+            renderItem={({ item, index }) => {
               const isOwn = item.senderId === selfId;
+              const prev = index > 0 ? messages[index - 1] : null;
+              const isGrouped =
+                Boolean(prev) &&
+                prev!.senderId === item.senderId &&
+                Math.abs(item.createdAt - prev!.createdAt) <
+                  GROUP_COLLAPSE_WINDOW_MS;
+
               const fileMeta =
                 item.messageType === "file"
                   ? parseFileMessageContent(item.content)
@@ -558,6 +579,8 @@ export default function ChatThreadScreen() {
                 Boolean(fileRecord?.localUri) &&
                 (fileRecord?.direction === "OUTGOING" ||
                   fileRecord?.transferStatus === "COMPLETED");
+              const isEmojiOnly =
+                !fileMeta && isEmojiOnlyMessage(item.content);
 
               const isIncomingOffer =
                 fileRecord?.direction === "INCOMING" &&
@@ -603,101 +626,166 @@ export default function ChatThreadScreen() {
                 }
               };
 
+              const darkTextOnOwn = isOwn && isDarkHex(colors.accentText);
               const subColor = isOwn
-                ? isDark
-                  ? "rgba(14,15,18,0.68)"
-                  : "rgba(255,255,255,0.78)"
+                ? darkTextOnOwn
+                  ? "rgba(14,15,18,0.62)"
+                  : "rgba(255,255,255,0.72)"
                 : colors.textSecondary;
+              const ownIconBg = darkTextOnOwn
+                ? "rgba(0,0,0,0.09)"
+                : "rgba(255,255,255,0.18)";
+              const ownTrackBg = darkTextOnOwn
+                ? "rgba(0,0,0,0.14)"
+                : "rgba(255,255,255,0.22)";
+              const timeText = formatMessageTime(item.createdAt);
+
+              const renderStatusTick = (overrideColor?: string) => {
+                if (!isOwn) return null;
+                const neutral = overrideColor ?? subColor;
+                if (item.status === "PENDING") {
+                  return <Ionicons name="checkmark" size={13} color={neutral} />;
+                }
+                if (item.status === "DELIVERED") {
+                  return (
+                    <Ionicons name="checkmark-done" size={13} color={neutral} />
+                  );
+                }
+                if (item.status === "READ") {
+                  return (
+                    <Ionicons
+                      name="checkmark-done"
+                      size={13}
+                      color={overrideColor ? "#60A5FA" : readColor}
+                    />
+                  );
+                }
+                return (
+                  <Ionicons name="alert-circle" size={13} color="#EF4444" />
+                );
+              };
+
+              const imageStatusLabel =
+                fileRecord?.transferStatus === "QUEUED" &&
+                fileRecord.direction === "OUTGOING"
+                  ? "Waiting…"
+                  : fileRecord?.transferStatus === "CANCELLED"
+                    ? "Declined"
+                    : fileRecord?.transferStatus === "FAILED"
+                      ? "Failed"
+                      : null;
+
+              const timeMetaNode = (
+                <View style={styles.inlineMeta}>
+                  <Text style={[styles.bubbleTime, { color: subColor }]}>
+                    {timeText}
+                  </Text>
+                  {renderStatusTick()}
+                </View>
+              );
 
               return (
                 <View
                   style={[
                     styles.bubbleRow,
                     isOwn ? styles.bubbleRowOwn : styles.bubbleRowPeer,
+                    isGrouped ? styles.bubbleRowTight : styles.bubbleRowSpaced,
                   ]}
                 >
                   <Pressable
                     onPress={fileMeta ? onCardPress : undefined}
                     onLongPress={() => handleDeleteMessage(item)}
                     style={[
-                      styles.bubble,
-                      hasLocalImage ? styles.imageBubble : null,
-                      isOwn
-                        ? [
-                            styles.bubbleOwn,
-                            { backgroundColor: colors.accent },
-                          ]
+                      isEmojiOnly
+                        ? styles.emojiBubble
                         : [
-                            styles.bubblePeer,
-                            { backgroundColor: colors.surface },
+                            styles.bubble,
+                            hasLocalImage ? styles.imageBubble : null,
+                            fileMeta && !hasLocalImage && !hasLocalAudio
+                              ? styles.fileBubble
+                              : null,
+                            hasLocalAudio ? styles.voiceBubble : null,
+                            isOwn
+                              ? [
+                                  !isGrouped ? styles.bubbleOwn : null,
+                                  !hasLocalImage
+                                    ? { backgroundColor: colors.accent }
+                                    : null,
+                                ]
+                              : [
+                                  !isGrouped ? styles.bubblePeer : null,
+                                  !hasLocalImage
+                                    ? { backgroundColor: colors.surface }
+                                    : null,
+                                ],
                           ],
                     ]}
                   >
                     {fileMeta ? (
-                      <View style={styles.fileCard}>
-                        {hasLocalImage && fileRecord ? (
-                          <>
-                            <Image
-                              source={{ uri: fileRecord.localUri }}
-                              style={styles.inlineImage}
-                              resizeMode="cover"
-                            />
-                            {fileRecord.transferStatus === "QUEUED" &&
-                            fileRecord.direction === "OUTGOING" ? (
-                              <Text
-                                style={[
-                                  styles.imageStatusText,
-                                  { color: subColor },
-                                ]}
-                              >
-                                Waiting for accept…
-                              </Text>
-                            ) : fileRecord.transferStatus === "CANCELLED" ? (
-                              <Text
-                                style={[
-                                  styles.imageStatusText,
-                                  { color: subColor },
-                                ]}
-                              >
-                                Declined
-                              </Text>
-                            ) : fileRecord.transferStatus === "FAILED" ? (
-                              <Text
-                                style={[
-                                  styles.imageStatusText,
-                                  { color: subColor },
-                                ]}
-                              >
-                                Failed
-                              </Text>
-                            ) : null}
-                          </>
-                        ) : hasLocalAudio && fileRecord ? (
-                          <VoiceNoteBubble
-                            uri={fileRecord.localUri}
-                            fileSize={fileMeta.fileSize}
-                            isOwn={isOwn}
-                            subColor={subColor}
-                            statusLabel={
-                              fileRecord.transferStatus === "QUEUED" &&
-                              fileRecord.direction === "OUTGOING"
-                                ? "Waiting for accept…"
-                                : fileRecord.transferStatus === "CANCELLED"
-                                  ? "Declined"
-                                  : fileRecord.transferStatus === "FAILED"
-                                    ? "Failed"
-                                    : undefined
-                            }
+                      hasLocalImage && fileRecord ? (
+                        <View style={styles.imageWrap}>
+                          <Image
+                            source={{ uri: fileRecord.localUri }}
+                            style={styles.inlineImage}
+                            resizeMode="cover"
                           />
-                        ) : (
+                          {isTransferring ? (
+                            <View style={styles.imageProgressScrim}>
+                              <View style={styles.imageProgressTrack}>
+                                <View
+                                  style={[
+                                    styles.progressFill,
+                                    {
+                                      width: `${progressPct}%`,
+                                      backgroundColor: "#FFFFFF",
+                                    },
+                                  ]}
+                                />
+                              </View>
+                            </View>
+                          ) : null}
+                          {imageStatusLabel ? (
+                            <View style={styles.imageStatusPill}>
+                              <Text style={styles.imageOverlayText}>
+                                {imageStatusLabel}
+                              </Text>
+                            </View>
+                          ) : null}
+                          <View style={styles.imageTimePill}>
+                            <Text style={styles.imageOverlayTime}>
+                              {timeText}
+                            </Text>
+                            {renderStatusTick("rgba(255,255,255,0.92)")}
+                          </View>
+                        </View>
+                      ) : hasLocalAudio && fileRecord ? (
+                        <VoiceNoteBubble
+                          uri={fileRecord.localUri}
+                          fileSize={fileMeta.fileSize}
+                          isOwn={isOwn}
+                          subColor={subColor}
+                          trailingMeta={timeMetaNode}
+                          statusLabel={
+                            fileRecord.transferStatus === "QUEUED" &&
+                            fileRecord.direction === "OUTGOING"
+                              ? "Waiting"
+                              : fileRecord.transferStatus === "CANCELLED"
+                                ? "Declined"
+                                : fileRecord.transferStatus === "FAILED"
+                                  ? "Failed"
+                                  : undefined
+                          }
+                        />
+                      ) : (
+                        <View style={styles.fileCard}>
                           <View style={styles.fileHeaderRow}>
                             <View
                               style={[
                                 styles.fileIconBox,
                                 {
                                   backgroundColor: isOwn
-                                    ? "rgba(255,255,255,0.16)"
-                                    : colors.accentSoft,
+                                    ? ownIconBg
+                                    : colors.surfaceMuted,
                                 },
                               ]}
                             >
@@ -709,16 +797,15 @@ export default function ChatThreadScreen() {
                                       ? "mic-outline"
                                       : "document-outline"
                                 }
-                                size={20}
+                                size={18}
                                 color={
-                                  isOwn ? colors.accentText : colors.accent
+                                  isOwn ? colors.accentText : colors.textPrimary
                                 }
                               />
                             </View>
                             <View style={styles.fileInfo}>
                               <Text
                                 style={[
-                                  styles.bubbleText,
                                   styles.fileName,
                                   {
                                     color: isOwn
@@ -727,217 +814,193 @@ export default function ChatThreadScreen() {
                                   },
                                 ]}
                                 numberOfLines={1}
+                                ellipsizeMode="middle"
                               >
                                 {isAudio ? "Voice note" : fileMeta.fileName}
                               </Text>
                               <Text
-                                style={[styles.fileMetaText, { color: subColor }]}
+                                style={[
+                                  styles.fileMetaText,
+                                  { color: subColor },
+                                ]}
+                                numberOfLines={1}
                               >
+                                {isImg ? "Photo · " : ""}
                                 {formatBytes(fileMeta.fileSize)}
                                 {fileRecord?.transferStatus === "COMPLETED"
                                   ? " · Tap to open"
                                   : fileRecord?.transferStatus === "CANCELLED"
                                     ? " · Declined"
                                     : fileRecord?.transferStatus === "FAILED"
-                                      ? " · Verification failed"
-                                      : fileRecord?.transferStatus === "QUEUED" &&
+                                      ? " · Failed"
+                                      : fileRecord?.transferStatus ===
+                                            "QUEUED" &&
                                           fileRecord.direction === "OUTGOING"
-                                        ? " · Waiting for accept"
+                                        ? " · Waiting"
                                         : ""}
                               </Text>
                             </View>
                           </View>
-                        )}
 
-                        {isIncomingOffer && fileRecord ? (
-                          <View style={styles.offerActions}>
-                            <Pressable
-                              onPress={() =>
-                                void FileTransferService.declineIncomingOffer(
-                                  fileRecord.id
-                                )
-                              }
-                              style={({ pressed }) => [
-                                styles.offerBtn,
-                                { backgroundColor: colors.surfaceMuted },
-                                pressed ? styles.pressed : null,
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.offerBtnText,
-                                  { color: colors.textPrimary },
+                          {isIncomingOffer && fileRecord ? (
+                            <View style={styles.offerActions}>
+                              <Pressable
+                                onPress={() =>
+                                  void FileTransferService.declineIncomingOffer(
+                                    fileRecord.id
+                                  )
+                                }
+                                style={({ pressed }) => [
+                                  styles.offerBtn,
+                                  { backgroundColor: colors.surfaceMuted },
+                                  pressed ? styles.pressed : null,
                                 ]}
                               >
-                                Decline
-                              </Text>
-                            </Pressable>
-                            <Pressable
-                              onPress={() =>
-                                void FileTransferService.acceptIncomingOffer(
-                                  fileRecord.id
-                                )
-                              }
-                              style={({ pressed }) => [
-                                styles.offerBtn,
-                                { backgroundColor: colors.accent },
-                                pressed ? styles.pressed : null,
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.offerBtnText,
-                                  { color: colors.accentText },
+                                <Text
+                                  style={[
+                                    styles.offerBtnText,
+                                    { color: colors.textPrimary },
+                                  ]}
+                                >
+                                  Decline
+                                </Text>
+                              </Pressable>
+                              <Pressable
+                                onPress={() =>
+                                  void FileTransferService.acceptIncomingOffer(
+                                    fileRecord.id
+                                  )
+                                }
+                                style={({ pressed }) => [
+                                  styles.offerBtn,
+                                  { backgroundColor: colors.accent },
+                                  pressed ? styles.pressed : null,
                                 ]}
                               >
-                                Accept
-                              </Text>
-                            </Pressable>
-                          </View>
-                        ) : null}
+                                <Text
+                                  style={[
+                                    styles.offerBtnText,
+                                    { color: colors.accentText },
+                                  ]}
+                                >
+                                  Accept
+                                </Text>
+                              </Pressable>
+                            </View>
+                          ) : null}
 
-                        {isTransferring && fileRecord ? (
-                          <View style={styles.progressSection}>
-                            <View
-                              style={[
-                                styles.progressTrack,
-                                {
-                                  backgroundColor: isOwn
-                                    ? "rgba(255,255,255,0.22)"
-                                    : colors.surfaceMuted,
-                                },
-                              ]}
-                            >
+                          {isTransferring && fileRecord ? (
+                            <View style={styles.progressSection}>
                               <View
                                 style={[
-                                  styles.progressFill,
+                                  styles.progressTrack,
                                   {
-                                    width: `${progressPct}%`,
                                     backgroundColor: isOwn
-                                      ? colors.accentText
-                                      : colors.accent,
+                                      ? ownTrackBg
+                                      : colors.surfaceMuted,
                                   },
                                 ]}
-                              />
-                            </View>
-                            <View style={styles.progressMetaRow}>
-                              <Text
-                                style={[
-                                  styles.fileMetaText,
-                                  { color: subColor },
-                                ]}
                               >
-                                {isPaused
-                                  ? `Paused · ${progressPct}%`
-                                  : `${progressPct}%${
-                                      bps > 0 ? ` · ${formatSpeed(bps)}` : ""
-                                    }`}
-                              </Text>
-                              <View style={styles.progressChips}>
-                                <Pressable
-                                  onPress={() =>
-                                    void (isPaused
-                                      ? FileTransferService.resumeTransfer(
-                                          fileRecord.id
-                                        )
-                                      : FileTransferService.pauseTransfer(
-                                          fileRecord.id
-                                        ))
-                                  }
-                                  hitSlop={6}
+                                <View
+                                  style={[
+                                    styles.progressFill,
+                                    {
+                                      width: `${progressPct}%`,
+                                      backgroundColor: isOwn
+                                        ? colors.accentText
+                                        : colors.accent,
+                                    },
+                                  ]}
+                                />
+                              </View>
+                              <View style={styles.progressMetaRow}>
+                                <Text
+                                  style={[
+                                    styles.fileMetaText,
+                                    { color: subColor },
+                                  ]}
                                 >
-                                  <Ionicons
-                                    name={isPaused ? "play" : "pause"}
-                                    size={15}
-                                    color={subColor}
-                                  />
-                                </Pressable>
-                                <Pressable
-                                  onPress={() =>
-                                    void FileTransferService.cancelTransfer(
-                                      fileRecord.id
-                                    )
-                                  }
-                                  hitSlop={6}
-                                >
-                                  <Ionicons
-                                    name="close"
-                                    size={15}
-                                    color={subColor}
-                                  />
-                                </Pressable>
+                                  {isPaused
+                                    ? `Paused · ${progressPct}%`
+                                    : `${progressPct}%${
+                                        bps > 0 ? ` · ${formatSpeed(bps)}` : ""
+                                      }`}
+                                </Text>
+                                <View style={styles.progressChips}>
+                                  <Pressable
+                                    onPress={() =>
+                                      void (isPaused
+                                        ? FileTransferService.resumeTransfer(
+                                            fileRecord.id
+                                          )
+                                        : FileTransferService.pauseTransfer(
+                                            fileRecord.id
+                                          ))
+                                    }
+                                    hitSlop={6}
+                                  >
+                                    <Ionicons
+                                      name={isPaused ? "play" : "pause"}
+                                      size={14}
+                                      color={subColor}
+                                    />
+                                  </Pressable>
+                                  <Pressable
+                                    onPress={() =>
+                                      void FileTransferService.cancelTransfer(
+                                        fileRecord.id
+                                      )
+                                    }
+                                    hitSlop={6}
+                                  >
+                                    <Ionicons
+                                      name="close"
+                                      size={14}
+                                      color={subColor}
+                                    />
+                                  </Pressable>
+                                </View>
                               </View>
                             </View>
-                          </View>
-                        ) : null}
+                          ) : null}
+
+                          <View style={styles.fileTimeRow}>{timeMetaNode}</View>
+                        </View>
+                      )
+                    ) : isEmojiOnly ? (
+                      <View style={styles.emojiWrap}>
+                        <Text style={styles.emojiText}>
+                          {(item.content ?? "").trim()}
+                        </Text>
+                        <View style={styles.emojiTimePill}>
+                          <Text style={styles.imageOverlayTime}>
+                            {timeText}
+                          </Text>
+                          {renderStatusTick("rgba(255,255,255,0.88)")}
+                        </View>
                       </View>
                     ) : (
-                      <Text
-                        style={[
-                          styles.bubbleText,
-                          {
-                            color: isOwn
-                              ? colors.accentText
-                              : colors.textPrimary,
-                          },
-                        ]}
-                      >
-                        {item.content ?? ""}
-                      </Text>
+                      <View style={styles.textInlineWrap}>
+                        <Text
+                          style={[
+                            styles.bubbleText,
+                            {
+                              color: isOwn
+                                ? colors.accentText
+                                : colors.textPrimary,
+                            },
+                          ]}
+                        >
+                          {item.content ?? ""}
+                        </Text>
+                        <View style={styles.textTimeInline}>
+                          <Text style={[styles.bubbleTime, { color: subColor }]}>
+                            {timeText}
+                          </Text>
+                          {renderStatusTick()}
+                        </View>
+                      </View>
                     )}
-
-                    <View style={styles.bubbleMeta}>
-                      <Text
-                        style={[
-                          styles.bubbleTime,
-                          {
-                            color: isOwn
-                              ? isDark
-                                ? "rgba(14,15,18,0.64)"
-                                : "rgba(255,255,255,0.74)"
-                              : colors.textMuted,
-                          },
-                        ]}
-                      >
-                        {formatMessageTime(item.createdAt)}
-                      </Text>
-
-                      {isOwn ? (
-                        item.status === "PENDING" ? (
-                          <Ionicons
-                            name="checkmark"
-                            size={13}
-                            color={
-                              isDark
-                                ? "rgba(14,15,18,0.64)"
-                                : "rgba(255,255,255,0.74)"
-                            }
-                          />
-                        ) : item.status === "DELIVERED" ? (
-                          <Ionicons
-                            name="checkmark-done"
-                            size={13}
-                            color={
-                              isDark
-                                ? "rgba(14,15,18,0.64)"
-                                : "rgba(255,255,255,0.8)"
-                            }
-                          />
-                        ) : item.status === "READ" ? (
-                          <Ionicons
-                            name="checkmark-done"
-                            size={13}
-                            color={readColor}
-                          />
-                        ) : (
-                          <Ionicons
-                            name="alert-circle"
-                            size={13}
-                            color="#FCA5A5"
-                          />
-                        )
-                      ) : null}
-                    </View>
                   </Pressable>
                 </View>
               );
@@ -1402,8 +1465,8 @@ const styles = StyleSheet.create({
   },
   headerEmoji: { fontSize: 19 },
   headerMeta: { flex: 1, gap: 1 },
-  headerName: { fontSize: 16, fontWeight: "700" },
-  headerStatus: { fontSize: 12, fontWeight: "600" },
+  headerName: { fontSize: 15.5, fontWeight: "600" },
+  headerStatus: { fontSize: 12, fontWeight: "500" },
   reconnectChip: {
     borderWidth: 1,
     paddingHorizontal: 12,
@@ -1437,36 +1500,143 @@ const styles = StyleSheet.create({
   },
   bubbleRow: {
     flexDirection: "row",
-    marginBottom: 8,
   },
+  bubbleRowSpaced: { marginTop: 9 },
+  bubbleRowTight: { marginTop: 2.5 },
   bubbleRowOwn: { justifyContent: "flex-end" },
   bubbleRowPeer: { justifyContent: "flex-start" },
   bubble: {
     maxWidth: "82%",
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 18,
-    gap: 4,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 15,
   },
+  bubbleOwn: { borderBottomRightRadius: 4 },
+  bubblePeer: { borderBottomLeftRadius: 4 },
   imageBubble: {
-    padding: 6,
-    paddingBottom: 8,
+    padding: 0,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+    backgroundColor: "transparent",
+    overflow: "hidden",
   },
-  bubbleOwn: { borderBottomRightRadius: 5 },
-  bubblePeer: { borderBottomLeftRadius: 5 },
-  bubbleText: { fontSize: 15, lineHeight: 20 },
-  fileCard: {
-    minWidth: 200,
-    gap: 8,
+  voiceBubble: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  fileBubble: {
+    padding: 10,
+    width: 244,
+  },
+  emojiBubble: {
+    paddingHorizontal: 2,
+    paddingVertical: 2,
+  },
+  emojiWrap: {
+    alignItems: "flex-end",
+    gap: 3,
+  },
+  emojiText: {
+    fontSize: 36,
+    lineHeight: 42,
+  },
+  emojiTimePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    backgroundColor: "rgba(24, 27, 34, 0.84)",
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  textInlineWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "flex-end",
+    justifyContent: "flex-end",
+    columnGap: 8,
+    rowGap: 1,
+  },
+  bubbleText: {
+    fontSize: 15,
+    lineHeight: 20,
+    flexShrink: 1,
+  },
+  textTimeInline: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    marginLeft: "auto",
+    marginBottom: -1,
+  },
+  inlineMeta: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+  },
+  bubbleTime: {
+    fontSize: 10.5,
+    fontVariant: ["tabular-nums"],
+  },
+  imageWrap: {
+    position: "relative",
+    borderRadius: 15,
+    overflow: "hidden",
   },
   inlineImage: {
-    width: 224,
-    height: 168,
-    borderRadius: 13,
+    width: 236,
+    height: 244,
+    borderRadius: 15,
   },
-  imageStatusText: {
-    fontSize: 11.5,
-    paddingHorizontal: 4,
+  imageProgressScrim: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 8,
+    paddingTop: 14,
+    paddingBottom: 6,
+    backgroundColor: "rgba(0, 0, 0, 0.35)",
+  },
+  imageProgressTrack: {
+    height: 3.5,
+    borderRadius: 2,
+    backgroundColor: "rgba(255, 255, 255, 0.30)",
+    overflow: "hidden",
+  },
+  imageStatusPill: {
+    position: "absolute",
+    left: 6,
+    bottom: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: "rgba(0, 0, 0, 0.54)",
+  },
+  imageOverlayText: {
+    color: "#FFFFFF",
+    fontSize: 10.5,
+    fontWeight: "500",
+  },
+  imageTimePill: {
+    position: "absolute",
+    right: 6,
+    bottom: 6,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+    backgroundColor: "rgba(0, 0, 0, 0.54)",
+  },
+  imageOverlayTime: {
+    color: "rgba(255, 255, 255, 0.94)",
+    fontSize: 10.5,
+    fontVariant: ["tabular-nums"],
+  },
+  fileCard: {
+    gap: 8,
   },
   fileHeaderRow: {
     flexDirection: "row",
@@ -1474,15 +1644,20 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   fileIconBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
   },
-  fileInfo: { flex: 1, gap: 2 },
-  fileName: { fontWeight: "600", fontSize: 14 },
+  fileInfo: { flex: 1, gap: 1 },
+  fileName: { fontWeight: "600", fontSize: 13.5 },
   fileMetaText: { fontSize: 11.5, fontVariant: ["tabular-nums"] },
+  fileTimeRow: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    marginTop: -2,
+  },
   offerActions: {
     flexDirection: "row",
     gap: 8,
@@ -1490,20 +1665,20 @@ const styles = StyleSheet.create({
   },
   offerBtn: {
     flex: 1,
-    paddingVertical: 8,
-    borderRadius: 999,
+    paddingVertical: 7,
+    borderRadius: 10,
     alignItems: "center",
   },
-  offerBtnText: { fontSize: 12.5, fontWeight: "700" },
-  progressSection: { gap: 5, marginTop: 2 },
+  offerBtnText: { fontSize: 12.5, fontWeight: "600" },
+  progressSection: { gap: 4, marginTop: 2 },
   progressTrack: {
-    height: 5,
-    borderRadius: 3,
+    height: 3.5,
+    borderRadius: 2,
     overflow: "hidden",
   },
   progressFill: {
-    height: 5,
-    borderRadius: 3,
+    height: 3.5,
+    borderRadius: 2,
   },
   progressMetaRow: {
     flexDirection: "row",
@@ -1516,14 +1691,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 12,
   },
-  bubbleMeta: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "flex-end",
-    gap: 4,
-    paddingHorizontal: 4,
-  },
-  bubbleTime: { fontSize: 10.5, fontVariant: ["tabular-nums"] },
   composer: {
     flexDirection: "row",
     alignItems: "flex-end",

@@ -552,8 +552,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   title: {
-    fontSize: 16,
-    fontWeight: "700",
+    fontSize: 15,
+    fontWeight: "600",
   },
   countPill: {
     minWidth: 22,
@@ -565,7 +565,7 @@ const styles = StyleSheet.create({
   },
   countText: {
     fontSize: 11,
-    fontWeight: "700",
+    fontWeight: "600",
   },
   chevronButton: {
     width: 30,
@@ -662,7 +662,7 @@ const styles = StyleSheet.create({
   },
   connectChipText: {
     fontSize: 12,
-    fontWeight: "700",
+    fontWeight: "600",
   },
   pressed: {
     opacity: 0.78,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
@@ -32,6 +32,10 @@ export default function RootLayout() {
     void SplashScreen.hideAsync();
   }, []);
 
+  const handleSplashFinish = useCallback(() => {
+    setSplashDone(true);
+  }, []);
+
   useEffect(() => {
     if (!onboardingCompleted) return;
     SyncCoordinator.start();
@@ -46,20 +50,10 @@ export default function RootLayout() {
     return detachLifecycle;
   }, [onboardingCompleted]);
 
-  if (!isBootstrapped) {
-    return (
-      <GestureHandlerRootView style={styles.flex}>
-        <AnimatedSplash
-          readyToDismiss={false}
-          onFinish={() => setSplashDone(true)}
-        />
-      </GestureHandlerRootView>
-    );
-  }
-
-  if (bootstrapError) {
-    return (
-      <GestureHandlerRootView style={styles.flex}>
+  return (
+    <GestureHandlerRootView style={styles.flex}>
+      <StatusBar style={isDark ? "light" : "dark"} />
+      {bootstrapError ? (
         <View
           style={[
             styles.errorContainer,
@@ -81,65 +75,65 @@ export default function RootLayout() {
             </Text>
           </Pressable>
         </View>
-      </GestureHandlerRootView>
-    );
-  }
+      ) : isBootstrapped ? (
+        <>
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: colors.background },
+            }}
+          >
+            <Stack.Protected guard={!onboardingCompleted}>
+              <Stack.Screen name="(onboarding)" />
+            </Stack.Protected>
 
-  return (
-    <GestureHandlerRootView style={styles.flex}>
-      <StatusBar style={isDark ? "light" : "dark"} />
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor: colors.background },
-        }}
-      >
-        <Stack.Protected guard={!onboardingCompleted}>
-          <Stack.Screen name="(onboarding)" />
-        </Stack.Protected>
+            <Stack.Protected guard={onboardingCompleted}>
+              <Stack.Screen name="(tabs)" />
+              <Stack.Screen
+                name="peer/[id]"
+                options={{
+                  presentation: "formSheet",
+                  sheetAllowedDetents: [0.55, 0.85],
+                }}
+              />
+              <Stack.Screen
+                name="chat/[id]"
+                options={{
+                  animation: "slide_from_right",
+                }}
+              />
+              <Stack.Screen
+                name="group/create"
+                options={{
+                  presentation: "modal",
+                  animation: "slide_from_bottom",
+                }}
+              />
+              <Stack.Screen
+                name="group/[id]/index"
+                options={{
+                  animation: "slide_from_right",
+                }}
+              />
+              <Stack.Screen
+                name="group/[id]/info"
+                options={{
+                  presentation: "formSheet",
+                  sheetAllowedDetents: [0.65, 0.92],
+                }}
+              />
+            </Stack.Protected>
+          </Stack>
+          {onboardingCompleted ? <InAppNotificationBanner /> : null}
+        </>
+      ) : (
+        <View style={[styles.flex, { backgroundColor: colors.background }]} />
+      )}
 
-        <Stack.Protected guard={onboardingCompleted}>
-          <Stack.Screen name="(tabs)" />
-          <Stack.Screen
-            name="peer/[id]"
-            options={{
-              presentation: "formSheet",
-              sheetAllowedDetents: [0.55, 0.85],
-            }}
-          />
-          <Stack.Screen
-            name="chat/[id]"
-            options={{
-              animation: "slide_from_right",
-            }}
-          />
-          <Stack.Screen
-            name="group/create"
-            options={{
-              presentation: "modal",
-              animation: "slide_from_bottom",
-            }}
-          />
-          <Stack.Screen
-            name="group/[id]/index"
-            options={{
-              animation: "slide_from_right",
-            }}
-          />
-          <Stack.Screen
-            name="group/[id]/info"
-            options={{
-              presentation: "formSheet",
-              sheetAllowedDetents: [0.65, 0.92],
-            }}
-          />
-        </Stack.Protected>
-      </Stack>
-      {onboardingCompleted ? <InAppNotificationBanner /> : null}
-      {!splashDone ? (
+      {!splashDone && !bootstrapError ? (
         <AnimatedSplash
           readyToDismiss={isBootstrapped}
-          onFinish={() => setSplashDone(true)}
+          onFinish={handleSplashFinish}
         />
       ) : null}
     </GestureHandlerRootView>

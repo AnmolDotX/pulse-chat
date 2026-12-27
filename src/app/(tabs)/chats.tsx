@@ -23,6 +23,7 @@ import { useDiscoveryStore } from "@/core/state/discoveryStore";
 import { useGroupStore } from "@/core/state/groupStore";
 import { useTypingStore } from "@/core/state/typingStore";
 import type { GroupSummary, MessageStatus } from "@/core/types/models";
+import { TYPOGRAPHY } from "@/theme/typography";
 import { useTheme } from "@/theme/useTheme";
 
 type FilterMode = "all" | "direct" | "groups";
@@ -172,7 +173,7 @@ export default function ChatsScreen() {
               pressed ? styles.pressed : null,
             ]}
           >
-            <Ionicons name="add" size={16} color={colors.accentText} />
+            <Ionicons name="add" size={14} color={colors.accentText} />
             <Text
               style={[styles.newGroupText, { color: colors.accentText }]}
             >
@@ -634,21 +635,19 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   title: {
-    fontSize: 30,
-    fontWeight: "800",
-    letterSpacing: -0.5,
+    ...TYPOGRAPHY.screenTitle,
   },
   newGroupBtn: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
+    gap: 3,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
     borderRadius: 999,
   },
   newGroupText: {
-    fontSize: 13,
-    fontWeight: "700",
+    fontSize: 12,
+    fontWeight: "600",
   },
   pendingInviteBanner: {
     flexDirection: "row",
@@ -676,30 +675,30 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginHorizontal: 18,
     borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
     gap: 8,
   },
   searchInput: {
     flex: 1,
-    fontSize: 15,
+    fontSize: 14,
     paddingVertical: 0,
   },
   filterRow: {
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 18,
-    gap: 8,
+    gap: 6,
     marginBottom: 2,
   },
   filterPill: {
-    paddingHorizontal: 13,
-    paddingVertical: 7,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
     borderRadius: 999,
   },
   filterText: {
-    fontSize: 12,
-    fontWeight: "700",
+    fontSize: 11.5,
+    fontWeight: "500",
   },
   card: {
     marginHorizontal: 18,
@@ -762,7 +761,7 @@ const styles = StyleSheet.create({
   },
   memberCountText: {
     fontSize: 10,
-    fontWeight: "800",
+    fontWeight: "600",
   },
   meta: {
     flex: 1,
@@ -805,7 +804,7 @@ const styles = StyleSheet.create({
   },
   unreadText: {
     fontSize: 11,
-    fontWeight: "800",
+    fontWeight: "600",
   },
   pressed: { opacity: 0.78 },
 });

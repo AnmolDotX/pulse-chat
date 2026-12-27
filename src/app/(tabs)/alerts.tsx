@@ -20,6 +20,7 @@ import {
 import { useGroupStore } from "@/core/state/groupStore";
 import { GroupMessagingService } from "@/core/sync/GroupMessagingService";
 import { GroupSyncCoordinator } from "@/core/sync/GroupSyncCoordinator";
+import { TYPOGRAPHY } from "@/theme/typography";
 import { useTheme } from "@/theme/useTheme";
 
 interface AcceptedRequestEntry {
@@ -607,9 +608,7 @@ const styles = StyleSheet.create({
   },
   title: {
     flex: 1,
-    fontSize: 30,
-    fontWeight: "800",
-    letterSpacing: -0.5,
+    ...TYPOGRAPHY.screenTitle,
   },
   countBadge: {
     paddingHorizontal: 10,
@@ -618,11 +617,11 @@ const styles = StyleSheet.create({
   },
   countText: {
     fontSize: 12,
-    fontWeight: "700",
+    fontWeight: "600",
   },
   sectionLabel: {
     fontSize: 11,
-    fontWeight: "700",
+    fontWeight: "600",
     letterSpacing: 0.6,
     marginTop: 10,
     marginBottom: 4,
@@ -682,7 +681,7 @@ const styles = StyleSheet.create({
   },
   requestTitle: {
     fontSize: 15,
-    fontWeight: "700",
+    fontWeight: "600",
   },
   requestSub: {
     fontSize: 12,
@@ -728,7 +727,7 @@ const styles = StyleSheet.create({
   },
   openChatText: {
     fontSize: 12,
-    fontWeight: "700",
+    fontWeight: "600",
   },
   pressed: {
     opacity: 0.75,

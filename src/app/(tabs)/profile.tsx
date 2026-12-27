@@ -25,6 +25,7 @@ import {
 import { useAppStore } from "@/core/state/appStore";
 import { useTransferStore } from "@/core/state/transferStore";
 import { ORB_THEMES } from "@/theme/colors";
+import { TYPOGRAPHY } from "@/theme/typography";
 import { useTheme } from "@/theme/useTheme";
 
 function formatBytes(bytes: number): string {
@@ -479,8 +480,7 @@ const styles = StyleSheet.create({
     paddingTop: 16,
   },
   title: {
-    fontSize: 30,
-    fontWeight: "800",
+    ...TYPOGRAPHY.screenTitle,
     paddingHorizontal: 20,
     marginBottom: 8,
   },
@@ -510,14 +510,14 @@ const styles = StyleSheet.create({
   },
   avatarEmoji: { fontSize: 28 },
   heroMeta: { flex: 1, gap: 2 },
-  displayName: { fontSize: 20, fontWeight: "700" },
+  displayName: { fontSize: 18, fontWeight: "600" },
   metaSubtitle: { fontSize: 13 },
   editChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingHorizontal: 13,
+    paddingVertical: 6,
     borderRadius: 999,
   },
-  editChipText: { fontWeight: "700", fontSize: 13 },
+  editChipText: { fontWeight: "600", fontSize: 12.5 },
   editSection: { gap: 12 },
   input: {
     borderRadius: 12,
@@ -553,7 +553,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   primaryButtonText: {
-    fontWeight: "700",
+    fontWeight: "600",
     fontSize: 14,
   },
   orbRow: {
@@ -603,7 +603,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 12,
   },
-  sectionTitle: { fontSize: 16, fontWeight: "700" },
+  sectionTitle: { ...TYPOGRAPHY.sectionTitle },
   toggleRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -622,16 +622,16 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
   },
-  refreshLink: { fontSize: 13, fontWeight: "700" },
+  refreshLink: { fontSize: 12.5, fontWeight: "600" },
   statusLine: { fontSize: 13, fontVariant: ["tabular-nums"] },
   tileButton: {
-    paddingHorizontal: 13,
-    paddingVertical: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     borderRadius: 999,
   },
   inlineButtonText: {
-    fontWeight: "700",
-    fontSize: 13,
+    fontWeight: "600",
+    fontSize: 12.5,
   },
   pressed: { opacity: 0.78 },
 });
