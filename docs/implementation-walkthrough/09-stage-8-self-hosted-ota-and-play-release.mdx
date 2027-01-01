@@ -1,0 +1,225 @@
+---
+title: "Stage 8: Self-Hosted OTA & Play Store Release"
+description: How we replaced paid EAS Update hosting with a self-hosted Expo Updates Protocol v1 server (Node 24 Docker + GitHub Releases + RSA-SHA256 code signing), automated Play Store AAB builds via GitHub Actions, fixed CNG signing and CI input bugs, audited foreground service permissions for Play Console, and published the privacy policy.
+---
+
+# Stage 8: Self-Hosted OTA & Play Store Release
+
+## Goal
+
+By Stage 7, Pulse had its full offline P2P feature set (1-to-1 chat, group chat, chunked file/voice transfers, Skia shader themes, and symmetric unpairing). Stage 8 turned it into a shippable, updatable Google Play app **without paying for managed EAS Update hosting** and without leaking privacy guarantees:
+
+1. **Privacy policy & release ergonomics:** publish `https://pulse.zarasana.com/privacy` for Play Console review, add a local `android:release` script (`package.json`), and keep private keys/keystores out of git.
+2. **Self-hosted Expo Updates Protocol v1:** pair immutable asset hosting on **GitHub Releases** with a zero-dependency **Node 24** manifest server (`ota-server/server.mjs`) running in Docker behind Cloudflare Origin CA and 443-only Nginx on a Hostinger KVM 2 VPS.
+3. **End-to-end RSA-SHA256 code signing & rollback:** auto-configure `expo-updates` via `plugins/withOtaCodeSigning.js`, sign multipart manifest and directive parts with `scripts/publish-ota.mjs`, and support one-click rollback by re-signing a previous release tag with a fresh UUID and timestamp.
+4. **Unified CI/CD & Android release signing:** wire `.github/workflows/release.yml` (OTA, rollback, and signed Play Store `.aab` modes) and `.github/workflows/deploy-ota-server.yml` (GHCR image build + SSH deploy), backed by `plugins/withReleaseSigning.js`.
+5. **Play Console compliance & FGS polish:** strip the unused `FOREGROUND_SERVICE_MEDIA_PLAYBACK` permission injected by `expo-audio`, eliminate the Android 12+ 10-second foreground notification delay, add runtime `POST_NOTIFICATIONS` prompting, and bump `versionCode` to `2`.
+
+For the exact endpoints, headers, secrets, constants, and sequence diagrams, see [stage-7-ota-and-release-pipeline](../system-design/lld/stage-7-ota-and-release-pipeline.mdx).
+
+---
+
+## Phase 8A — Privacy policy & release preparation (`41a8cfa`, `7e21828`)
+
+### 1. Local release convenience script (`41a8cfa`)
+
+Added `"android:release": "expo run:android --variant release --device"` to `package.json` so release-mode verification on physical hardware is a single command alongside `android:device` (debug dev client).
+
+### 2. Play Store privacy policy (`website/src/pages/privacy.astro`)
+
+Google Play requires a public HTTPS privacy policy URL matching the app's permissions and network behavior. We added `website/src/pages/privacy.astro` (served at `https://pulse.zarasana.com/privacy`), updated `website/src/layouts/BaseLayout.astro` to accept an optional `canonicalPath` prop so canonical URLs resolve correctly per page, and linked **Privacy** from `website/src/components/sections/Footer.astro`.
+
+The policy documents what the code actually does:
+
+- Zero accounts, zero analytics, zero message servers; all chat data lives on-device or moves peer-to-peer offline.
+- Android permissions (Bluetooth, Nearby Wi-Fi Devices, Location for Nearby Connections discovery, Microphone for voice notes).
+- Optional OTA update checks against `https://ota-pulse.zarasana.com/api/manifest` (sending only runtime version/fingerprint, platform, and current update ID — no personal data), plus third-party infrastructure disclosures (Google Nearby Connections, Cloudflare, GitHub Releases).
+- Contact and deletion controls (`connectwithzarasana@gmail.com`).
+
+### 3. Secret hygiene (`.gitignore`)
+
+In `7e21828`, `.gitignore` was updated to keep release secrets and CI staging folders out of version control while still committing the **public** OTA verification certificate:
+
+- `!certs/ota-cert.pem` overrides the existing `*.pem` ignore rule so CNG builds can bundle the public cert.
+- `certs/*private*.pem`, `*.keystore`, and `ota-release-assets/` remain ignored.
+
+---
+
+## Phase 8B — Why self-hosted Expo Updates Protocol v1 instead of EAS Update
+
+Managed EAS Update makes OTA effortless, but at scale (or across multiple side projects) it adds ongoing hosting cost and vendor lock-in for something that is fundamentally two simple primitives:
+
+1. **Immutable binary assets** (Hermes `.hbc` bundle, images, fonts): served cheaply and globally from **GitHub Releases** as public prerelease assets (`https://github.com/AnmolDotX/pulse-chat/releases/download/<tag>/bundle-<md5>.hbc`). Each file is content-hashed and never overwritten.
+2. **A mutable pointer ("what is the latest update for runtime version X?")**: served by `ota-server/server.mjs`, a ~273-line zero-dependency Node 24 HTTP server in Docker (`node:24-slim`) running on a **Hostinger KVM 2 VPS** behind **443-only Nginx** (`ota-server/nginx-pulse-ota.conf`) and **Cloudflare Origin CA** (`/etc/ssl/cloudflare/zarasana.pem` and `.key`).
+
+Because `expo-updates` (`~58.0.25`) speaks the open **Expo Updates Protocol v1**, pointing `app.json` at `https://ota-pulse.zarasana.com/api/manifest` gives us the exact same native update loader, asset caching, checksum verification, and RSA-SHA256 code-signing pipeline with **zero extra SaaS bills** and **zero npm dependencies** on the server.
+
+### Runtime compatibility via `@expo/fingerprint`
+
+In `app.json`:
+
+```json
+"runtimeVersion": {
+  "policy": "fingerprint"
+},
+"updates": {
+  "enabled": true,
+  "url": "https://ota-pulse.zarasana.com/api/manifest",
+  "checkAutomatically": "ON_LOAD",
+  "fallbackToCacheTimeout": 0
+}
+```
+
+Using `"policy": "fingerprint"` (backed by `@expo/fingerprint` in the Expo SDK 58 dependency tree) hashes native code, config plugins, Gradle config, and native module versions into a deterministic string. In CI, `pnpm exec expo-updates runtimeversion:resolve --platform android` computes that fingerprint so a JS-only OTA update is **only** served to binaries with the exact matching native runtime — preventing JS-to-native crashes after adding a Kotlin method or updating a native dependency.
+
+`fallbackToCacheTimeout: 0` guarantees instant offline-first launches: Pulse boots straight into the cached/embedded bundle without blocking the UI waiting for a network round-trip (especially critical for an offline P2P app).
+
+---
+
+## Phase 8C — Code signing, multipart responses & rollback semantics
+
+### 1. Automatic config plugin (`plugins/withOtaCodeSigning.js`)
+
+`plugins/withOtaCodeSigning.js` checks whether `certs/ota-cert.pem` exists at prebuild time. If present, it injects:
+
+- `updates.codeSigningCertificate: "./certs/ota-cert.pem"`
+- `updates.codeSigningMetadata: { keyid: "main", alg: "rsa-v1_5-sha256" }`
+
+Local prebuilds before generating keys stay unblocked, while `.github/workflows/release.yml` fails fast if `certs/ota-cert.pem` is missing. Note that `certs/ota-cert.pem` is strictly the **public** X.509 certificate; the matching private key only exists in GitHub Actions secret `OTA_CODE_SIGNING_PRIVATE_KEY` (or offline storage).
+
+### 2. Why `expo-signature` must live on the multipart part header
+
+When `expo-updates` receives a `multipart/mixed` response (`expo-protocol-version: 1`, `expo-sfv-version: 0`), `node_modules/expo-updates/android/src/main/java/expo/modules/updates/loader/FileDownloader.kt` extracts `expo-signature` from **each individual part's headers** (`manifestPartBodyAndHeaders` and `directivePartBodyAndHeaders`) — not from the outer HTTP response headers. Putting `expo-signature` only on the top-level HTTP response causes signature verification to silently miss it and reject the update.
+
+Furthermore, `SignatureHeaderInfo.kt` parses `expo-signature` with `expo.modules.structuredheaders.Parser.parseDictionary()` and enforces that `sig` (and `keyid` / `alg` when provided) are SFV **quoted string items** (`StringItem`), throwing `"Structured field sig not found in expo-signature header"` otherwise. Accordingly, `signRsaSha256Sfv()` in `scripts/publish-ota.mjs` formats the header as:
+
+```text
+sig="<base64-rsa-sha256>", keyid="main", alg="rsa-v1_5-sha256"
+```
+
+And `sendMultipartPart()` in `ota-server/server.mjs` attaches `expo-signature` directly inside each multipart part (`name="manifest"` or `name="directive"`).
+
+### 3. Asset flattening & manifest publishing (`scripts/publish-ota.mjs`)
+
+`scripts/publish-ota.mjs` exposes four CLI modes:
+
+- `--prepare --runtime-version <fp> --release-tag <tag>`: reads `dist/metadata.json` from `expo export --platform android --output-dir dist`, copies the Hermes bundle to `bundle-<md5><ext>` and each asset to `asset-<md5><ext>` in `ota-release-assets/`, computes base64url SHA-256 `hash` + MD5 `key` + MIME type, and writes `ota-asset-manifest.json` pointing all URLs at `https://github.com/<repo>/releases/download/<tag>/...`.
+- `--publish`: generates a fresh UUID (`crypto.randomUUID()`) and `createdAt` (`new Date().toISOString()`), builds the Expo manifest JSON, signs both the manifest bytes and the `{"type":"noUpdateAvailable"}` directive with RSA-SHA256, and `POST`s them to `/api/publish` with `Authorization: Bearer <OTA_PUBLISH_SECRET>`.
+- `--rollback-tag <previous-tag>`: downloads `ota-asset-manifest.json` from an older GitHub Release tag and passes it back through `publishManifestPayload()`.
+- `--print-no-update-sig --private-key-file <path>`: prints a pre-signed `noUpdateAvailable` SFV header for the server's optional `OTA_NO_UPDATE_SIGNATURE` fallback env var (used when no manifest has ever been published for a given runtime version).
+
+### 4. Why rollback MUST re-sign with a new UUID + `createdAt`
+
+Re-serving an old manifest JSON verbatim breaks rollback on devices that already downloaded the broken newer update:
+
+- `expo-updates` identifies updates by `id` and orders/compares them against the client's `expo-current-update-id` and launch history.
+- If a client sees a manifest with an ID it previously replaced or already rejected/cached, it can treat it as stale or fail to switch forward.
+
+By downloading the immutable `ota-asset-manifest.json` from the previous GitHub Release tag and calling `publishManifestPayload()` again, `scripts/publish-ota.mjs` mints a **brand-new `id` (UUID) and `createdAt` timestamp**, signs those fresh manifest bytes with `OTA_CODE_SIGNING_PRIVATE_KEY`, and pushes them to `/api/publish`. Clients treat the rollback as a brand-new, cryptographically valid forward update pointing to the known-good assets.
+
+### 5. Security hardening on the VPS manifest server
+
+Even though `ota-server/server.mjs` only stores small JSON manifests, it sits on the public internet behind Cloudflare:
+
+- **Path traversal protection:** `RUNTIME_VERSION_RE = /^[a-zA-Z0-9._-]{1,128}$/` rejects slashes, dots-only tricks, or arbitrary characters, and `resolveManifestPath()` double-checks `candidate.startsWith(DATA_DIR + path.sep)` after `path.resolve()`.
+- **Constant-time publish auth:** `timingSafeBearerMatch()` SHA-256 hashes both the presented Bearer token and `OTA_PUBLISH_SECRET` before comparing with `crypto.timingSafeEqual()`, avoiding length-leak timing side channels.
+- **Atomic writes:** `writeManifestRecordAtomic()` writes to `<file>.<uuid>.tmp` and renames into place so concurrent `GET /api/manifest` requests never read a half-written JSON file.
+- **Container & network hardening:** `ota-server/docker-compose.yml` binds only to `127.0.0.1:4101:4101`, runs as non-root `USER node`, sets `read_only: true` with `/tmp` on `tmpfs`, caps memory at `128m`, sets `no-new-privileges:true`, and rotates JSON logs (`10m` × `3`). `ota-server/nginx-pulse-ota.conf` listens **only on port 443** (HTTP/2, TLS 1.2/1.3, Cloudflare Origin CA cert; port 80 stays closed in UFW) with `client_max_body_size 2M`.
+
+---
+
+## Phase 8D — Automated CI/CD & server deployment (`7e21828`, `79e61a1`, `6d9a2c7`)
+
+### 1. App release workflow (`.github/workflows/release.yml`)
+
+A single `workflow_dispatch` workflow (restricted to `refs/heads/main`) handles three mutually exclusive `release_type` modes:
+
+- **`ota`**: resolves the Android fingerprint, runs `expo export --platform android --output-dir dist`, flattens assets via `--prepare`, uploads them to a GitHub prerelease with `gh release create`, and calls `--publish` to sign and push the manifest to the VPS.
+- **`rollback`**: runs `node scripts/publish-ota.mjs --rollback-tag ...` to re-sign a previous tag and publish it as a new update.
+- **`playstore`**: runs CNG `expo prebuild --platform android --no-install --non-interactive`, decodes `ANDROID_KEYSTORE_BASE64` to `android/app/$MYAPP_UPLOAD_STORE_FILE`, runs `./gradlew bundleRelease` with `ORG_GRADLE_PROJECT_MYAPP_UPLOAD_*` env vars, uploads `app-release.aab` as a workflow artifact, and (unless `skip_play_upload` is true) uploads to Google Play via `r0adkll/upload-google-play@v1` (`alpha`, `internal`, or `production`). No redundant OTA is pushed during a Play Store release because the JS bundle is already embedded in the `.aab`.
+
+### 2. OTA server deploy workflow (`.github/workflows/deploy-ota-server.yml`)
+
+Triggered on pushes to `main` touching `ota-server/**` or the workflow file itself (or manually via `workflow_dispatch`):
+
+1. Builds `./ota-server` with `docker/build-push-action@v6` and pushes both `:<git-sha>` and `:latest` tags to `ghcr.io/<owner-lowercase>/pulse-ota-server`.
+2. SSHs into the VPS using `VPS_HOST`, `VPS_DEPLOY_USER`, and `VPS_DEPLOY_SSH_KEY`, running `sudo /opt/pulse-ota/deploy.sh <git-sha>`.
+3. `ota-server/deploy.sh` validates the tag matches `^[a-f0-9]{7,40}$`, pulls the image, persists `IMAGE_TAG` in `.env`, runs `docker compose up -d --remove-orphans`, and polls `http://127.0.0.1:4101/health` up to 15 times (every 2s) before pruning old images.
+
+### 3. Android release signing plugin (`plugins/withReleaseSigning.js`)
+
+Because `android/` is regenerated by CNG on every CI build, `plugins/withReleaseSigning.js` uses `withAppBuildGradle` to idempotently:
+
+- Inject a `signingConfigs.release` block guarded by `project.hasProperty('MYAPP_UPLOAD_STORE_FILE')`.
+- Point `buildTypes.release`'s `signingConfig` to `signingConfigs.release` when that property exists, while falling back cleanly to `signingConfigs.debug` for local unconfigured builds.
+
+---
+
+## Phase 8E — Play Console FGS audit, notification UX & `versionCode` bump (`7874657`)
+
+Submitting the first `.aab` to Google Play triggered a foreground service (FGS) declaration audit and surfaced an Android 12+ notification UX issue:
+
+### 1. Stripping unused `FOREGROUND_SERVICE_MEDIA_PLAYBACK`
+
+Google Play requires a video demo and justification for every `FOREGROUND_SERVICE_*` permission declared in the merged manifest. Inspecting `node_modules/expo-audio/plugin/build/withAudio.js` revealed that `expo-audio`'s config plugin defaults to `enableBackgroundPlayback = true`, which automatically injects:
+
+- `android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK`
+- `expo.modules.audio.service.AudioControlsService`
+
+Pulse only plays short voice notes inline in chat — it never runs background media playback. Setting `"enableBackgroundPlayback": false` in the `expo-audio` plugin options inside `app.json` strips the unused permission and service so Play Console only sees Pulse's legitimate `FOREGROUND_SERVICE_DATA_SYNC` declaration (`PulseTransferForegroundService`).
+
+### 2. Fixing the Android 12+ 10-second FGS notification delay
+
+Starting with Android 12 (API 31), the OS can defer showing a foreground service notification for up to 10 seconds to reduce notification flicker on short tasks. For active peer-to-peer file transfers, that made transfers look stuck or silently backgrounded.
+
+In `modules/native-pulse-apis/android/src/main/java/expo/modules/nativepulseapis/PulseTransferForegroundService.kt`, we added:
+
+- `.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)` so the progress notification appears immediately.
+- `.setVisibility(NotificationCompat.VISIBILITY_PUBLIC)` so transfer progress is readable on the lock screen.
+- `override fun onDestroy()` calling `stopForegroundCompat()` to guarantee notification teardown if the system kills the service directly.
+
+### 3. Runtime `POST_NOTIFICATIONS` prompt (`PermissionManager.ts`)
+
+Android 13+ (API 33+) hides even foreground service notifications unless the user grants `POST_NOTIFICATIONS` at runtime. We added `PermissionManager.requestNotificationPermission()` in `src/core/permissions/PermissionManager.ts`:
+
+- Returns `true` immediately on non-Android platforms or API levels below 33.
+- Checks `PermissionsAndroid.check(perm)` first; guards against nagging with a module-scoped `notificationPromptedThisSession` flag.
+- Invoked from `PermissionManager.requestAllPermissions()`, and also just-in-time before sending or accepting transfers in `src/core/sync/FileTransferService.ts` and `src/core/sync/GroupFileTransferService.ts`.
+
+### 4. `versionCode` bump
+
+Bumped `expo.android.versionCode` from `1` to `2` in `app.json` so the cleaned-up `.aab` (without `FOREGROUND_SERVICE_MEDIA_PLAYBACK` and with the immediate FGS notification fix) could be uploaded over the initial Play Console artifact.
+
+---
+
+## Bugs hit and how we fixed them
+
+| Bug / symptom | Root cause | Fix |
+| --- | --- | --- |
+| Release `.aab` build was still signed with the debug keystore (`79e61a1`) | Because `plugins/withReleaseSigning.js` had just injected `signingConfigs.release { ... }` earlier in `build.gradle`, the unanchored regex `/(release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/` matched `signingConfigs.release` first and bridged across into `buildTypes.debug`, rewriting `buildTypes.debug` instead of `buildTypes.release` | Anchored the regex under `buildTypes` (`/(buildTypes\s*\{[\s\S]*?\brelease\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/`) so only `buildTypes.release` is rewritten |
+| `workflow_dispatch` boolean/choice conditions misbehaved in `.github/workflows/release.yml` (`6d9a2c7`) | Using `github.event.inputs.*` exposes values as strings rather than typed booleans (e.g., `'false'` is truthy in boolean context and `!= true` compares string vs boolean) | Migrated all `if:` conditions and input references to the typed `inputs.*` context (`inputs.release_type == 'playstore' && !inputs.skip_play_upload`, `inputs.play_track`, `inputs.rollback_tag`) |
+| Play Console flagged unused `FOREGROUND_SERVICE_MEDIA_PLAYBACK` permission (`7874657`) | `expo-audio`'s config plugin (`withAudio.js`) defaults `enableBackgroundPlayback` to `true`, silently injecting the media playback permission and `AudioControlsService` into the merged manifest | Explicitly set `"enableBackgroundPlayback": false` in the `expo-audio` plugin config in `app.json` |
+| Active file transfer notification took ~10 seconds to appear or stayed hidden on Android 12–13+ (`7874657`) | Android 12+ defers FGS notifications by default, and Android 13+ suppresses notifications unless `POST_NOTIFICATIONS` is granted at runtime | Added `NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE` + `VISIBILITY_PUBLIC` + `onDestroy()` cleanup in `PulseTransferForegroundService.kt`, and added `PermissionManager.requestNotificationPermission()` |
+| `expo-updates` rejected or ignored signatures when `expo-signature` wasn't formatted per part | `FileDownloader.kt` reads `expo-signature` per multipart part (not from top-level response headers), and `SignatureHeaderInfo.kt` requires SFV quoted string items (`sig="..."`) | Sent `expo-signature` inside each part in `ota-server/server.mjs`'s `sendMultipartPart()` and formatted values as `sig="...", keyid="main", alg="rsa-v1_5-sha256"` in `scripts/publish-ota.mjs` |
+
+---
+
+## Verification
+
+Checks built into the pipeline and confirmed from repository history/sources (no fresh CI run or Play upload was executed while writing this doc):
+
+- **Commits landed on `main`:** `41a8cfa` (`android:release` script), `7e21828` (privacy policy, `expo-updates`, signing, OTA server), `79e61a1` (`withReleaseSigning.js` regex anchor), `6d9a2c7` (typed `inputs.*` in `release.yml`), and `7874657` (`enableBackgroundPlayback: false`, `FOREGROUND_SERVICE_IMMEDIATE`, `POST_NOTIFICATIONS` prompt, `versionCode: 2`).
+- **Certificate guard:** `.github/workflows/release.yml` verifies `certs/ota-cert.pem` exists before exporting or building; `.gitignore` keeps private keys and keystores untracked.
+- **Health checks:** `ota-server/Dockerfile` configures a 30s container `HEALTHCHECK` against `http://127.0.0.1:4101/health`, and `ota-server/deploy.sh` polls `/health` up to 15 times after `docker compose up -d --remove-orphans`.
+- **Android manifest contract:** `modules/native-pulse-apis/android/src/main/AndroidManifest.xml` declares only `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_DATA_SYNC` for `PulseTransferForegroundService`, and `app.json` disables `expo-audio`'s `enableBackgroundPlayback`.
+
+---
+
+## Interview talking points
+
+1. **Why self-host Expo Updates Protocol v1 instead of paying for EAS Update?** Expo's update protocol is an open spec separating immutable assets from a mutable JSON pointer. Putting content-hashed bundles on GitHub Releases and a 273-line zero-dependency Node 24 manifest server on an existing VPS eliminates recurring SaaS spend while keeping native checksum checks, asset caching, and RSA-SHA256 verification.
+2. **How do you prevent a JS-only OTA update from crashing a binary with different native code?** `runtimeVersion: { policy: "fingerprint" }` hashes native modules, config plugins, and Gradle configuration. CI resolves the fingerprint with `expo-updates runtimeversion:resolve`, and the manifest server keys records strictly by that fingerprint — mismatched binaries simply receive a signed `noUpdateAvailable` directive.
+3. **What subtle protocol details matter when implementing `expo-updates` code signing yourself?** Two non-obvious rules from `expo-updates`' Android source: `FileDownloader.kt` reads `expo-signature` from each **multipart part header** (not the outer HTTP response), and `SignatureHeaderInfo.kt` parses it as an RFC 8941 SFV dictionary where `sig` must be a quoted string item (`sig="..."`).
+4. **Why isn't rollback just "serve the old manifest JSON again"?** Because `expo-updates` tracks the currently installed update ID (`expo-current-update-id`) and manifest identity. Rolling back safely means fetching the immutable old asset manifest and **re-signing it with a brand-new UUID and `createdAt`**, turning the rollback into a new forward update that clients accept immediately.
+5. **How did you harden a public manifest server with zero frameworks?** Strict allowlist regex (`RUNTIME_VERSION_RE`) plus `path.resolve()` containment against `DATA_DIR + path.sep`, SHA-256 + `crypto.timingSafeEqual()` Bearer token validation, atomic temp-file + rename writes, non-root read-only Docker container bound to `127.0.0.1`, 443-only Nginx behind Cloudflare Origin CA, and a health-checked deploy script.
+6. **What real CI/CD and Play Store pitfalls did you hit?** Three classic ones: an unanchored regex in a CNG Gradle plugin matching the wrong block (`withReleaseSigning.js`), GitHub Actions' stringly-typed `github.event.inputs.*` breaking boolean guards (fixed with typed `inputs.*`), and a transitive Expo plugin (`expo-audio`) silently defaulting `enableBackgroundPlayback` to `true` and injecting an unused foreground service permission that triggers Play Console review.

@@ -2,7 +2,7 @@
 import { Image } from "astro:assets";
 import pulseLogo from "../../assets/images/pulse-logo.png";
 import zarasanaLogo from "../../assets/images/zarasana-logo.jpg";
-import { GITHUB_URL, NAV_LINKS, RELEASES_URL } from "../../data/content";
+import { NAV_LINKS } from "../../data/content";
 ---
 
 <footer class="site-footer">
@@ -30,12 +30,6 @@ import { GITHUB_URL, NAV_LINKS, RELEASES_URL } from "../../data/content";
         {NAV_LINKS.map((link) => (
           <a href={link.href}>{link.label}</a>
         ))}
-        <a href={GITHUB_URL} target="_blank" rel="noreferrer">
-          GitHub
-        </a>
-        <a href={RELEASES_URL} target="_blank" rel="noreferrer">
-          Releases
-        </a>
         <a href="/privacy">Privacy</a>
       </nav>
     </div>
@@ -72,8 +66,8 @@ import { GITHUB_URL, NAV_LINKS, RELEASES_URL } from "../../data/content";
     </div>
 
     <div class="footer-bottom">
-      <span>Pulse · Open source under MIT</span>
-      <span>Android Play Store · Coming soon</span>
+      <span>Pulse · Free, offline, no accounts</span>
+      <span>Android · 14-day Play beta</span>
     </div>
   </div>
 

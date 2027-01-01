@@ -5,8 +5,8 @@ description: Live, stage-by-stage progress tracker for Pulse. Tick items here as
 
 # Pulse: Implementation Checklist
 
-> **Target:** Android-first offline P2P messaging and file sharing
-> **Design direction:** floating bottom-left **Radar** pill + grouped **Transfers / Chats / Profile** pill, a top-right **Alerts** panel for connection requests, and a split between **Nearby (unconnected)** and **Connected devices (in-range indicator + Forget)**.
+> **Target:** Android-first offline P2P messaging, group chat, and resumable file sharing
+> **Design direction:** Dark-only obsidian UI with GPU Skia shader orbs, a floating bottom navigation dock, a top-right **Alerts** panel for connection requests, and a split between **Nearby (unconnected)** and **Connected devices (in-range indicator + Chat / Forget)**.
 >
 > Update this file in the same PR that ships the work. See [docs/README.mdx](../README.mdx#how-to-maintain-these-docs).
 
@@ -57,7 +57,7 @@ Walkthrough: [01-stage-0-nearby-feasibility](../implementation-walkthrough/01-st
   - [x] Generate a local UUID v4 (`expo-crypto`) + EC P-256 keypair offline
   - [x] Store the private key directly inside hardware-backed Android Keystore (never exposed to JS)
 - [x] Centralized Android `PermissionManager` (`src/core/permissions/`), built early during Stage 0 hardening:
-  - [x] Handle Android ≤ 11, Android 12, and Android 13+ permission sets
+  - [x] Handle Android `<= 11`, Android 12, and Android 13+ permission sets
   - [x] Detect permanently denied permissions + `Linking.openSettings()` helper
   - [x] Radio status + enable prompts
 - [x] Build the onboarding screens (`src/app/(onboarding)/`):
@@ -76,7 +76,7 @@ Walkthrough: [02-stage-1-identity-sqlite-onboarding](../implementation-walkthrou
 - [x] Custom floating bottom navigation bar (`src/components/FloatingTabBar.tsx`):
   - [x] Left pill: **Radar** button (accent state when active)
   - [x] Right grouped pill: **Transfers**, **Chats** (unread badge), **Profile** (user avatar)
-- [x] Unified theme tokens & switcher (`src/theme/useTheme.ts`, `System / Light / Dark` in Profile) per [design language](../uiux-design-decisions/01-design-language.mdx)
+- [x] Unified theme tokens & switcher (`src/theme/useTheme.ts`) per [design language](../uiux-design-decisions/01-design-language.mdx)
 - [x] Zustand transient stores (`src/core/state/`): `appStore`, `discoveryStore`, `connectionStore`
 - [x] JS `P2PTransport` interface + `NearbyTransport` wrapping the native module
 - [x] `NetworkingCoordinator` (`src/core/networking/`):
@@ -90,7 +90,7 @@ Walkthrough: [02-stage-1-identity-sqlite-onboarding](../implementation-walkthrou
   - [x] Nearby **unconnected** peer bubbles + tap-to-connect
   - [x] Top-right **bell / Alerts** button with pending badge
   - [x] Draggable **Connected devices** sheet (`Gesture.Pan`, chevron toggle, `"Find peers"` empty state, safe-area inset clearance)
-- [x] **Alerts screen** (`src/app/alerts.tsx`): requests with auth code, ✕ Decline / ✓ Accept, 45s timeout, dedupe
+- [x] **Alerts screen** (`src/app/alerts.tsx`): requests with auth code, Decline / Accept, 45s timeout, dedupe
 - [x] **Peer details sheet** (`src/app/peer/[id].tsx`): UUID, TOFU fingerprint, key mismatch warning, Reconnect, Disconnect, Forget
 - [x] Delete the Stage 0 test harness (`src/app/dev-nearby.tsx`)
 - [x] Docs: Stage 2 walkthrough + LLD
@@ -107,7 +107,7 @@ Walkthrough: [03-stage-2-radar-alerts-handshake](../implementation-walkthrough/0
 - [x] **Chats list** (`src/app/(tabs)/chats.tsx`) with search, unread badges, delivery ticks, and in-range dot
 - [x] **Chat thread** (`src/app/chat/[id].tsx`) with `FlashList`, delivery ticks (`PENDING` / `DELIVERED` / `READ` / `FAILED`), offline banner, long-press delete, and reconnect sync
 - [x] Resilient reconnect recovery (`8011`/`8012` stale-endpoint purge + `restartDiscovery()`, `8003` re-HELLO, trusted-peer auto-accept)
-- [x] Parallel polish: Pulse halftone logo, borderless tonal UI (light & dark), floating nav bottom spacing, radial-spoke Radar, and live Astro website (`https://pulse.zarasana.com`)
+- [x] Parallel polish: Pulse halftone logo, borderless tonal UI, floating nav bottom spacing, radial-spoke Radar, and live Astro website (`https://pulse.zarasana.com`)
 - [x] Docs: Stage 3 walkthrough + LLD
 
 Walkthrough: [04-stage-3-messaging-sync](../implementation-walkthrough/04-stage-3-messaging-sync.mdx) · LLD: [stage-3-messaging-sync](../system-design/lld/stage-3-messaging-sync.mdx)
@@ -129,8 +129,8 @@ Walkthrough: [05-stage-4-in-chat-file-sharing](../implementation-walkthrough/05-
 
 - [x] Smooth 60–120fps tab transitions (eliminate screen flickering when switching tabs)
 - [x] Post-accept navigation flow (from Alerts, offer a direct **Open Chat** / auto-redirect into the new peer's chat thread instead of staying stranded)
-- [x] Quick **Message** / **Open Chat** action from the Radar `Connected devices` sheet (tapping a connected peer should jump to chat or offer both Chat + Manage/Forget instead of only opening the Forget/Disconnect sheet)
-- [x] Lifecycle-aware discovery/advertising (`AppState`) + foreground service for active transfers
+- [x] Quick **Message** / **Open Chat** action from the Radar `Connected devices` sheet (tapping a connected peer opens chat or offers Chat + Manage/Forget)
+- [x] Lifecycle-aware discovery/advertising (`AppState`) + foreground service for active transfers (`PulseTransferForegroundService`)
 - [x] Bounded exponential backoff retries + connection throttling
 - [x] Storage quota checks, orphan temp cleanup, and Profile **Storage** card
 - [x] Side-by-side `applicationIdSuffix ".dev"` so Debug (Metro) and Release (standalone) builds coexist on one phone
@@ -141,25 +141,41 @@ Walkthrough: [06-stage-5-reliability-ux-polish](../implementation-walkthrough/06
 
 ---
 
-## Finishing touches: visual redesign & motion ✅
+## Visual Redesign, GPU Skia Shaders & Messaging Craft ✅
 
-- [x] **App visual redesign:** Premium monochrome white & obsidian black bento-tiles design system, floating obsidian dock, and monochrome Radar
-- [x] **Animated splash screen:** Outside-to-inside halftone SVG dot formation with foggy ambient motion backdrop (`AnimatedSplash.tsx`) and blank native splash handoff
-- [x] **Companion website redesign (`website/`):** Airy monochrome white & obsidian Astro landing page with floating navbar, hover-reveal hero pills, seamless marquee, animated dark process hub, single `$0 / forever` card, compact FAQ, and Zarasana footer credit
-- [x] **Website max-width alignment & micro-interaction polish:** Exact `1040px` rail alignment matching the floating navbar across all sections, hero 3-mode phone switcher (`Radar / Chat / Voice`), interactive Airplane Mode two-phone packet demo, hover-coupled dark process beams & pulsing hub ripple, bento live voice-note scrubber, cursor specular glow, tactile buttons, accessible FAQ (`client:visible` + `inert`), mobile nav sheet, and interactive `Coming soon` popover (see [website-polish-plan.mdx](./website-polish-plan.mdx))
+- [x] **Dark-only GPU Skia shader orbs & theme switcher:** Pure obsidian dark redesign, custom `@shopify/react-native-skia` SkSL RuntimeEffect orbs (`OrbShaderCanvas.tsx`, `RadarCanvas.tsx`), swipeable floating dock, and flat high-contrast lists
+- [x] **GPU Skia splash screen:** Single-canvas Skia dot-matrix splash animation (`AnimatedSplash.tsx`) replacing multi-node SVG overhead
+- [x] **Messaging craft & protocol upgrades:** Real-time typing indicators (`TYPING` envelope, `typingStore.ts`, `useTypingEmitter.ts`, `TypingDotsBubble.tsx`), configurable haptic feedback (`HapticsManager.ts` / `expo-haptics`), symmetric Forget-device wipe (`PEER_UNPAIRED` + `sinceTimestamp` sync watermark), WhatsApp-grade chat bubbles with flex-wrap timestamps & typography scale (`typography.ts`)
+- [x] **Companion website (`website/`):** Airy Astro 5 landing page with `1040px` rail alignment, WebGL2 hero orb conveyor matching the mobile Skia shaders, honest offline packet demo, live voice-note scrubber, accessible FAQ, and Zarasana footer credit
+- [x] Docs: Shaders, redesign & messaging craft walkthrough
+
+Walkthrough: [08-stage-7-shaders-redesign-and-messaging-craft](../implementation-walkthrough/08-stage-7-shaders-redesign-and-messaging-craft.mdx)
 
 ---
 
-## Stage 6: Star features & mesh exploration (Next)
+## Stage 6: Offline group chat, star features & mesh exploration (In Progress)
 
-Planned in detail in [star-features-plan.mdx](./star-features-plan.mdx). Also see [monetization-plan.mdx](./monetization-plan.mdx) and [website-polish-plan.mdx](./website-polish-plan.mdx).
+Planned in detail in [star-features-plan.mdx](./star-features-plan.mdx), [group-chat-implementation-plan.mdx](./group-chat-implementation-plan.mdx), and [group-peer-ux-flows.mdx](./group-peer-ux-flows.mdx). Also see [monetization-plan.mdx](./monetization-plan.mdx) and [website-polish-plan.mdx](./website-polish-plan.mdx).
 
+### Offline Group Chat (Phase 1–5 Core) ✅
+
+- [x] **SQLite schema & repositories (`migrations.ts`, `GroupRepository.ts`, `GroupFileRepository.ts`):** Persistent offline groups, member roles/epochs, causal message log, per-member delivery ACKs, and group file records
+- [x] **Signed protocol envelopes (`groups.ts`):** `GROUP_INVITE`, `GROUP_INVITE_RESPONSE`, `GROUP_STATE_SYNC`, `GROUP_MESSAGE`, `GROUP_ACK`, `GROUP_SYNC_REQUEST` / `GROUP_SYNC_RESPONSE`, verified with hardware-backed Android Keystore ECDSA origin signatures
+- [x] **Deterministic causal ordering & gossip delta sync (`GroupMessagingService.ts`):** Total order via `(lamportTs, senderSeq, originSenderId)`, `INSERT OR IGNORE` deduplication, and automatic multi-device gossip convergence when any subset of members reconnects over `Strategy.P2P_CLUSTER`
+- [x] **Peer-assisted group file transfers (`GroupFileTransferService.ts`):** Share text, voice notes, images, and files across group members with resumable chunk delivery
+- [x] **Group UX polish:** Group notifications, Android keyboard avoidance in the group composer, and offline/online peer reconciliation across `src/app/group/**`
+- [x] Docs: Stage 6 group chat walkthrough + LLD
+
+Walkthrough: [07-stage-6-offline-group-chat](../implementation-walkthrough/07-stage-6-offline-group-chat.mdx) · LLD: [stage-6-group-chat](../system-design/lld/stage-6-group-chat.mdx)
+
+### Remaining Stage 6 Star Features (Next)
+
+- [ ] **Room-Based Direct Join Requests & Decoupled Group / 1-to-1 Peer Lifecycle:**
+  - [ ] Discover active nearby rooms/groups on Radar and let unconnected nearby users send a **direct room join request** without needing to pair 1-to-1 first
+  - [ ] Allow members **inside a group** to request a 1-to-1 connection with any group member, and allow unconnected users **outside** to request room access directly
+  - [ ] **Independent relationship lifecycle:** When two users share both a 1-to-1 connection and a common group, leaving the group keeps their 1-to-1 connection intact, and leaving/disconnecting 1-to-1 keeps them connected inside the shared group (and vice versa)
 - [ ] **Pulse Web Drop (Android ↔ Laptop / iPhone / Guest Browser):** Embedded lightweight Kotlin local HTTP server (`NanoHTTPD` / `Ktor`) bound to local Wi-Fi or personal hotspot (zero internet) with QR code + 4-digit PIN so an Android Pulse phone can fling photos, videos, APKs, or clipboard text to any Mac, Windows, Linux, or iPhone browser with zero app install (complements — does not replace — Android-to-Android Nearby Connections Wi-Fi Direct)
 - [ ] **Live Walkie-Talkie / Push-to-Talk (PTT):** Half-duplex real-time voice over Google Nearby Connections `Payload.Type.STREAM` + native Kotlin `AudioRecord` / `AudioTrack` (16 kHz low-latency PCM/Opus), `PTT_START` / `PTT_STOP` / `PTT_BUSY` control envelopes, obsidian press-and-hold UI with mic-amplitude rings, foreground `microphone` service while active, and opt-in receiver **Live Speaker** mode
-- [ ] **Offline Group Chat (Multi-Device Accurate Sync):** Create persistent or ephemeral offline groups to chat with many nearby devices at once over `Strategy.P2P_CLUSTER`:
-  - [ ] SQLite schema (`groups`, `group_members`, `group_messages`, `group_acks`) + protocol envelopes (`GROUP_INVITE`, `GROUP_JOIN`, `GROUP_STATE`, `GROUP_MESSAGE`, `GROUP_ACK`, `GROUP_SYNC_REQUEST` / `GROUP_SYNC_RESPONSE`)
-  - [ ] **High-accuracy delivery & convergence:** Deterministic ordering via `(senderId, senderSeq, lamportClock)`, `INSERT OR IGNORE` deduplication, per-member watermark / gossip delta sync so any two reconnecting group members automatically fill each other's missed messages, and per-member delivery/read status (`Delivered to 3/4`)
-  - [ ] Support text, voice notes, images, and files inside group threads with host-handoff / leaderless resilience when devices leave range
 - [ ] **Multi-Hop Mesh / Network Hopping (over Nearby Connections `Strategy.P2P_CLUSTER`):** Research & prototype hop-by-hop packet relay (Phone A ↔ Phone B ↔ Phone C when A and C are out of direct range):
   - [ ] Prerequisite: **App-layer E2EE** (ECDH/X25519 + AES-GCM / Noise `XX` bound to existing Android Keystore keys) so intermediate relay nodes cannot read relayed messages
   - [ ] `RELAY_ENVELOPE` (`packetId`, `originUserId`, `destUserId`, `hopCount`, `maxHops` 3–4, `ttlSeconds`) + `seenCache` loop/storm suppression + bounded store-and-forward queue
@@ -167,14 +183,18 @@ Planned in detail in [star-features-plan.mdx](./star-features-plan.mdx). Also se
 
 ---
 
-## Stage 7 (Final Stage): Google Play Store, policies & OTA release
+## Stage 7 (Final Stage): Google Play Store, policies, self-hosted OTA & public launch (In Progress)
 
-Deferred while studying Google Play Console policies, data safety requirements, and the closed-testing program.
+Walkthrough: [09-stage-8-self-hosted-ota-and-play-release](../implementation-walkthrough/09-stage-8-self-hosted-ota-and-play-release.mdx) · LLD: [stage-7-ota-and-release-pipeline](../system-design/lld/stage-7-ota-and-release-pipeline.mdx)
 
-- [x] App icon, adaptive icon, and splash screen (`assets/logo/pulse-chat-logo-tech.webp` → `app.json`)
-- [ ] **Google Play Store & OTA release pipeline:** Study and set up the complete React Native / Expo release workflow — Play Store deployment (`eas build` `.aab`, production keystore signing, `eas submit`, Play Console tracks & closed testers program) and Over-The-Air (OTA) updates (`eas update`, update channels, `runtimeVersion` policy)
-- [ ] Crash handling, Play Store data safety declarations
-- [ ] **Privacy Policy page (`website/src/pages/privacy.astro`):** Publish `https://pulse.zarasana.com/privacy` required for Google Play Store listing
-- [ ] **Launch-day website polish:** Add monochrome **Buy Me a Coffee** button (inside `$0 / forever` card & footer credit row), **Launchpad badges** (Peerlist, Product Hunt) in Hero social-proof row, and refreshed monochrome Radar/Chat screenshots
-- [ ] **Public launch:** Publish Play Store listing and share launch posts on LinkedIn, X (`x.com`), Peerlist, and GitHub Releases
-- [ ] Docs: release checklist
+- [x] App icon, adaptive icon, and splash screen (`assets/images/*` → `app.json`)
+- [x] **Privacy Policy page (`website/src/pages/privacy.astro`):** Published `https://pulse.zarasana.com/privacy` required for the Google Play Store listing
+- [x] **Self-hosted code-signed Expo Updates OTA & GitHub Actions CI/CD:** Zero-dependency Node 24 Docker manifest server (`ota-server/`) behind Cloudflare Origin CA 443-only Nginx, GitHub Releases immutable assets, RSA-SHA256 SFV code signing (`plugins/withOtaCodeSigning.js`), `@expo/fingerprint` runtime versions, `scripts/publish-ota.mjs`, and `.github/workflows/release.yml` + `.github/workflows/deploy-ota-server.yml` for `.aab` builds, OTA publish, and re-signed rollbacks
+- [x] **Play Console Alpha closed-testing submission (`versionCode: 2`):** Signed release `.aab` (`plugins/withReleaseSigning.js`), unused `FOREGROUND_SERVICE_MEDIA_PLAYBACK` stripped (`expo-audio` `enableBackgroundPlayback: false`), `FOREGROUND_SERVICE_DATA_SYNC` declared with demo video, and Android 12–16 `FOREGROUND_SERVICE_IMMEDIATE` + runtime `POST_NOTIFICATIONS` support
+- [ ] **Trademark & IP-Safe Orb/Theme Renaming (Pre-Production Play Store Policy Requirement):** Remove all commercially reserved/trademarked character names and logos (Marvel/DC: Doctor Doom, Spider-Man, Batman, Ultron, Captain America, Iron Man, Black Widow, Thor, Hulk, etc.) across the Android app, shaders, store listing, and website hero, replacing them with original, trademark-safe Pulse theme names so the app strictly complies with Google Play intellectual property and impersonation policies
+- [ ] **14-day closed test with 12+ opted-in testers:** Complete Google Play Console's mandatory 14-day closed-testing track with at least 12 continuously opted-in testers before applying for Production access
+- [ ] **Google Group opt-in URL on website (`pulse.zarasana.com`):** Publish and verify the Google Group + Play Store closed-testing opt-in flow for beta testers
+- [ ] **Automated Play Store upload (`PLAY_STORE_SERVICE_ACCOUNT_JSON`):** Configure Google Play Developer API service account credentials in GitHub Actions for automated track submissions
+- [ ] **Crash handling & Play Store Data Safety audit:** Finalize offline-safe crash diagnostics and verify Play Store Data Safety declarations before Production promotion
+- [ ] **Launch-day website polish:** Add monochrome **Buy Me a Coffee** button (inside `$0 / forever` card & footer credit row) and **Launchpad badges** (Peerlist, Product Hunt) in the Hero social-proof row
+- [ ] **Public Play Store launch:** Promote to Production track and publish launch announcements on LinkedIn, X (`x.com`), Peerlist, and GitHub Releases

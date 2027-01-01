@@ -1,11 +1,11 @@
 ---
 title: High-Level Design (HLD)
-description: Overall architecture of Pulse, covering layers, responsibilities, data ownership, and the end-to-end flows across stages.
+description: Overall architecture of Pulse across Stages 0–8, covering layers, data ownership, 1-to-1 and group P2P flows, GPU Skia rendering, and the optional self-hosted OTA delivery plane.
 ---
 
 # High-Level Design
 
-> **Scope:** the target architecture for the Android MVP (Stages 0–6). Parts not yet built are marked **(planned)**. Per-stage low-level details live in [`lld/`](./lld/stage-0-native-transport.mdx).
+> **Scope:** the shipped Android architecture across **Stages 0–8** — offline 1-to-1 messaging, resumable chunked file and voice-note transfers, decentralized offline group chat, GPU Skia rendering, and the optional self-hosted OTA & Play Store release pipeline. Per-stage low-level contracts live in [`lld/`](./lld/stage-0-native-transport.mdx).
 
 ---
 
@@ -13,12 +13,13 @@ description: Overall architecture of Pulse, covering layers, responsibilities, d
 
 | Principle | What it means in code |
 | --- | --- |
-| **Local-first** | SQLite is the source of truth. The UI reads from repositories, never from network callbacks directly. |
-| **Offline by default** | No feature depends on internet access, including onboarding, discovery, chat, and files. |
-| **Explicit connection** | A peer must accept before any session exists. |
-| **Reliable delivery** | `DELIVERED` means the receiver **persisted** the message and ACKed it, not just that a send succeeded. |
-| **Transport independence** | Messaging, sync, and DB code depend on a `P2PTransport` interface, never on Nearby directly. |
-| **Thin bridge, heavy native work** | Radio, file I/O, and hashing run natively. JS orchestrates. |
+| **Local-first** | SQLite (WAL mode, `DATABASE_VERSION = 2`) is the source of truth. UI screens read from repositories and hydrated Zustand stores, never from raw transport callbacks. |
+| **Offline by default** | Onboarding, discovery, 1-to-1 chat, group chat, voice notes, and file sharing work with zero internet. Optional OTA checks use `fallbackToCacheTimeout: 0` so launches never block on the network. |
+| **Explicit consent & trust separation** | 1-to-1 pairing requires mutual accept (`DIRECT_TOFU`) and is tracked independently from group membership (`GROUP_INTRODUCED`), so forgetting a 1-to-1 peer does not break shared groups unless chosen. |
+| **Reliable delivery** | `DELIVERED` means the receiver **persisted** the message (or verified the full SHA-256 file) and sent an ACK — not merely that a send call returned. |
+| **Cryptographic origin authenticity** | Group messages and membership events are signed at origin with Android Keystore ECDSA P-256 (`origin_signature`) so gossip relays cannot forge history; OTA manifests are RSA-SHA256 SFV-signed. |
+| **Transport independence** | Messaging, group sync, and transfer coordinators depend on the `P2PTransport` interface (`NearbyTransport` implementation), never directly on Google Play Services types. |
+| **Thin bridge, heavy native & GPU work** | Radio management, 256 KB file chunking, SHA-256 hashing, Keystore signing, and `dataSync` foreground transfers run in Kotlin; volumetric shaders and 120fps gestures run on the GPU / UI worklet thread. |
 
 ---
 
@@ -26,49 +27,58 @@ description: Overall architecture of Pulse, covering layers, responsibilities, d
 
 ```mermaid
 flowchart TB
-    subgraph UI["Presentation (React Native + Expo Router)"]
+    subgraph UI["Presentation (React Native + Expo Router + Skia)"]
         ONB["Onboarding"]
-        RAD["Radar"]
-        CHT["Chats / Chat thread"]
-        TRF["Transfers"]
-        PRF["Profile"]
-        ALR["Alerts panel"]
+        RAD["Radar (Skia SkSL Orbs + Dot Grid)"]
+        CHT["Chats / 1-to-1 & Group Threads"]
+        REQ["Requests Tab (Alerts, Pair & Group Invites)"]
+        PRF["Profile (Orb Themes, Haptics, Storage)"]
+        SPL["Single-Canvas GPU Skia Splash"]
     end
 
-    subgraph STATE["Transient state (Zustand) (planned)"]
-        S1["discoveryStore"]
-        S2["connectionStore"]
-        S3["chatUIStore / transferUIStore / appStore"]
+    subgraph STATE["Transient state (Zustand)"]
+        S1["discoveryStore & connectionStore"]
+        S2["chatStore & groupStore"]
+        S3["transferStore, typingStore, notificationStore & appStore"]
     end
 
-    subgraph APP["Application services (planned, except PermissionManager)"]
-        PM["PermissionManager ✅"]
-        IDS["IdentityService"]
-        DS["DiscoveryService"]
-        CS["ConnectionService"]
-        MS["MessagingService"]
-        SC["SyncCoordinator"]
-        FTS["FileTransferService"]
+    subgraph APP["Application services & coordinators"]
+        PM["PermissionManager & IdentityService"]
+        NC["NetworkingCoordinator (HELLO, PAIR, PEER_UNPAIRED)"]
+        MS["MessagingService & SyncCoordinator (1-to-1 + TYPING)"]
+        FTS["FileTransferService (1-to-1 chunked media & voice)"]
+        GMS["GroupMessagingService & GroupSyncCoordinator (gossip)"]
+        GFTS["GroupFileTransferService (peer-assisted group media)"]
+        HAP["HapticsManager (lazy expo-haptics)"]
     end
 
-    subgraph PERSIST["Persistence (planned)"]
-        DB[("SQLite: users, messages, files, file_chunks")]
-        FS["App file storage"]
-        KS["Secure store / Android Keystore"]
+    subgraph PERSIST["Persistence (Local-first)"]
+        DB[("SQLite v2: users, messages, files, file_chunks, groups, group_*, app_settings")]
+        FS["App file storage (outgoing, staging, received, chunks, incomingTemp)"]
+        KS["Android Keystore (ECDSA P-256 keypair)"]
     end
 
-    subgraph NET["Network abstraction (planned)"]
-        TR["P2PTransport interface"]
-        PROTO["PulseEnvelope protocol + Zod validation"]
+    subgraph NET["Network abstraction"]
+        TR["P2PTransport interface (NearbyTransport)"]
+        PROTO["PulseEnvelope v1 + Zod schemas"]
     end
 
-    subgraph NATIVE["Native adapter ✅ (modules/native-pulse-apis)"]
+    subgraph NATIVE["Native Android module (modules/native-pulse-apis)"]
         MOD["NativePulseApisModule.kt"]
-        NCM["NearbyConnectionManager.kt"]
+        NCM["NearbyConnectionManager.kt (P2P_CLUSTER)"]
         NPM["NearbyPayloadManager.kt"]
+        KIM["KeystoreIdentityManager.kt"]
+        NFS["NativeFileStorage.kt"]
+        FGS["PulseTransferForegroundService.kt (dataSync)"]
     end
 
-    GMS["Google Nearby Connections (Play services)"]
+    GMS_SDK["Google Nearby Connections (play-services-nearby:19.3.0)"]
+
+    subgraph OTA["Optional OTA Delivery Plane (Internet-only, non-blocking)"]
+        UPD["expo-updates (~58.0.25, RSA-SHA256 SFV)"]
+        VPS["Node 24 Docker ota-server (Cloudflare Origin CA + Nginx 443)"]
+        GHR["GitHub Releases (immutable .hbc bundles & assets)"]
+    end
 
     UI --> STATE
     UI --> APP
@@ -77,81 +87,107 @@ flowchart TB
     NET --> NATIVE
     PM --> MOD
     MOD --> NCM --> NPM
-    NCM --> GMS
+    MOD --> KIM
+    MOD --> NFS
+    MOD --> FGS
+    NCM --> GMS_SDK
+    UPD -.->|"GET /api/manifest"| VPS
+    UPD -.->|"GET hashed assets"| GHR
 ```
 
 ### Responsibilities by layer
 
 | Layer | Owns | Must NOT |
 | --- | --- | --- |
-| Presentation | Rendering, gestures, navigation | Call native networking directly, or hold durable data |
-| Zustand stores | Ephemeral UI state (discovered peers, pending requests, progress) | Become a second database |
-| Services | Business rules, handshake, sync, retries | Know about Nearby-specific types |
-| Persistence | Durable data, transactions, dedup constraints | Hold binary file contents in SQLite |
-| Network abstraction | Envelope encode/decode, validation, routing events to services | Assume TCP, BLE, or any specific medium |
-| Native adapter | Nearby SDK lifecycle, radios, binary payloads | Contain messaging or business logic |
+| Presentation | Rendering, Skia shaders, Reanimated gestures, Expo Router navigation | Call native Nearby APIs directly, or become a durable store |
+| Zustand stores | Ephemeral UI state (discovered strangers, active sessions, typing TTLs, transfer speed, unread counts) | Act as the source of truth over SQLite |
+| Application services | Handshake, pairing/unpairing, causal ordering, gossip sync, chunk checkpoints, retry backoff | Depend on Google Nearby SDK types |
+| Persistence | Transactional SQLite schema (v2), idempotent deduplication, local media paths, Keystore keys | Store binary file payloads inside SQLite blobs |
+| Network abstraction | `PulseEnvelope` v1 JSON encode/decode, Zod payload validation, session routing | Assume BLE, Wi-Fi Direct, or any single radio medium |
+| Native adapter | Nearby `P2P_CLUSTER` lifecycle, file/byte payloads, chunk I/O, SHA-256, ECDSA sign/verify, `dataSync` FGS | Contain messaging or group business logic |
+| Optional OTA plane | Signed JS/asset update delivery matched to `@expo/fingerprint` runtime versions | Collect user data, route chats, or block offline startup |
 
 ---
 
-## 3. Identity model
+## 3. Identity & trust model
 
-| Identifier | Lifetime | Source | Used for |
+| Identifier / artifact | Lifetime | Source | Used for |
 | --- | --- | --- | --- |
-| `endpointId` | **Per Nearby session** (changes every discovery) | Nearby SDK | Talking to a peer right now |
-| `user.id` (UUID) | **Permanent** per install | Generated locally at onboarding (Stage 1) | Conversations, message ownership |
-| Public key | Permanent per install | Keypair generated locally, private key in Keystore | TOFU peer verification |
+| `endpointId` | **Per Nearby session** (changes across discoveries) | Nearby SDK | Addressing an active transport socket right now |
+| `user.id` (UUID) | **Permanent** per install | Generated locally at onboarding (Stage 1) | 1-to-1 conversations, group membership, message attribution |
+| ECDSA P-256 keypair | Permanent per install | Android Keystore (`KeystoreIdentityManager.kt`) | TOFU peer identity verification and group origin signatures (`signData` / `verifySignature`) |
+| `trust_source` | Per group member | `SELF`, `DIRECT_TOFU`, `GROUP_INTRODUCED` | Isolating group-only contacts from 1-to-1 paired `users` rows |
 
-> Endpoint IDs must **never** be stored as user identity. After a connection, peers exchange `HELLO` with their UUID and public key, and the app maps `endpointId → userId` for that session (Stage 2).
+> Endpoint IDs are **never** persisted as user identity. On every connection, peers exchange `HELLO` / `HELLO_ACK` carrying their UUID, profile metadata, public key, `supportedFeatures`, and `isFreshPair`, mapping `endpointId -> userId` strictly for that session.
 
 ---
 
 ## 4. Key flows
 
-### 4.1 Discovery and connection (Stage 0 ✅ native; Stage 2 full handshake)
+### 4.1 Discovery, handshake & symmetric unpair (Stages 0, 2, 7)
 
 ```mermaid
 sequenceDiagram
-    participant A as Device A (initiator)
-    participant B as Device B (receiver)
-    B->>B: startAdvertising(name)
-    A->>A: startDiscovery()
+    participant A as "Device A (initiator)"
+    participant B as "Device B (receiver)"
+    B->>B: startAdvertising(name, P2P_CLUSTER)
+    A->>A: startDiscovery(P2P_CLUSTER)
     A-->>A: onEndpointFound(B)
     A->>B: requestConnection(B)
     Note over A,B: onConnectionInitiated fires on BOTH devices
-    A->>A: isIncomingConnection=false → auto acceptConnection
-    B->>B: isIncomingConnection=true → show Accept / Decline
-    B->>B: user taps Accept → acceptConnection
+    A->>A: isIncomingConnection=false -> auto acceptConnection
+    B->>B: isIncomingConnection=true -> show Accept / Decline (or auto-accept known peer)
     A-->>A: onConnectionResult CONNECTED
     B-->>B: onConnectionResult CONNECTED
-    A->>B: HELLO (uuid, publicKey, version) (planned)
-    B->>A: HELLO_ACK (planned)
-    A->>B: SYNC_REQUEST (planned)
+    A->>B: HELLO (uuid, publicKey, isFreshPair, supportedFeatures)
+    B->>A: HELLO_ACK
+    Note over A,B: On Forget: PEER_UNPAIRED (DIRECT_ONLY or ALL) wipes symmetrically
 ```
 
-### 4.2 Sending a message (Stage 3, planned)
+- **Scoped unpair (`PEER_UNPAIRED`):** `DIRECT_ONLY` deletes 1-to-1 state and downgrades shared-group trust to `GROUP_INTRODUCED` while keeping the transport link alive for groups; `ALL` flushes `GROUP_MEMBER_LEAVE` tombstones first, wipes both sides, and disconnects.
+- **Offline forget recovery:** if Device A forgot Device B while B was offline, A's next `HELLO` sets `isFreshPair: true`; B detects the asymmetry, wipes its stale trusted record symmetrically, and forces a clean fresh Accept/Decline handshake.
+- **Group-to-direct pairing:** group peers connected over a shared group link can promote to a 1-to-1 pair via `PAIR_REQUEST` / `PAIR_ACCEPT` / `PAIR_DECLINE` / `PAIR_CANCEL` (with simultaneous glare auto-accept, 45s timeout, and 30s decline cooldown).
 
-1. UI calls `MessagingService.send()`.
-2. The message is inserted into SQLite as `PENDING` (one grey tick), and the UI updates from the DB.
-3. `SyncCoordinator` sends a `MESSAGE` envelope through `P2PTransport`.
-4. The receiver validates it, dedupes by `message.id`, and **commits**, then replies `MESSAGE_ACK`.
-5. The sender marks it `DELIVERED` (two grey ticks). Later a `READ_RECEIPT` marks it `READ` (two blue ticks).
-6. If the peer is offline, the message stays `PENDING` in the outbox and syncs on the next connection.
+### 4.2 Offline 1-to-1 messaging, sync & typing (Stages 3, 7)
 
-### 4.3 File transfer (Stage 4, planned)
+1. UI calls `MessagingService.send()`. The row is persisted into `messages` as `PENDING` (single tick) with a monotonic `sender_sequence`.
+2. `SyncCoordinator` transmits a `MESSAGE` envelope over `P2PTransport`.
+3. The receiver validates with Zod, deduplicates on `(sender_id, conversation_id, sender_sequence)`, commits to SQLite, and returns `MESSAGE_ACK` (`DELIVERED`), followed by `READ_RECEIPT` (`READ`) when opened.
+4. On reconnect, `SyncCoordinator` flushes pending text messages (skipping `message_type = 'file'`, owned by `FileTransferService`) and sends `SYNC_REQUEST` carrying `lastReceivedSequence` plus `sinceTimestamp` (`peer.createdAt - 5000`) to prevent pre-unpair history replay.
+5. Ephemeral `TYPING` envelopes use debounced heartbeats (`2.5 s` send interval, `2.2 s` idle stop) and `4.5 s` receiver-side TTL expiry in `useTypingStore`.
 
-`FILE_OFFER` → `FILE_ACCEPT` → native file/stream payloads in 256 KB chunks → per-chunk checkpoints in `file_chunks` → `FILE_RESUME` after a reconnect sends only the missing chunks → full SHA-256 verification → `FILE_COMPLETE`.
+### 4.3 Resumable chunked file & voice-note transfers (Stages 4, 5, 8)
+
+1. `FileTransferService` checks storage quota (`ceil(fileSize * 1.2) + 50 MB` via `StatFs`) and prepares/hashes the asset in `NativeFileStorage.kt`.
+2. Wire lifecycle: `FILE_OFFER` → receiver Accept/Decline (`FILE_ACCEPT` / `FILE_REJECT`) → 256 KB chunks tracked in `file_chunks` → `FILE_ACK` checkpoints → `FILE_RESUME` sending only missing chunk indices after drops → full SHA-256 verification → `FILE_COMPLETE`.
+3. Active transfers launch `PulseTransferForegroundService` (`android:foregroundServiceType="dataSync"`, `FOREGROUND_SERVICE_IMMEDIATE`, `VISIBILITY_PUBLIC`, ~1 Hz progress updates, runtime `POST_NOTIFICATIONS` on Android 13+) and prevent the 15-second background grace timer from stopping radios mid-transfer.
+4. Voice notes (`.m4a`, `audio/mp4` recorded via `expo-audio` with `enableBackgroundPlayback: false`) reuse the exact same file pipeline and render inline in `VoiceNoteBubble`.
+
+### 4.4 Decentralized offline group chat & gossip sync (Stage 6)
+
+1. **Multi-peer cluster (`P2P_CLUSTER`):** Nearby Connections runs in `P2P_CLUSTER` strategy so a device can hold concurrent links to multiple group members at once without designating a permanent server/host.
+2. **Causal ordering & signed history:** Every group message and membership event carries a Lamport timestamp, per-sender sequence number, and origin ECDSA P-256 signature (`(lamportTs, senderSeq, originSenderId)` + `origin_signature`). Ordering is deterministic even when offline devices have skewed wall clocks.
+3. **CRDT membership & gossip delta sync:** Membership transitions (`GROUP_CREATE`, `GROUP_MEMBER_ADD`, `GROUP_INVITE_ACCEPT`, `GROUP_INVITE_DECLINE`, `GROUP_MEMBER_LEAVE`, `GROUP_MEMBER_REMOVE`, `GROUP_META_UPDATE`) are stored as signed rows in `group_events` with tombstone retention in `group_members` (no FK to `users(id)`). When any subset of members reconnects, `GroupSyncCoordinator` exchanges `GROUP_STATE_SYNC`, `GROUP_SYNC_REQUEST` (sender-sequence vectors), and `GROUP_SYNC_RESPONSE` to relay missing signed events and messages to peers that were never directly connected to the original sender.
+4. **Per-member receipts & peer-assisted media:** `group_message_receipts` tracks per-recipient `PENDING` / `DELIVERED` / `READ` state (`GroupMessageInfoSheet`). `GroupFileTransferService` prepares a single local copy in `group_file_assets`, fans out uploads tracked in `group_file_deliveries`, and lets members pull missing files from any connected peer that already holds the verified SHA-256 asset (`GROUP_FILE_REQUEST`).
+
+### 4.5 Optional self-hosted OTA & Play Store release pipeline (Stage 8)
+
+1. **Immutable assets + mutable signed pointer:** `.github/workflows/release.yml` resolves the Android `@expo/fingerprint` runtime version, exports Hermes `.hbc` + assets, uploads flattened content-hashed files to **GitHub Releases**, and runs `scripts/publish-ota.mjs` to sign the manifest and `noUpdateAvailable` directive with RSA-SHA256 SFV (`sig="...", keyid="main", alg="rsa-v1_5-sha256"`) and `POST` them to `https://ota-pulse.zarasana.com/api/publish`.
+2. **Zero-dependency manifest server:** `ota-server/server.mjs` (Node 24 Docker container behind Cloudflare Origin CA and 443-only Nginx) serves Expo Updates Protocol v1 `multipart/mixed` responses with `expo-signature` attached to each part header (as required by `expo-updates` `FileDownloader.kt` / `SignatureHeaderInfo.kt`).
+3. **Forward-only rollback & Play builds:** Rollbacks fetch the previous tag's `ota-asset-manifest.json` and re-sign it with a **brand-new UUID and `createdAt`**. Play Store `.aab` builds run CNG prebuild with `plugins/withReleaseSigning.js` + `plugins/withOtaCodeSigning.js` and upload via `r0adkll/upload-google-play@v1`.
 
 ---
 
-## 5. Threading model
+## 5. Threading & execution model
 
 | Work | Where it runs |
 | --- | --- |
-| Radar animation | Reanimated UI thread (worklets) |
-| Nearby callbacks | Play services callback threads, forwarded via `sendEvent` |
-| Event handling and orchestration | JS thread (kept light) |
-| SQLite | Native SQLite thread (via `expo-sqlite`) |
-| File hashing and chunk I/O | Native background threads (Stage 4) |
+| 3D orb shaders, Radar dot grid, single-canvas Skia splash | GPU fragment/path pipeline (`@shopify/react-native-skia`) driven by Reanimated UI-thread worklets |
+| Sheet drags, tab-bar swipe interpolation, typing dots | Reanimated UI thread + native `ViewPager2` (zero JS-thread frame work) |
+| Nearby callbacks & `dataSync` foreground service | Android Play Services / OS service threads, bridged via Expo module events |
+| Envelope validation, gossip sync, outbox orchestration | JS thread (kept lightweight; SQLite writes serialized via `DatabaseManager`) |
+| SQLite persistence | Native SQLite WAL thread (`expo-sqlite`) |
+| File chunk I/O, SHA-256 hashing, ECDSA P-256 sign/verify | Native Kotlin background threads + Android Keystore |
 
 ---
 
@@ -159,11 +195,12 @@ sequenceDiagram
 
 | Peer state | Where it appears |
 | --- | --- |
-| Discovered, never connected | **Radar** bubbles (tap to request) |
-| Incoming request pending | **Alerts** panel (top-right bell) with Accept / Decline |
-| Connected or previously connected | **Chats / Connected devices**, removed from Radar |
-| Previously connected and currently in range | Chats / Connected devices, with an **in-range indicator** |
-| Forgotten | Removed from Connected devices. Shows on Radar again if discovered. |
+| Discovered stranger (not paired) | **Radar** bubbles orbiting the Skia orb (tap to send connection request) |
+| Incoming Nearby request, in-group `PAIR_REQUEST`, or group invite | **Requests** tab (`src/app/(tabs)/alerts.tsx`) with unified badge counter |
+| Connected or in-range trusted peer | **Chats** tab + **Active nearby** draggable sheet on Radar (`ConnectedDevicesSheet`) |
+| Connected group-only peer (not 1-to-1 paired) | Shared **Group** chat + **Active nearby** sheet with one-tap **Pair 1-to-1** action |
+| Forgotten (`DIRECT_ONLY`) | Removed from 1-to-1 Chats; remains active in shared groups as `GROUP_INTRODUCED` |
+| Forgotten (`ALL`) | Removed from Chats and shared groups; returns to Radar if discovered again |
 
 See [UI/UX: peer lifecycle](../uiux-design-decisions/03-peer-lifecycle-ux.mdx).
 
@@ -173,19 +210,22 @@ See [UI/UX: peer lifecycle](../uiux-design-decisions/03-peer-lifecycle-ux.mdx).
 
 | Concern | Choice | Status |
 | --- | --- | --- |
-| App framework | Expo SDK 58, React Native 0.88, TypeScript | ✅ |
-| Navigation | Expo Router (file-based) | ✅ |
-| Native bridge | Local Expo module (`modules/native-pulse-apis`) | ✅ |
-| P2P transport | Google Nearby Connections (`play-services-nearby:19.3.0`) | ✅ |
-| Database | `expo-sqlite` | Stage 1 |
-| Secure keys | `expo-secure-store` (Android Keystore) | Stage 1 |
-| Validation | Zod | Stage 1 / 3 |
-| State | Zustand | Installed, used from Stage 2 |
-| Lists | `@shopify/flash-list` | Installed, used from Stage 3 |
-| Animation | Reanimated 4 + Gesture Handler | Stage 2 |
+| App framework | Expo SDK 58 (`~58.0.26`), React Native `0.88.1`, React `19.3`, TypeScript `6` | ✅ Shipped |
+| Navigation | Expo Router (`~58.0.32`) with swipeable `TopTabs` (`react-native-pager-view`) | ✅ Shipped |
+| Native bridge | Local Expo module (`modules/native-pulse-apis`) | ✅ Shipped |
+| P2P transport | Google Nearby Connections (`play-services-nearby:19.3.0`, `P2P_CLUSTER`) | ✅ Shipped |
+| Database | `expo-sqlite` (`~58.0.19`, WAL mode, v2 schema + `app_settings`) | ✅ Shipped |
+| Cryptography & keys | Android Keystore ECDSA P-256 (`KeystoreIdentityManager.kt`) + SHA-256 | ✅ Shipped |
+| Validation & state | Zod `4` + Zustand `5` | ✅ Shipped |
+| Lists & media | `@shopify/flash-list` `2.3`, `expo-audio` (`enableBackgroundPlayback: false`), `expo-image`, `expo-sharing` | ✅ Shipped |
+| GPU shaders & motion | `@shopify/react-native-skia` `2.14`, Reanimated `4.7`, Gesture Handler `3.3`, `expo-haptics` | ✅ Shipped |
+| OTA & release CI/CD | `expo-updates` (`~58.0.25`, `@expo/fingerprint`), Node 24 Docker + Nginx + GitHub Releases + GitHub Actions | ✅ Shipped |
 
 ---
 
-## 8. Out of scope for MVP (future)
+## 8. Next & future scope
 
-Group chat, voice and video, cloud backup, multi-hop mesh routing, non-GMS transport, iOS. See [roadmap/future-scope.mdx](../roadmap/future-scope.mdx).
+Remaining pre-public-launch and post-MVP milestones are tracked in [roadmap/todo.mdx](../roadmap/todo.mdx) and [roadmap/future-scope.mdx](../roadmap/future-scope.mdx):
+
+- **Pre-public launch:** IP-safe orb/theme renaming, 14-day Google Play closed testing (12+ testers), and automated Play Store uploads.
+- **Star features & next transport:** Room-based direct join & decoupled group/1-to-1 lifecycle, Pulse Web Drop (local Wi-Fi browser drop), Live Walkie-Talkie PTT, end-to-end encryption + multi-hop mesh routing, and iOS (Multipeer Connectivity).

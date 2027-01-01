@@ -1,21 +1,31 @@
 ---
 title: Future Scope
-description: Features and architectural extensions intentionally left out of the MVP, and what each would require.
+description: Features and architectural extensions intentionally deferred beyond the current release, and what each requires.
 ---
 
 # Future Scope
 
-These items are **deliberately out of MVP scope** (PRD 1.4 non-goals and section 19). The transport-agnostic architecture is designed so each can be added without rewriting messaging or storage.
+These items are **deliberately deferred beyond the current release** (originally scoped out in PRD 1.4 non-goals and section 19). Pulse's transport-agnostic architecture (`P2PTransport` + Zod `PulseEnvelope` + SQLite WAL) is designed so each can be added without rewriting core messaging or storage.
+
+> **Graduated out of Future Scope (Now Shipped):**
+> - **Offline Group Chat** — shipped in Stage 6 over `Strategy.P2P_CLUSTER` with causal ordering, ECDSA origin signatures, gossip delta sync, and peer-assisted group files ([walkthrough](../implementation-walkthrough/07-stage-6-offline-group-chat.mdx)).
+> - **Voice Notes & Media Previews** — shipped in Stages 4–5 with `expo-audio`, inline waveform playback, image thumbnails, and fullscreen lightbox ([walkthrough](../implementation-walkthrough/06-stage-5-reliability-ux-polish.mdx)).
+> - **Foreground Transfer Service** — shipped in Stage 5 and hardened for Android 12–16 in Stage 8 (`PulseTransferForegroundService`, `dataSync`, `FOREGROUND_SERVICE_IMMEDIATE`).
+
+---
+
+## Still Deferred / Long-Term Extensions
 
 | Feature | Why deferred | What it would need |
 | --- | --- | --- |
-| **iOS app** | Different radio stack; Nearby on iOS is limited | iOS transport (Multipeer Connectivity or Nearby for iOS) implementing `P2PTransport`, plus a Swift side of `native-pulse-apis` and cross-platform interop testing |
-| **Multi-hop mesh routing** | Very high complexity (PRD 19) | `RoutedMessage` envelope (`hopCount`, `maxHops`, `expiresAt`), relay selection, loop prevention, store-and-forward buffers, end-to-end encryption through relays |
-| **End-to-end encryption** (beyond transport encryption) | Needs an audited protocol | A reviewed library/protocol (for example, a Signal-style double ratchet) using the Stage 1 identity keys. No home-made crypto. |
-| **QR / short-code peer verification** | TOFU is enough for MVP | Compare key fingerprints via QR or `authenticationDigits` (PRD 14.2) |
-| **Group chat** | 1-to-1 first | Group membership model, fan-out sends, per-member ACK state |
-| **Non-GMS transport** | Nearby needs Google Play services | Wi-Fi Aware or raw Wi-Fi Direct + BLE transport behind the same interface |
-| **Background discoverability** | Android background limits | Foreground service UX, battery budgets, OEM-specific allow-listing guidance |
-| **Voice notes / media previews** | Scope | Built on Stage 4 file transfer |
-| **Read-receipt privacy toggle** | Scope (PRD 9.8) | Setting in Profile + protocol flag |
-| **Peer-to-peer "posts" / mood status** (from the design inspiration) | Not core to messaging | Lightweight broadcast payload in the `HELLO` / advertisement |
+| **iOS app** | Different radio stack; Nearby on iOS is limited | iOS transport (`MultipeerConnectivity` or BLE + local Wi-Fi/Wi-Fi Aware) implementing `P2PTransport`, plus a Swift side of `native-pulse-apis` and cross-platform interop testing |
+| **Multi-hop mesh routing** | High complexity & requires app-layer E2EE first (PRD 19) | `RELAY_ENVELOPE` (`hopCount`, `maxHops`, `ttlSeconds`), `seenCache` loop suppression, bounded store-and-forward queue, and app-layer E2EE so relays cannot inspect traffic |
+| **App-layer end-to-end encryption** (beyond transport encryption) | Needs an audited protocol; prerequisite for multi-hop relays | Audited primitives (Noise `XX` / X25519 + AES-GCM or Signal-style double ratchet) bound to existing Android Keystore EC P-256 identity keys — never custom crypto |
+| **Room-based direct join requests & decoupled lifecycle** | Next up under Stage 6 Star Features (see [todo.mdx](./todo.mdx)) | Nearby room beacons, direct room join requests without 1-to-1 pairing, in-group 1-to-1 connection requests, and independent group vs 1-to-1 peer lifecycles |
+| **Pulse Web Drop (Android to any browser)** | Planned under Stage 6 Star Features (see [star-features-plan.mdx](./star-features-plan.mdx)) | Embedded Kotlin local HTTP server (`NanoHTTPD` / `Ktor`) over local Wi-Fi or personal hotspot with QR + 4-digit PIN for zero-install laptop/iPhone transfers |
+| **Live Walkie-Talkie / Push-to-Talk (PTT)** | Planned under Stage 6 Star Features (see [star-features-plan.mdx](./star-features-plan.mdx)) | Nearby `Payload.Type.STREAM` + Kotlin `AudioRecord`/`AudioTrack` (16 kHz low-latency PCM/Opus), `PTT_START`/`PTT_STOP`/`PTT_BUSY` floor control, and `microphone` FGS while active |
+| **QR / short-code peer verification** | TOFU + auth digits cover v1 | Compare SHA-256 key fingerprints via scannable QR or safety numbers in `src/app/peer/[id].tsx` |
+| **Non-GMS / F-Droid transport** | Nearby depends on Google Play services | Pure AOSP Wi-Fi Aware or Wi-Fi Direct + BLE Kotlin transport behind `P2PTransport` |
+| **Always-on background discoverability** | Strict Android background radio & battery limits | Persistent foreground discovery UX, strict battery budgets, and OEM allow-listing guidance |
+| **Read-receipt privacy toggle** | Post-v1 preference (PRD 9.8) | Setting in Profile + protocol flag suppressing outbound `READ_RECEIPT` envelopes |
+| **Radar status / mood pings** | Nice-to-have social polish | Optional short broadcast tag field inside the `endpointCodec.ts` advertisement payload |

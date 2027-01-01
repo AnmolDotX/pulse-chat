@@ -1,0 +1,176 @@
+---
+title: "Stage 6: Offline Group Chat, Signed Gossip Sync & Scoped Peer Lifecycle"
+description: How we built serverless up-to-16-member offline group chat over Nearby P2P_CLUSTER with Android Keystore ECDSA origin signatures, hybrid Lamport/vector-clock gossip sync, peer-assisted file pulls, and decoupled 1-to-1 vs group trust lifecycles.
+---
+
+# Stage 6: Offline Group Chat, Signed Gossip Sync & Scoped Peer Lifecycle
+
+## Goal
+
+Stages 3–5 established reliable 1-to-1 offline messaging, resumable 256 KB SHA-256 file and voice-note transfers, and Android 14+ foreground-service hardening. Stage 6 extends Pulse to **serverless multi-device offline group chat** (up to 16 members per group) where disjoint subsets of phones can chat on a trail, airplane, or campus and automatically converge whenever any two members pass within Bluetooth / Wi-Fi Direct range:
+
+1. **Phase 6A — SQLite v2 schema, CRDT membership & hybrid causal clock:** eight new SQLite tables (`DATABASE_VERSION = 2`), anti-resurrection join-semilattice member rows, deterministic leaderless admin fallback, and `(lamportTs, senderSeq, originSenderId)` causal ordering.
+2. **Phase 6B — Hardware-backed ECDSA origin signatures & group protocol:** `SHA256withECDSA` signing and verification in `KeystoreIdentityManager.kt` so relayed messages and membership events are cryptographically attributable to their author even across multi-peer store-and-forward sync.
+3. **Phase 6C — Opportunistic `P2P_CLUSTER` mesh, vector-clock gossip & watermarks:** background auto-linking between shared-group members (`MAX_CONCURRENT_AUTO_LINKS = 4`), pairwise vector-clock + sequence-gap delta sync across *all* senders (enabling `A → B → C` offline relay), and compact watermark read receipts.
+4. **Phase 6D — Peer-assisted group media & voice notes:** single-copy metadata gossip (`AVAILABLE_REMOTE`) paired with on-demand, resumable 256 KB chunk pulls from either the original sender or any connected member who already downloaded the verified file.
+5. **Phase 6E — Decoupled group vs 1-to-1 peer lifecycle & group UX:** `GROUP_INTRODUCED` vs `DIRECT_TOFU` trust isolation, scoped 1-to-1 forget (`DIRECT_ONLY` vs `ALL`) without dropping active group links, mutual 1-to-1 pairing over a shared group link (`PAIR_OVER_GROUP_V1`), `GroupMessageInfoSheet`, and global `InAppNotificationBanner`.
+
+For the exact schemas, canonical signing strings, protocol tables, and state diagrams, see [stage-6-group-chat](../system-design/lld/stage-6-group-chat.mdx).
+
+---
+
+## Phase 6A — SQLite v2 schema, CRDT membership & hybrid causal ordering
+
+### 1. Migration v2 (`src/core/database/migrations.ts`)
+
+We bumped `DATABASE_VERSION` to `2` (`PRAGMA user_version = 2`) and added `MIGRATION_V2_SQL` inside `migrateDatabaseIfNeeded(db)` with eight group-specific tables:
+
+- `groups` — persistent group metadata, `invite_policy` (`ADMIN_ONLY` or `OPEN`), `local_status` (`INVITED`, `ACTIVE`, `LEFT`, `REMOVED`, `DECLINED`), `membership_epoch`, `meta_lamport_ts`, `lamport_clock`, and `is_muted`.
+- `group_members` — full member roster + tombstones (`role`, `state`, `state_epoch`, `state_lamport_ts`, `trust_source`, `public_key`, `key_mismatch_warning`, `invite_delivered`). Intentionally defines **no foreign key** to `users(id)` so `UserRepository.deletePeer()` during a 1-to-1 forget never crashes or deletes group history.
+- `group_events` — immutable log of signed lifecycle events (`GROUP_CREATE`, `GROUP_MEMBER_ADD`, `GROUP_INVITE_ACCEPT`, `GROUP_INVITE_DECLINE`, `GROUP_MEMBER_LEAVE`, `GROUP_MEMBER_REMOVE`, `GROUP_META_UPDATE`) used as gossip proofs.
+- `group_messages` — message rows keyed by UUID `id` and `UNIQUE(group_id, sender_id, sender_seq)`, tracking `lamport_ts`, `origin_signature`, `received_via_relay`, and `local_read_at`.
+- `group_message_receipts` — per-recipient monotonic `PENDING` / `DELIVERED` / `READ` state for outgoing messages.
+- `group_file_assets`, `group_file_deliveries`, and `group_file_chunks` — single-copy file metadata (`AVAILABLE_REMOTE` through `COMPLETED`), per-recipient upload cursors, and incoming 256 KB chunk checkpoints.
+
+### 2. Join-semilattice CRDT roster & leaderless admin fallback
+
+In an offline mesh, two members can concurrently accept an invite, leave, or be removed while disconnected from the rest of the group. Instead of hard-deleting departed rows (which would allow an older gossip snapshot to resurrect a removed member), `src/core/database/repositories/GroupRepository.ts` treats `group_members` as a **join-semilattice CRDT**:
+
+- `shouldRemoteMemberWin(local, remote)` compares `(stateEpoch, stateLamportTs, STATE_PRECEDENCE[state], lastEventId)` where `STATE_PRECEDENCE` ranks `INVITED (1)`, `ACTIVE (2)`, `DECLINED (3)`, `LEFT (4)`, and `REMOVED (5)`. Every merge is commutative, associative, and idempotent.
+- Group metadata edits (`name`, `avatarValue`, `invitePolicy`) resolve via Last-Writer-Wins in `GroupRepository.updateGroupMetadataLww`, ordered by `(metaLamportTs, metaUpdatedBy)`.
+- **Deterministic leaderless fallback (`getEffectiveRole` in `src/core/sync/GroupMessagingService.ts`):** If the `CREATOR` leaves and no `ADMIN` remains `ACTIVE`, every device independently promotes the lexicographically smallest `ACTIVE` `userId` to effective `ADMIN` with zero extra consensus packets.
+
+### 3. Hybrid causal ordering vs wall-clock timestamps
+
+Offline Android phones on a multi-day trek or flight cannot rely on NTP-synchronized wall clocks. If Phone A's clock is 4 minutes ahead of Phone B's clock, sorting group messages by `Date.now()` (`createdAt`) places B's reply *above* the message from A that B was answering.
+
+To preserve causality while keeping O(M) sync watermarks:
+
+- Every group message carries `(lamportTs, senderSeq, originSenderId)` (`sender_id`, `sender_seq`, `lamport_ts` in `group_messages`).
+- On local send, `GroupRepository.allocateLocalMessageMeta(groupId, selfId)` atomically increments both the group-wide logical clock (`lamportTs = groups.lamport_clock + 1`) and the author's per-group sequence counter (`senderSeq = MAX(sender_seq) + 1`).
+- Whenever a remote message or event is committed, `insertGroupMessageIdempotent` advances `groups.lamport_clock = MAX(lamport_clock, message.lamportTs)` so any subsequent local reply receives a strictly higher `lamportTs` regardless of wall-clock skew.
+- `(originSenderId, senderSeq)` gives each member an independent, gap-free `1..N` sequence space for vector-clock delta sync and read watermarks, while concurrent offline branches with equal `lamportTs` sort deterministically across all devices via `idx_group_messages_order` (`ORDER BY lamport_ts ASC, created_at ASC, id ASC`).
+
+---
+
+## Phase 6B — Android Keystore ECDSA origin signatures & signed protocol
+
+### 1. Why offline group gossip needs origin signatures
+
+In 1-to-1 chat, envelopes travel directly over an authenticated session whose endpoint public key was verified against the TOFU-pinned `users.public_key` during `HELLO` / `HELLO_ACK`. In offline group chat, Phone B relays messages authored by Phone A to Phone C (`GROUP_SYNC_RESPONSE` where `envelope.senderId === B` and `msg.originSenderId === A`). Transport-level session auth proves only that B sent the sync batch — not that A actually wrote the message or authorized a `GROUP_MEMBER_REMOVE`.
+
+### 2. Hardware-backed ECDSA in `KeystoreIdentityManager.kt`
+
+Stage 1 already generated a hardware-backed `secp256r1` (EC P-256) identity keypair under alias `pulse_identity_key_v1` in `AndroidKeyStore` with `KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY` and `DIGEST_SHA256`. In Stage 6 we exposed signing and verification without ever letting private key material leave the Keystore:
+
+- Added `signData(data: String): String` (`Signature.getInstance("SHA256withECDSA")`, `Base64.NO_WRAP`) and `verifySignature(publicKeyBase64: String, data: String, signatureBase64: String): Boolean` (`X509EncodedKeySpec`) in `modules/native-pulse-apis/android/src/main/java/expo/modules/nativepulseapis/KeystoreIdentityManager.kt`.
+- Exposed both as `AsyncFunction("signData")` and `AsyncFunction("verifySignature")` in `NativePulseApisModule.kt` and `modules/native-pulse-apis/src/NativePulseApisModule.ts`.
+
+### 3. Canonical v1 signing strings (`src/core/networking/protocol/groups.ts`)
+
+To avoid JSON key-ordering fragility across JS runtimes, `groups.ts` hashes variable-length bodies with `expo-crypto` (`SHA256`) and builds pipe-delimited canonical strings before calling `NativePulseApisModule.signData(...)`:
+
+- **Group messages (`buildCanonicalGroupMessageSignString`):** binds `"v1|GMSG"`, `groupId`, `messageId`, `originSenderId`, `senderSeq`, `lamportTs`, `createdAt`, `messageType`, `sha256Hex(content)`, and `fileChecksumSha256` (so a relay cannot swap an attachment's SHA-256 digest either).
+- **Group lifecycle events (`buildCanonicalGroupEventSignString`):** binds `"v1|GEVT"`, `groupId`, `eventId`, `eventType`, `actorId`, `targetUserId`, `memberEpoch`, `lamportTs`, and `sha256Hex(dataJson)`.
+- Added 14 `GroupEventType` variants to `PulseEventType` in `src/core/networking/protocol/envelope.ts`, keeping every control frame within `MAX_CONTROL_PAYLOAD_BYTES = 32_768`.
+
+---
+
+## Phase 6C — `P2P_CLUSTER` opportunistic mesh, vector-clock gossip & watermarks
+
+### 1. `Strategy.P2P_CLUSTER` topology for groups vs 1-to-1
+
+`NearbyConnectionManager.kt` uses Google Nearby Connections `Strategy.P2P_CLUSTER`, an M-to-N topology that permits simultaneous advertising and discovery plus multiple concurrent peer links (unlike `P2P_POINT_TO_POINT` or star-only `P2P_STAR`).
+
+While 1-to-1 pairing remains strictly user-initiated, `src/core/networking/NetworkingCoordinator.ts` layers an **opportunistic background group mesh** over `P2P_CLUSTER`:
+
+- **Discovery match by 8-char `idHint`:** When `handleEndpointFound` decodes a nearby advertisement that does not match a 1-to-1 `trustedPeers` row, it queries `GroupRepository.findKnownGroupMemberByHint(decoded.idHint)` (`LOWER(SUBSTR(gm.user_id, 1, 8))` across active members of active local groups). If matched, it marks the member in range and calls `enqueueGroupAutoConnect(endpointId, groupMember.userId)`.
+- **Glare-free initiator tie-breaker & radio cap:** `enqueueGroupAutoConnect` initiates a connection **only** when `selfId < peerUserId` lexicographically, preventing simultaneous-connect `8009` (`STATUS_OUT_OF_ORDER`) collisions. Requests drain through `drainAutoConnectQueue()` staggered by `AUTO_CONNECT_STAGGER_MS = 400` ms and capped at `MAX_CONCURRENT_AUTO_LINKS = 4` active + outgoing links so a 12-phone room never overwhelms Bluetooth / Wi-Fi Direct radios.
+- **Silent group auto-accept + key pin check:** On the passive side (`selfId > peerUserId`), `handleConnectionInitiated` matches `findKnownGroupMemberByHint` and auto-accepts the Nearby link without popping a 4-digit Alerts dialog. During `HELLO` / `HELLO_ACK`, `NetworkingCoordinator` verifies the presented `publicKey` against every shared group's stored `group_members.public_key` (raising `setMemberKeyMismatchWarning` if mismatched) and advertises `"GROUP_CHAT_V1"` in `SUPPORTED_FEATURES`.
+
+### 2. Group creation, offline invite queue & pairwise gossip relay
+
+- **Creation & invites (`GroupMessagingService.createGroup`):** Currently, creators seed a group (up to `MAX_GROUP_MEMBERS = 16`) by selecting from their 1-to-1 `trustedPeers` in `src/app/group/create.tsx`. Connected invitees (`peerSupportsFeature(id, "GROUP_CHAT_V1")`) receive `GROUP_INVITE` immediately (`invite_delivered = 1`), carrying the `group` snapshot, full `members` roster (with public keys), and signed `GROUP_CREATE` / `GROUP_MEMBER_ADD` event. Offline invitees stay queued (`invite_delivered = 0`) and receive their invite automatically when `GroupSyncCoordinator.onPeerConnected` runs. (Direct Radar room-join without an invite is tracked separately as a future Stage 6 enhancement.)
+- **Accept / Decline (`src/app/(tabs)/alerts.tsx`):** Invites appear under `GROUP INVITES` in Requests and trigger `InAppNotificationBanner`. Accepting signs `GROUP_INVITE_ACCEPT` (`stateEpoch + 1`), flips the member and group to `ACTIVE`, and prompts the inviter to push `GROUP_STATE_SYNC` + `GROUP_SYNC_REQUEST`.
+- **Transitive `A → B → C` delta sync (`src/core/sync/GroupSyncCoordinator.ts`):**
+  1. On `onPeerSessionReady` (and debounced by `GOSSIP_DEBOUNCE_MS = 750` ms via `scheduleGossipCatchup` after any newly inserted message, guarded by a `SYNC_COOLDOWN_MS = 2_000` ms per-`(peerId, groupId)` cooldown), `sendSyncRequest` computes `GroupRepository.computeVectorClock(groupId)` — returning `vectorClock: Record<senderId, exactContiguousSeq>` plus up to `MAX_MISSING_SEQS_PER_MEMBER = 32` `missingSeqs` gaps per member — alongside `membershipEpoch`, `metaLamportTs`, and `localReadWatermarks`.
+  2. The responder checks `membershipEpoch` and `metaLamportTs` first; if out of sync, it sends `GROUP_STATE_SYNC` (metadata, CRDT roster, and up to 32 signed `group_events`) so new member public keys arrive *before* their messages.
+  3. Next, `GroupRepository.getMissingMessagesForPeer` selects missing messages across **every `sender_id`** in `group_messages` (not only the responder's own messages) and packs them with `packGroupSyncMessageBatches` (`GROUP_SYNC_BATCH_MAX_BYTES = 28_672` bytes inside Nearby's 32 KB ceiling).
+  4. When Phone C receives Phone A's message from Phone B via `GROUP_SYNC_RESPONSE`, C verifies A's Keystore ECDSA `originSignature` against A's public key in `group_members` and stores `received_via_relay = 1` (`envelope.senderId !== item.originSenderId`), then schedules its own 750 ms gossip catch-up to propagate further to other connected peers.
+
+### 3. Per-member delivery & watermark read receipts
+
+- **Delivery (`PENDING → DELIVERED`):** `GroupSyncCoordinator` sends batched `GROUP_MESSAGE_ACK` envelopes (up to 64 `messageIds`) after SQLite commit — even on duplicate deliveries so dropped ACKs self-heal — and also treats `GROUP_SYNC_REQUEST.vectorClock[selfId]` as an implicit contiguous delivery ACK (`markReceiptsDeliveredUpToSeq`).
+- **Read (`PENDING | DELIVERED → READ`):** Opening or viewing `GroupThreadScreen` calls `GroupMessagingService.markGroupRead(groupId)`, which computes contiguous per-sender watermarks (`Record<senderId, maxContiguousReadSeq>`) and broadcasts a single compact `GROUP_READ_RECEIPT` (also piggybacked on `GROUP_SYNC_REQUEST.localReadWatermarks`), avoiding O(N × M) per-message receipt traffic.
+
+---
+
+## Phase 6D — Peer-assisted group media, files & voice notes
+
+Eagerly pushing a 20 MB photo or voice note to 15 group peers simultaneously over Bluetooth / Wi-Fi Direct would stall the cluster. `src/core/sync/GroupFileTransferService.ts` splits group media into **signed metadata gossip** and **pull-based peer-assisted chunk streaming**:
+
+1. **Single-copy outgoing preparation (`sendGroupFile`):** Streams the source URI once through `NativePulseApisModule.prepareOutgoingFile` (`DEFAULT_CHUNK_SIZE = 262_144` / 256 KB), checks `assertSufficientStorage` (`ceil(fileSize * 1.2) + 50 MB`), signs the `GROUP_MESSAGE` (`messageType: "file"`) with `fileChecksumSha256` bound into the ECDSA signature, inserts a `COMPLETED` row into `group_file_assets`, and broadcasts only the JSON `GROUP_MESSAGE` (`fileMeta`).
+2. **Remote stub creation:** Live peers and offline gossip receivers alike create an `AVAILABLE_REMOTE` row in `group_file_assets` showing file name, size, and `Tap to download`.
+3. **Peer-assisted source selection (`downloadGroupFile`):** When a user taps download, `GroupFileTransferService` inspects currently connected active members supporting `"GROUP_CHAT_V1"`. It prefers `asset.ownerId` if directly connected, and **falls back to `connectedCandidates[0]`** — allowing Phone C to pull a photo or `.m4a` voice note directly from Phone B even after original author Phone A has walked out of range.
+4. **Resumable 256 KB streaming (`GROUP_FILE_REQUEST`):** The downloader initializes `group_file_chunks`, finds the first non-`COMPLETED` `nextChunkIndex`, and sends `GROUP_FILE_REQUEST`. Any peer with `asset.localStatus === "COMPLETED"` enqueues a `group_file_deliveries` row and streams chunks via `drainUploadScheduler()` capped at `MAX_CONCURRENT_GROUP_STREAMS = 2` concurrent upload streams (`${fileId}:${recipientId}`), tagging `FILE_CHUNK_META`, `FILE_ACK`, `FILE_COMPLETE`, and `FILE_CANCEL` with `groupId` and sharing `PulseTransferForegroundService`.
+
+---
+
+## Phase 6E — Decoupled group vs 1-to-1 lifecycle & group UX
+
+### 1. Independent group vs 1-to-1 peer lifecycle (`PAIR_OVER_GROUP_V1` & scoped `PEER_UNPAIRED`)
+
+When Alice invites Bob and Charlie to a group, Bob and Charlie share a group without having paired 1-to-1. Conversely, two 1-to-1 friends who also share a group might want to end their 1-to-1 DM without disrupting the group (or leave both). Stage 6 decouples these two relationships cleanly across `NetworkingCoordinator.ts`, `SyncCoordinator.ts`, `src/app/peer/[id].tsx`, `src/components/ConnectedDevicesSheet.tsx`, and `src/app/group/[id]/info.tsx`:
+
+- **`GROUP_INTRODUCED` trust boundary:** Unpaired group peers are stored in `group_members` with `trust_source = 'GROUP_INTRODUCED'` and are **never** inserted into `users` during `HELLO`. `SyncCoordinator` gates `onPeerConnected`, `MESSAGE`, `MESSAGE_ACK`, `READ_RECEIPT`, `SYNC_REQUEST`, `SYNC_RESPONSE`, and direct `TYPING` on `isTrustedPeer(peerUserId)` so 1-to-1 DMs cannot leak over a group-only Nearby link.
+- **Scoped Disconnect & Forget bottom sheet (`src/app/peer/[id].tsx`):** When a paired peer shares one or more active groups (`getSharedActiveGroupsWithPeer`), tapping **Disconnect** or **Forget Device** opens a context-aware bottom sheet (`In 1 shared group: ...`) offering:
+  1. **Disconnect temporarily:** drops the radio link and sets a 5-minute auto-connect pause (`MANUAL_DISCONNECT_PAUSE_MS = 300_000`, plus a 30-second `REMOTE_DISCONNECT_BACKOFF_MS` on the remote phone) so `enqueueGroupAutoConnect` does not immediately fight the user's tap.
+  2. **Forget 1-to-1 only (`scope: "DIRECT_ONLY"`):** sends `PEER_UNPAIRED` with `scope: "DIRECT_ONLY"`, **keeps the active Nearby radio link up** so group chat and transfers continue without a disconnect flap, wipes 1-to-1 `users` / `messages` / `files` (`UserRepository.deletePeer`), and calls `GroupRepository.downgradePeerTrustSourceToGroupIntroduced` on **both** devices.
+  3. **Forget & leave groups (`scope: "ALL"`):** flushes signed `GROUP_MEMBER_LEAVE` tombstones per shared group first, sends `PEER_UNPAIRED` (`scope: "ALL"`), tears down the radio link, and wipes 1-to-1 history.
+  - If a peer was forgotten completely while offline and later reconnects, `HELLO.isFreshPair` triggers symmetric cleanup of stale 1-to-1 state on the other phone.
+- **Mutual 1-to-1 pairing over an active group link (`PAIR_REQUEST` / `PAIR_ACCEPT` / `PAIR_DECLINE` / `PAIR_CANCEL`):** Tapping **Pair** on a `GROUP_INTRODUCED` session in `ConnectedDevicesSheet.tsx` or **Pair 1-to-1** in `src/app/group/[id]/info.tsx` runs an explicit consent handshake (`45s` TTL, `30s` decline cooldown, simultaneous-tap glare auto-accept when keys match, and key-mismatch confirmation) directly over the existing group Nearby link without dropping transport. Accepting commits `users` (`is_trusted = 1`) and upgrades `trust_source` to `DIRECT_TOFU` via `GroupRepository.upgradePeerTrustSourceToDirectTofu`.
+
+### 2. Group screens, receipt inspector & in-app notification banner
+
+- **Unified Chats list (`src/app/(tabs)/chats.tsx`):** Merges 1-to-1 conversations and `useGroupStore` summaries into one chronologically sorted feed with `All / Direct / Groups` filter pills, live typing previews, and a header action to launch `/group/create`.
+- **Group creation (`src/app/group/create.tsx`):** Emoji picker, 40-char group name, `Admins only` / `Anyone can add` policy toggle, live `Connected · receives invite now` / `In range` / `Offline · queued until connected` peer sorting, and an amber offline-invite count banner.
+- **Group thread (`src/app/group/[id]/index.tsx`) & `GroupMessageInfoSheet.tsx`:** Renders `FlashList` chat bubbles with 2-minute sender grouping (`GROUP_COLLAPSE_WINDOW_MS = 120_000`), aggregate delivery ticks + `delivered/total` counts, manual gossip sync button, group typing dots (`TYPING` with `groupId`), inline image lightbox, `VoiceNoteBubble` recording/playback, and read-only archive banners when `LEFT` or `REMOVED`. Long-pressing any bubble opens `src/components/GroupMessageInfoSheet.tsx` showing `Seq #<senderSeq>`, a **`Synced via relay`** badge when `receivedViaRelay === true`, and per-member **Read by**, **Delivered to**, and **Pending** lists.
+- **Group info (`src/app/group/[id]/info.tsx`):** Form-sheet displaying member roles (`Creator`, `Admin`), live connectivity/invite delivery status, `Key changed` warnings, inline `Pair` / `Requested` chips for `GROUP_INTRODUCED` peers, admin add/remove/edit controls, notification mute switch, and `Leave Group` / `Delete Local History`.
+- **Global in-app notifications (`src/components/InAppNotificationBanner.tsx`, `src/core/state/notificationStore.ts`):** Mounted once in `src/app/_layout.tsx` (`4500 ms` auto-dismiss, haptic pulse, and `assets/sounds/pulse-notify.wav` chime via `expo-audio`) to surface background group invites, member joins, unmuted incoming messages, and 1-to-1 pair requests with one-tap navigation.
+
+---
+
+## Bugs hit and how we fixed them
+
+| Bug / symptom | Root cause | Fix |
+| --- | --- | --- |
+| Background group invites, messages, and pair requests arrived silently while viewing Radar or another chat; Android 13+ hid the foreground transfer notification | No global in-app toast layer existed, and `POST_NOTIFICATIONS` was not requested before starting group/1-to-1 transfer foreground services | Built `useNotificationStore` + `InAppNotificationBanner` (`pulse-notify.wav`, `StatusBar.currentHeight` safe-area offset, `isMuted` and `activeGroupId` suppression) in `src/app/_layout.tsx`, and called `PermissionManager.requestNotificationPermission()` before starting transfers |
+| Software keyboard on Android covered the multiline group composer / `+` attachment tray or pushed the group header off-screen in `src/app/group/[id]/index.tsx` | Placing the header inside `KeyboardAvoidingView` or omitting platform `behavior` miscalculated viewport height when switching between keyboard, attachment tray, and voice recording | Used `SafeAreaView` (`edges={["top", "bottom"]}`), kept header and warning banners outside `KeyboardAvoidingView` (`behavior={Platform.OS === "ios" ? "padding" : "height"}`), called `Keyboard.dismiss()` on attachment/mic tap, and triggered `scrollToEnd` on input focus |
+| Staggered `P2P_CLUSTER` auto-connects clobbered each other's connecting state, and tapping **Disconnect** on a shared-group peer auto-reconnected ~1s later | `useConnectionStore` tracked only a single `outgoingRequestEndpointId`, and `disconnectPeer` triggered `scheduleRediscovery(700)` which re-fired `enqueueGroupAutoConnect`; UI screens also showed stale online/invite states | Added `outgoingRequestEndpointIds: Record<string, true>`, added `manualDisconnectUntil` (`5 min`) and `remoteDisconnectBackoff` (`30 s`) guards in `enqueueGroupAutoConnect`, and reconciled `activeSessions`, `inRangePeerEndpoints`, and `inviteDelivered` across `create.tsx`, `[id]/index.tsx`, and `[id]/info.tsx` |
+| Tapping `View peer info` in Group Info after a remote `PEER_UNPAIRED` showed `"Peer not found."`, and 1-to-1 DMs could leak over a group-only session | `PEER_UNPAIRED` wiped `users` without downgrading `group_members.trust_source` from `DIRECT_TOFU` to `GROUP_INTRODUCED`, and `SyncCoordinator` accepted 1-to-1 envelopes from any connected session | Added `downgradePeerTrustSourceToGroupIntroduced` on both sides of `PEER_UNPAIRED` (`DIRECT_ONLY` keeps the group link up), gated all 1-to-1 `SyncCoordinator` handlers on `isTrustedPeer()`, and replaced silent trust promotion with mutual `PAIR_REQUEST` / `PAIR_ACCEPT` |
+| 1-to-1 `FileTransferService` and `GroupFileTransferService` competed for `FILE_CHUNK_META` / `FILE_ACK` frames, and startup orphan pruning risked deleting paused group downloads | Both services subscribed to `onApplicationEnvelope` and shared native staging/chunk directories | Tagged group chunk control payloads in `files.ts` with optional `groupId` so each service strictly filters its own frames, merged `GroupFileRepository.getActiveAssetFileIds()` into `cleanupOrphanedTempFiles()`, and combined both `hasActiveTransfers()` checks in `attachLifecycleListener` |
+| Relayed `GROUP_MESSAGE` from a newly added member failed `verifyMessageSignature` on a third peer (`A → B → C`) | Live message relay arrived at C before C had synced the new member's `GROUP_MEMBER_ADD` public key into `group_members` | Triggered an immediate cooldown-bypassing `sendSyncRequest` on signature failure in `GroupSyncCoordinator`, and made `GROUP_SYNC_REQUEST` reconcile `membershipEpoch` via `GROUP_STATE_SYNC` *before* streaming `GROUP_SYNC_RESPONSE` message deltas |
+
+---
+
+## Verification
+
+- `pnpm run typecheck` (`tsc --noEmit`): passed with 0 TypeScript errors across all new repositories, protocol Zod schemas, coordinators, Zustand stores, and Expo Router screens.
+- Native Kotlin compilation (`./gradlew :native-pulse-apis:compileDebugKotlin`): verified `KeystoreIdentityManager.signData` and `verifySignature` (`SHA256withECDSA` over `secp256r1`) and `NativePulseApisModule` bridge bindings.
+- Multi-device physical Android verification over `Strategy.P2P_CLUSTER`:
+  - Created groups with both connected and offline peers; verified immediate `GROUP_INVITE` delivery to online peers and automatic invite flush on reconnect for offline peers.
+  - Verified `A → B → C` offline store-and-forward gossip convergence when A disconnected before C joined range, confirming `Synced via relay` attribution in `GroupMessageInfoSheet` and Keystore ECDSA verification against A's public key.
+  - Verified peer-assisted 256 KB chunked photo and voice-note downloads from a relay peer after the original sender disconnected.
+  - Verified scoped **Forget 1-to-1 only** (DM wiped while active group link and group chat continued uninterrupted) and mutual **Pair 1-to-1** (`PAIR_REQUEST` / `PAIR_ACCEPT`) over an existing group link.
+
+---
+
+## Interview talking points
+
+1. **Why `Strategy.P2P_CLUSTER` with lexicographic initiator tie-breaking?** `P2P_CLUSTER` allows simultaneous advertising and discovery plus M-to-N bilateral connections, which is essential when disconnected subgroups meet and merge. Enforcing `selfId < peerUserId` in `enqueueGroupAutoConnect`, staggering attempts by `400 ms`, and capping auto-links at `4` eliminates simultaneous-connect `8009` radio collisions while gossip bridges the rest of the cluster transitively.
+2. **Why hybrid `(lamportTs, senderSeq, originSenderId)` ordering instead of wall-clock timestamps?** Offline phones drift without NTP, so `Date.now()` can invert cause and effect (sorting a reply above the message it answered). Advancing `groups.lamport_clock = MAX(local, remote)` on receive and `lamport_clock + 1` on send guarantees causal `A < B` ordering, `(originSenderId, senderSeq)` gives each author a dense `1..N` counter for vector clocks, and `(lamport_ts ASC, created_at ASC, id ASC)` provides deterministic tie-breaking across every device.
+3. **Why hardware-backed ECDSA origin signatures are mandatory in gossip relay:** Transport authentication (`HELLO`) only authenticates the *immediate hop* (`envelope.senderId`). When Phone B relays Phone A's offline messages or `GROUP_MEMBER_REMOVE` events to Phone C, signing canonical v1 SHA-256 digests (`v1|GMSG|...`, `v1|GEVT|...`) with A's non-exportable Android Keystore `secp256r1` key prevents B from spoofing or mutating A's history.
+4. **Fitting vector-clock gossip and read receipts inside Nearby's 32 KB control ceiling:** Instead of exchanging message ID lists (which grow O(N) with history), `GROUP_SYNC_REQUEST` sends one contiguous integer watermark + at most 32 gap sequences per member, `GROUP_SYNC_RESPONSE` packs signed deltas into 28 KB UTF-8 batches (`packGroupSyncMessageBatches`), and `GROUP_READ_RECEIPT` sends per-sender sequence watermarks rather than per-message receipts.
+5. **Metadata gossip vs pull-based peer-assisted file transfer:** Auto-pushing a 25 MB file to 15 group peers would saturate Bluetooth / Wi-Fi Direct bandwidth. Gossiping a signed `AVAILABLE_REMOTE` metadata stub and letting receivers pull resumable 256 KB chunks via `GROUP_FILE_REQUEST` (preferring `ownerId`, falling back to any connected peer with `localStatus === "COMPLETED"`, capped at 2 upload streams) turns every downloader into a local seed.
+6. **Join-semilattice CRDT membership & leaderless admin succession:** Storing departed members as monotonic tombstones ordered by `(stateEpoch, stateLamportTs, STATE_PRECEDENCE, lastEventId)` prevents delayed gossip packets from resurrecting a `LEFT` or `REMOVED` member, while `getEffectiveRole()` deterministically promotes the smallest `ACTIVE` `userId` if the creator leaves — requiring zero distributed consensus rounds.
+7. **Decoupling 1-to-1 TOFU trust from `GROUP_INTRODUCED` membership:** Omitting any SQLite FK from `group_members` to `users`, gating `SyncCoordinator` on `isTrustedPeer()`, adding scoped `PEER_UNPAIRED` (`DIRECT_ONLY` vs `ALL`), and running mutual `PAIR_REQUEST` / `PAIR_ACCEPT` over the active group link keep personal DM consent strictly isolated from shared-group connectivity with zero radio teardown flap.

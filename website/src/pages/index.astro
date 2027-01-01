@@ -212,9 +212,9 @@ import BaseLayout from "../layouts/BaseLayout.astro";
         }
         if (copyLabel) {
           const prev = copyLabel.textContent;
-          copyLabel.textContent = "Link copied ✓";
+          copyLabel.textContent = "Invite link copied ✓";
           window.setTimeout(() => {
-            copyLabel.textContent = prev || "Copy link to share";
+            copyLabel.textContent = prev || "Copy invite link";
           }, 1800);
         }
       });

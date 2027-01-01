@@ -5,11 +5,11 @@ description: Stage-wise delivery plan for Pulse, with goals, exit criteria, and 
 
 # Roadmap Overview
 
-Pulse is built in **independently testable stages**. Each stage has a clear exit criterion, and we don't start the next one until it's met. This mirrors PRD section 21, adapted to the decisions recorded in these docs.
+Pulse is built in **independently testable stages**. Each stage has a clear exit criterion, and we verify every stage on real Android hardware before moving on. This mirrors PRD section 21, adapted to the architecture decisions recorded in these docs.
 
 - **Live checklist:** [todo.mdx](./todo.mdx)
-- **Beyond the MVP:** [future-scope.mdx](./future-scope.mdx)
-- **Strategy docs:** [star-features-plan.mdx](./star-features-plan.mdx) · [monetization-plan.mdx](./monetization-plan.mdx) · [website-polish-plan.mdx](./website-polish-plan.mdx)
+- **Beyond the current release:** [future-scope.mdx](./future-scope.mdx)
+- **Planning docs:** [group-chat-implementation-plan.mdx](./group-chat-implementation-plan.mdx) · [group-peer-ux-flows.mdx](./group-peer-ux-flows.mdx) · [star-features-plan.mdx](./star-features-plan.mdx) · [monetization-plan.mdx](./monetization-plan.mdx) · [website-polish-plan.mdx](./website-polish-plan.mdx)
 
 ---
 
@@ -22,27 +22,28 @@ flowchart LR
     S1 --> S2["Stage 2 ✅ Radar + Alerts + connections"]
     S2 --> S3["Stage 3 ✅ Messaging + sync"]
     S3 --> S4["Stage 4 ✅ File sharing"]
-    S4 --> S5["Stage 5 ✅ Reliability & polish"]
-    S5 --> S6["Stage 6 ⏳ Star features & mesh"]
-    S6 --> S7["Stage 7 ⏳ Final: Play Store & OTA"]
+    S4 --> S5["Stage 5 ✅ Reliability & voice notes"]
+    S5 --> S6["Stage 6 🚧 Group chat ✅ + Star features"]
+    S6 --> S7["Stage 7 🚧 OTA & Alpha ✅ → Play Launch"]
 ```
 
 | Stage | Goal | Exit criteria | Status |
 | --- | --- | --- | --- |
-| Pre-work | A clean template, a dev-build workflow, and React Native fluency | App runs from a dev build on a physical device. Todo app built and deleted. | ✅ |
-| 0 | Prove offline P2P on real Android hardware | 2 phones discover, connect, exchange bytes, and disconnect with internet off | ✅ |
-| 1 | Accountless identity, local persistence, permissions | Profile created offline and kept across restarts. Permissions and radios ready. Bootstrap routes correctly. | ✅ |
-| 2 | Real discovery UX and session handshake | Radar shows strangers. Alerts accept/decline works. Known peers show as in range. `HELLO` identity persisted. | ✅ |
-| 3 | Reliable offline 1-to-1 chat | Messages persist and are never duplicated. Outbox syncs on reconnect. Delivery and read ticks are correct. | ✅ |
-| 4 | Large file transfer with resume | Transfers survive disconnects and resume from checkpoints. SHA-256 verified. | ✅ |
-| 5 | Real-world robustness | Zero-flicker tabs, foreground transfers, lifecycle & storage guards, voice notes, dev/release coexistence | ✅ |
-| 6 | Star features & mesh exploration | Pulse Web Drop (local Wi-Fi browser bridge), Live Walkie-Talkie (`Payload.Type.STREAM`), Offline Group Chat (accurate multi-device sync), and E2EE + multi-hop relay prototype | ⏳ Next |
-| 7 | Final: Shippable Android release | Signed release build, Play Store policies/closed testing, OTA pipeline, privacy page, public launch | ⏳ Planned |
+| Pre-work | Clean template, dev-build workflow, and React Native fluency | App runs from a dev build on a physical device. Todo learning app built and deleted. | ✅ Done |
+| 0 | Prove offline P2P on real Android hardware | 2 phones discover, connect, exchange bytes, and disconnect with internet off | ✅ Done |
+| 1 | Accountless identity, local persistence, permissions | Profile created offline and kept across restarts. Permissions and radios ready. Bootstrap routes correctly. | ✅ Done |
+| 2 | Real discovery UX and session handshake | Radar shows strangers. Alerts accept/decline works. Known peers show as in range. `HELLO` identity persisted. | ✅ Done |
+| 3 | Reliable offline 1-to-1 chat | Messages persist and are never duplicated. Outbox syncs on reconnect. Delivery and read ticks are correct. | ✅ Done |
+| 4 | Large file transfer with resume | Transfers survive disconnects and resume from checkpoints. SHA-256 verified. | ✅ Done |
+| 5 | Real-world robustness & voice notes | Zero-flicker tabs, foreground transfers, lifecycle & storage guards, voice notes, dev/release coexistence | ✅ Done |
+| Visual & Craft | GPU Skia shaders, dark-only obsidian redesign & messaging craft | Skia SkSL orbs, GPU Skia splash, typing indicators (`TYPING`), configurable haptics, symmetric `PEER_UNPAIRED` wipe, WhatsApp-grade chat bubbles | ✅ Done |
+| 6 | Offline group chat, star features & mesh exploration | **Shipped:** Core Offline Group Chat (`P2P_CLUSTER`, causal ordering, ECDSA signatures, gossip sync, group files). **Next:** Room-based direct join & decoupled lifecycle, Pulse Web Drop, Live Walkie-Talkie PTT, E2EE + Multi-Hop Mesh | 🚧 In Progress |
+| 7 | Google Play Store, self-hosted OTA & public launch | **Shipped:** Privacy policy, self-hosted code-signed Docker OTA server + GitHub Actions `.aab` / OTA / rollback CI/CD, Play Console Alpha submission (`versionCode: 2`). **Remaining:** IP-safe orb/theme renaming, 14-day closed test (12+ testers), automated Play uploads, public launch | 🚧 In Progress |
 
 ---
 
 ## Testing approach per stage
 
 - Every stage is verified on **at least two physical Android devices** from different OEMs (currently Vivo V2356 and Motorola Edge 60 Pro), with **internet turned off** for P2P features.
-- `pnpm run typecheck` and lint must pass before a stage is marked done.
-- Each stage closes with docs: a walkthrough, an LLD update, and a checklist update.
+- `pnpm run typecheck` and `pnpm run lint` must pass before a stage is marked done.
+- Each stage closes with docs: an implementation walkthrough, an LLD update (when protocols/architecture change), and a checklist update in [todo.mdx](./todo.mdx).

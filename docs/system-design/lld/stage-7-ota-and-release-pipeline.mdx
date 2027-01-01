@@ -1,0 +1,211 @@
+---
+title: "Stage 8 LLD: Self-Hosted OTA & Release Pipeline"
+description: Low-level design for the self-hosted Expo Updates Protocol v1 manifest server, GitHub Releases asset layout, RSA-SHA256 SFV code signing, rollback mechanics, GitHub Actions CI/CD pipelines, CNG signing plugins, and Play Console FGS compliance.
+---
+
+# Stage 8 LLD: Self-Hosted OTA & Release Pipeline
+
+This document records the low-level contracts introduced in **Stage 8** across `ota-server/`, `scripts/publish-ota.mjs`, `plugins/`, `.github/workflows/`, `app.json`, `PulseTransferForegroundService.kt`, and `PermissionManager.ts`. For the build narrative and trade-offs, see [09-stage-8-self-hosted-ota-and-play-release](../../implementation-walkthrough/09-stage-8-self-hosted-ota-and-play-release.mdx).
+
+---
+
+## 1. System Topology
+
+Immutable bundles and assets live on **GitHub Releases**; mutable signed manifest pointers live on a zero-dependency **Node 24** container behind Cloudflare Origin CA and 443-only Nginx on a Hostinger KVM 2 VPS.
+
+```mermaid
+flowchart LR
+    Dev["Developer push / workflow_dispatch"] --> GHA["GitHub Actions (release.yml)"]
+    GHA -->|"gh release create (ota-release-assets/*)"| GHR["GitHub Releases (immutable assets)"]
+    GHA -->|"POST /api/publish (Bearer secret)"| CF["Cloudflare Edge (Always Use HTTPS)"]
+    CF -->|"TLS 443 (Origin CA)"| NGX["Nginx (443-only, 127.0.0.1:4101)"]
+    NGX --> NODE["pulse-ota (Node 24 Docker, read_only)"]
+    NODE --> VOL[("pulse_ota_data (/data/<runtimeVersion>.json)")]
+    App["Android App (expo-updates ~58.0.25)"] -->|"GET /api/manifest"| CF
+    App -->|"GET bundle/assets (.hbc, media)"| GHR
+    GHA -->|"playstore mode (.aab)"| GPC["Google Play Console"]
+```
+
+---
+
+## 2. OTA Publish, Update Check & Rollback Sequence
+
+```mermaid
+sequenceDiagram
+    participant CI as "GitHub Actions"
+    participant GHR as "GitHub Releases"
+    participant VPS as "ota-server (server.mjs)"
+    participant App as "Pulse App (expo-updates)"
+
+    Note over CI,VPS: Publish (release_type = ota)
+    CI->>CI: expo-updates runtimeversion:resolve --platform android
+    CI->>CI: expo export --platform android --output-dir dist
+    CI->>CI: publish-ota.mjs --prepare (MD5 filenames, SHA-256 hashes)
+    CI->>GHR: Upload bundle-<md5>.hbc, asset-<md5><ext>, ota-asset-manifest.json
+    CI->>CI: publish-ota.mjs --publish (new UUID + createdAt + RSA-SHA256 SFV)
+    CI->>VPS: POST /api/publish (Authorization: Bearer OTA_PUBLISH_SECRET)
+    VPS->>VPS: Validate + atomic write (<file>.<uuid>.tmp -> rename)
+
+    Note over App,GHR: Client check (ON_LOAD, fallbackToCacheTimeout = 0)
+    App->>VPS: GET /api/manifest (expo-runtime-version, expo-platform, expo-current-update-id)
+    alt No record or currentUpdateId == record.id
+        VPS-->>App: 200 multipart/mixed (part name="directive", expo-signature)
+    else Newer update available
+        VPS-->>App: 200 multipart/mixed (part name="manifest", expo-signature)
+        App->>App: Verify RSA-SHA256 SFV against bundled certs/ota-cert.pem
+        App->>GHR: Download launchAsset & assets
+        App->>App: Verify base64url SHA-256 hashes
+    end
+
+    Note over CI,VPS: Rollback (release_type = rollback)
+    CI->>GHR: GET <rollback_tag>/ota-asset-manifest.json
+    CI->>CI: Re-sign with NEW crypto.randomUUID() + createdAt
+    CI->>VPS: POST /api/publish (treated by clients as new forward update)
+```
+
+---
+
+## 3. Manifest Server HTTP Contract (`ota-server/server.mjs`)
+
+Base URL in production: `https://ota-pulse.zarasana.com` (Nginx proxies to `http://127.0.0.1:4101`).
+
+### 3.1 Endpoints
+
+| Method | Path | Auth | Request / body | Responses |
+| --- | --- | --- | --- | --- |
+| `GET` | `/health` | None | — | `200 { "ok": true }` |
+| `GET` | `/api/manifest` | None | Headers: `expo-runtime-version` (required), `expo-platform` (`android` or `ios`, optional), `expo-current-update-id` (optional) | `200` `multipart/mixed` (`manifest` or `directive` part); `400` invalid runtime version or platform |
+| `POST` | `/api/publish` | `Authorization: Bearer <OTA_PUBLISH_SECRET>` (`timingSafeBearerMatch`) | JSON `<= 1 MB`: `runtimeVersion`, `id`, `createdAt`, `releaseTag`, `manifestBytesBase64`, `manifestSignature`, `noUpdateSignature` | `200 { "ok": true, "id", "runtimeVersion", "releaseTag" }`; `400` validation/mismatch; `401` unauthorized; `413` payload too large; `503` missing server secret |
+| Any | Other | — | — | `404 { "error": "Not found" }` |
+
+### 3.2 Response & Multipart Headers
+
+| Scope | Header | Value / rule |
+| --- | --- | --- |
+| HTTP response (`sendMultipartPart`) | `expo-protocol-version` | `"1"` |
+| HTTP response (`sendMultipartPart`) | `expo-sfv-version` | `"0"` |
+| HTTP response (`sendMultipartPart`) | `cache-control` | `"private, max-age=0"` |
+| HTTP response (`sendMultipartPart`) | `content-type` | `` `multipart/mixed; boundary=pulse-ota-boundary` `` |
+| Multipart part (`manifest` or `directive`) | `content-disposition` | `` `form-data; name="${name}"` `` |
+| Multipart part (`manifest` or `directive`) | `content-type` | `"application/json; charset=utf-8"` |
+| Multipart part (`manifest` or `directive`) | `expo-signature` | `sig="<base64>", keyid="main", alg="rsa-v1_5-sha256"` |
+| JSON endpoints (`sendJson`) | `cache-control` | `"no-store"` |
+
+> **Why part-level `expo-signature` matters:** In `expo-updates` Android (`FileDownloader.kt`), `parseMultipartRemoteUpdateResponse` reads `it.second["expo-signature"]` from each multipart part's headers (`manifestPartBodyAndHeaders` and `directivePartBodyAndHeaders`). `SignatureHeaderInfo.kt` parses it via `expo.modules.structuredheaders.Parser.parseDictionary()` and requires `sig` (plus `keyid`/`alg` when present) to be SFV `StringItem` (quoted string) values.
+
+### 3.3 Server Constants & Security Guards
+
+| Constant / function | Value / behavior | Purpose |
+| --- | --- | --- |
+| `PORT` | `4101` (env default) | Container listen port (bound to `127.0.0.1:4101` on host) |
+| `DATA_DIR` | `/data` (env default) | Persistent Docker volume (`pulse_ota_data`) |
+| `MAX_PUBLISH_BYTES` | `1024 * 1024` (1 MB) | Body size cap on `POST /api/publish` (`client_max_body_size 2M` in Nginx) |
+| `RUNTIME_VERSION_RE` | `/^[a-zA-Z0-9._-]{1,128}$/` | First-layer allowlist against path traversal |
+| `resolveManifestPath()` | `path.resolve(DATA_DIR, ...)` + `startsWith(DATA_DIR + path.sep)` | Second-layer containment guard |
+| `NO_UPDATE_DIRECTIVE` | `'{"type":"noUpdateAvailable"}'` | Directive body when up-to-date or no manifest exists |
+| `BOUNDARY` | `"pulse-ota-boundary"` | Fixed multipart MIME boundary |
+| `timingSafeBearerMatch()` | SHA-256 hash both tokens → `crypto.timingSafeEqual()` | Constant-time Bearer token check |
+| `writeManifestRecordAtomic()` | Write `<file>.<uuid>.tmp` → `fs.renameSync()` | Crash- and read-safe manifest updates |
+
+### 3.4 Persisted Record Schema (`/data/<runtimeVersion>.json`)
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | `string` | UUID generated per publish/rollback; must match decoded manifest `id` |
+| `runtimeVersion` | `string` | `@expo/fingerprint` hash; must match decoded manifest `runtimeVersion` |
+| `createdAt` | `string` | ISO-8601 timestamp (falls back to `decoded.createdAt`) |
+| `releaseTag` | `string \| null` | GitHub Release tag (e.g., `ota-<fp12>-<YYYYMMDDHHMMSS>`) |
+| `manifestBytesBase64` | `string` | Exact signed manifest JSON bytes, base64-encoded so bytes are never re-serialized |
+| `manifestSignature` | `string` | SFV `expo-signature` header string containing `sig="` |
+| `noUpdateSignature` | `string \| null` | SFV signature for `NO_UPDATE_DIRECTIVE` (falls back to `OTA_NO_UPDATE_SIGNATURE`) |
+| `publishedAt` | `string` | Server receive timestamp (ISO-8601) |
+
+---
+
+## 4. Publisher CLI (`scripts/publish-ota.mjs`)
+
+| Constant | Value |
+| --- | --- |
+| `DEFAULT_REPO` | `"AnmolDotX/pulse-chat"` |
+| `DEFAULT_OTA_URL` | `"https://ota-pulse.zarasana.com/api/publish"` |
+| `KEY_ID` | `"main"` |
+| `ALGORITHM` | `"rsa-v1_5-sha256"` |
+| `NO_UPDATE_DIRECTIVE` | `JSON.stringify({ type: "noUpdateAvailable" })` |
+
+| Flag | Behavior |
+| --- | --- |
+| `--prepare --runtime-version <fp> --release-tag <tag>` | Reads `dist/metadata.json`, copies launch bundle to `bundle-<md5><ext>` and assets to `asset-<md5><ext>` inside `ota-release-assets/`, emits `ota-asset-manifest.json` with GitHub Release URLs and base64url SHA-256 hashes |
+| `--publish` | Reads `ota-release-assets/ota-asset-manifest.json`, mints fresh `crypto.randomUUID()` + `createdAt`, signs manifest & directive, `POST`s to `/api/publish` |
+| `--rollback-tag <previous-tag>` | Fetches `ota-asset-manifest.json` from `releases/download/<tag>/` and invokes `publishManifestPayload()` (new UUID + `createdAt` + fresh signature) |
+| `--print-no-update-sig --private-key-file <path>` | Outputs a pre-signed SFV `expo-signature` for `NO_UPDATE_DIRECTIVE` |
+
+---
+
+## 5. Container, Nginx & Deploy Hardening
+
+| Layer | File | Key settings |
+| --- | --- | --- |
+| Image | `ota-server/Dockerfile` | `node:24-slim`, zero npm deps, non-root `USER node`, `EXPOSE 4101`, `HEALTHCHECK` polling `http://127.0.0.1:4101/health` every 30s |
+| Compose | `ota-server/docker-compose.yml` | `ghcr.io/anmoldotx/pulse-ota-server:${IMAGE_TAG:-latest}`, `127.0.0.1:4101:4101`, `read_only: true`, `tmpfs: [/tmp]`, `mem_limit: 128m`, `security_opt: [no-new-privileges:true]`, `json-file` logs (`10m` × `3`), volume `pulse_ota_data:/data` |
+| Reverse proxy | `ota-server/nginx-pulse-ota.conf` | 443-only (`listen 443 ssl`, `http2 on`), `server_name ota-pulse.zarasana.com`, Cloudflare Origin CA cert/key (`/etc/ssl/cloudflare/zarasana.pem` & `.key`), `TLSv1.2 TLSv1.3`, `client_max_body_size 2M`, `proxy_read_timeout 30s` |
+| Host deploy | `ota-server/deploy.sh` | Root-owned `/opt/pulse-ota/deploy.sh` (`chmod 750`), validates git SHA tag (`^[a-f0-9]{7,40}$`), pulls image, persists `IMAGE_TAG` in `.env`, `docker compose up -d --remove-orphans`, 15×2s `/health` check, `docker image prune -f` |
+
+---
+
+## 6. Environment Variables & Secrets (Names Only)
+
+### 6.1 `ota-server` runtime env (`.env` on VPS)
+
+| Name | Required | Purpose |
+| --- | --- | --- |
+| `PORT` | No (default `4101`) | Internal HTTP listen port |
+| `DATA_DIR` | No (default `/data`) | Directory for manifest JSON records |
+| `OTA_PUBLISH_SECRET` | Yes (for `/api/publish`) | Bearer token checked via `timingSafeBearerMatch()` |
+| `OTA_NO_UPDATE_SIGNATURE` | No | Fallback SFV signature when no runtime record exists yet |
+| `IMAGE_TAG` | Managed by `deploy.sh` | Active GHCR image commit SHA tag |
+
+### 6.2 GitHub Actions secrets
+
+| Secret name | Used in | Purpose |
+| --- | --- | --- |
+| `GITHUB_TOKEN` | `release.yml`, `deploy-ota-server.yml` | Create GitHub Releases and push images to GHCR (built-in) |
+| `OTA_CODE_SIGNING_PRIVATE_KEY` | `release.yml` (`ota`, `rollback`) | PEM private key paired with committed `certs/ota-cert.pem` |
+| `OTA_PUBLISH_SECRET` | `release.yml` (`ota`, `rollback`) | Bearer token for `POST /api/publish` |
+| `ANDROID_KEYSTORE_BASE64` | `release.yml` (`playstore`) | Base64-encoded Android upload keystore decoded into `android/app/` |
+| `MYAPP_UPLOAD_STORE_FILE` | `release.yml` (`playstore`) | Keystore filename passed via `ORG_GRADLE_PROJECT_*` |
+| `MYAPP_UPLOAD_KEY_ALIAS` | `release.yml` (`playstore`) | Upload key alias passed via `ORG_GRADLE_PROJECT_*` |
+| `MYAPP_UPLOAD_STORE_PASSWORD` | `release.yml` (`playstore`) | Keystore password passed via `ORG_GRADLE_PROJECT_*` |
+| `MYAPP_UPLOAD_KEY_PASSWORD` | `release.yml` (`playstore`) | Key password passed via `ORG_GRADLE_PROJECT_*` |
+| `PLAY_STORE_SERVICE_ACCOUNT_JSON` | `release.yml` (`playstore`) | Google Play Console API credentials (skipped when `skip_play_upload` is `true`) |
+| `VPS_HOST` | `deploy-ota-server.yml` | Target VPS hostname/IP |
+| `VPS_DEPLOY_USER` | `deploy-ota-server.yml` | Restricted SSH user invoking `sudo /opt/pulse-ota/deploy.sh` |
+| `VPS_DEPLOY_SSH_KEY` | `deploy-ota-server.yml` | SSH private key for deploy trigger |
+
+---
+
+## 7. GitHub Actions Workflow Inputs & Modes
+
+### `.github/workflows/release.yml` (`workflow_dispatch`, `refs/heads/main`)
+
+| Input | Type | Default | Used in |
+| --- | --- | --- | --- |
+| `release_type` | `choice` (`ota`, `rollback`, `playstore`) | `'ota'` | Selects branch via typed `inputs.release_type` |
+| `play_track` | `choice` (`alpha`, `internal`, `production`) | `'alpha'` | `r0adkll/upload-google-play@v1` target track |
+| `skip_play_upload` | `boolean` | `false` | Guards upload with `!inputs.skip_play_upload` (first manual `.aab`) |
+| `rollback_tag` | `string` | `''` | Previous GitHub Release tag passed to `--rollback-tag` |
+
+All step guards use the typed **`inputs.*`** context (never stringly-typed `github.event.inputs.*`).
+
+---
+
+## 8. Config Plugins & Android Compliance
+
+| Component | File | Contract |
+| --- | --- | --- |
+| OTA code signing | `plugins/withOtaCodeSigning.js` | When `certs/ota-cert.pem` exists, sets `updates.codeSigningCertificate = "./certs/ota-cert.pem"` and `updates.codeSigningMetadata = { keyid: "main", alg: "rsa-v1_5-sha256" }` |
+| Release signing | `plugins/withReleaseSigning.js` | Adds `signingConfigs.release` guarded by `MYAPP_UPLOAD_STORE_FILE` and replaces `signingConfig signingConfigs.debug` anchored under `buildTypes { ... release {` |
+| Audio FGS audit | `app.json` (`expo-audio` plugin) | Sets `"enableBackgroundPlayback": false` (plugin default is `true`), preventing `FOREGROUND_SERVICE_MEDIA_PLAYBACK` and `AudioControlsService` injection |
+| App versioning | `app.json` | `android.package = "com.zarasana.pulsechat"`, `android.versionCode = 2`, `runtimeVersion.policy = "fingerprint"`, `updates.checkAutomatically = "ON_LOAD"`, `updates.fallbackToCacheTimeout = 0` |
+| Immediate FGS notification | `PulseTransferForegroundService.kt` | Adds `NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE`, `NotificationCompat.VISIBILITY_PUBLIC`, and `onDestroy()` → `stopForegroundCompat()` (keeps `FOREGROUND_SERVICE_TYPE_DATA_SYNC`, channel `pulse_transfers`, ID `4201`) |
+| Notification permission | `PermissionManager.ts` | `requestNotificationPermission()` checks/requests `POST_NOTIFICATIONS` on Android API 33+, guarded by `notificationPromptedThisSession`; invoked in `requestAllPermissions()`, `FileTransferService.ts`, and `GroupFileTransferService.ts` |
+| Privacy policy | `website/src/pages/privacy.astro` | Served at `https://pulse.zarasana.com/privacy`, linked in `Footer.astro`, canonicalized via `BaseLayout.astro`'s `canonicalPath` prop |

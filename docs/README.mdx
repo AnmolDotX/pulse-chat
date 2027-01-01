@@ -5,7 +5,7 @@ description: Entry point for every design, architecture, and implementation docu
 
 # Pulse Documentation
 
-Pulse is an **offline-first, peer-to-peer messaging and file-sharing app** for Android (iOS later). Nearby phones discover each other and talk directly, with no internet, accounts, or servers.
+Pulse is an **offline-first, peer-to-peer messaging and file-sharing app** for Android (iOS later). Nearby phones discover each other and talk directly — 1-to-1 or in decentralized groups — with no internet, accounts, or message servers.
 
 This folder is the project's knowledge base. Read it to understand **what** we built, **why** we built it that way, and **what comes next**, without needing anyone to explain it to you.
 
@@ -43,7 +43,12 @@ This folder is the project's knowledge base. Read it to understand **what** we b
 15. [Stage 4 LLD: resumable chunked file sharing](./system-design/lld/stage-4-file-sharing.mdx)
 16. [Stage 5: Reliability, UX polish, and voice notes](./implementation-walkthrough/06-stage-5-reliability-ux-polish.mdx)
 17. [Stage 5 LLD: reliability, foreground service, and media](./system-design/lld/stage-5-reliability-media.mdx)
-18. [UI/UX design decisions](./uiux-design-decisions/01-design-language.mdx)
+18. [Stage 6: Offline group chat](./implementation-walkthrough/07-stage-6-offline-group-chat.mdx)
+19. [Stage 6 LLD: offline group chat](./system-design/lld/stage-6-group-chat.mdx)
+20. [Stage 7: GPU Skia shaders, dark-only redesign & messaging craft](./implementation-walkthrough/08-stage-7-shaders-redesign-and-messaging-craft.mdx)
+21. [Stage 8: Self-hosted OTA & Play Store release](./implementation-walkthrough/09-stage-8-self-hosted-ota-and-play-release.mdx)
+22. [Stage 8 LLD: self-hosted OTA & release pipeline](./system-design/lld/stage-7-ota-and-release-pipeline.mdx)
+23. [UI/UX design decisions](./uiux-design-decisions/01-design-language.mdx)
 
 ---
 
@@ -54,11 +59,13 @@ This folder is the project's knowledge base. Read it to understand **what** we b
 | Pre-work | Template cleanup, dev-client setup, learning (Todo) app | ✅ Done |
 | 0 | Nearby Connections native feasibility (Android) | ✅ Done (verified on Vivo V2356 + Motorola Edge 60 Pro) |
 | 1 | SQLite, local identity, onboarding | ✅ Done (verified offline on physical Android device) |
-| 2 | Navigation shell, Radar, Alerts, connected devices | ✅ Done (polished theme switcher, draggable sheet, friendly errors) |
-| 3 | Offline 1-to-1 messaging and sync | ✅ Done (messaging, delta sync, reconnect recovery, logo & borderless UI) |
+| 2 | Navigation shell, Radar, Alerts, connected devices | ✅ Done (draggable sheet, handshake, friendly errors) |
+| 3 | Offline 1-to-1 messaging and sync | ✅ Done (messaging, delta sync, reconnect recovery) |
 | 4 | Resumable in-chat file & image sharing | ✅ Done (native 256 KB streaming + SHA-256, inline media tray, lightbox, speed & resume) |
 | 5 | Reliability, UX polish & voice notes | ✅ Done (zero-flicker tabs, foreground transfers, lifecycle & storage guards, voice notes, dev/release coexistence) |
-| 6 | Release readiness & finishing touches | ⏳ Next |
+| 6 | Offline group chat | ✅ Core Done (`P2P_CLUSTER`, causal ordering, ECDSA Keystore signatures, gossip sync, peer-assisted group files); star features next |
+| 7 | GPU Skia shaders, dark-only redesign & messaging craft | ✅ Done (10 SkSL 3D orb shaders + WebGL2 web parity, single-canvas Skia splash, typing indicators, lazy haptics, WhatsApp-style bubbles, symmetric `PEER_UNPAIRED`) |
+| 8 | Self-hosted OTA & Play Store release | 🚧 In Progress (Node 24 Docker OTA + RSA-SHA256 SFV + GitHub Releases, Play CI/CD, FGS audit, privacy policy & Alpha `versionCode: 2` done; IP-safe orb rename & 14-day closed test remaining) |
 
 The detailed checklist is in [`roadmap/todo.mdx`](./roadmap/todo.mdx).
 
@@ -94,4 +101,4 @@ Each time a stage (or a large part of one) ships, update the docs **in the same 
 
 ### Companion website (`website/`)
 
-The repository also includes a standalone static Astro 5 + React 19 landing page in [`website/`](../website) deployed on Vercel at [https://pulse.zarasana.com](https://pulse.zarasana.com) (folder-only redeploys via `website/vercel.json`, AVIF/WebP Sharp pipeline, SEO-first). Run it independently with `pnpm --dir website run dev` or build with `pnpm --dir website run build`.
+The repository also includes a standalone static Astro 5 + React 19 landing page in [`website/`](../website) deployed on Vercel at [https://pulse.zarasana.com](https://pulse.zarasana.com) (including the Play Store privacy policy at `/privacy`, WebGL2 hero orbs, folder-only redeploys via `website/vercel.json`, AVIF/WebP Sharp pipeline, SEO-first). Run it independently with `pnpm --dir website run dev` or build with `pnpm --dir website run build`.

@@ -1,5 +1,6 @@
 ---
 import "../styles/global.css";
+import { PLAY_STORE_URL } from "../data/content";
 
 interface Props {
   title?: string;
@@ -27,7 +28,7 @@ const softwareJsonLd = {
   operatingSystem: "Android",
   description,
   url: canonicalUrl,
-  downloadUrl: "https://github.com/AnmolDotX/pulse-chat/releases",
+  downloadUrl: PLAY_STORE_URL,
   offers: {
     "@type": "Offer",
     price: "0",
@@ -59,10 +60,10 @@ const faqJsonLd = {
     },
     {
       "@type": "Question",
-      name: "Where do I download the Pulse Android APK?",
+      name: "How do I join the Pulse Android beta?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "The first public Android APK is coming soon and will be published directly on the Pulse GitHub Releases tab.",
+        text: "Pulse is in a 14-day Google Play closed test. Join the tester Google Group with your Gmail (or request access by email to connectwithzarasana@gmail.com), then opt in on Google Play and keep Pulse installed for 14 days.",
       },
     },
     {

@@ -6,9 +6,30 @@ export interface AccordionEntry {
   linkHref?: string;
 }
 
-export const GITHUB_URL = "https://github.com/AnmolDotX/pulse-chat";
-export const RELEASES_URL =
-  "https://github.com/AnmolDotX/pulse-chat/releases";
+// ---------------------------------------------------------------------------
+// 14-Day Android Closed Testing (Google Play Beta)
+// ---------------------------------------------------------------------------
+export const SITE_URL = "https://pulse.zarasana.com";
+export const TESTING_EMAIL = "connectwithzarasana@gmail.com";
+
+export const PLAY_OPT_IN_URL =
+  "https://play.google.com/apps/testing/com.zarasana.pulsechat";
+export const PLAY_STORE_URL =
+  "https://play.google.com/store/apps/details?id=com.zarasana.pulsechat";
+
+// OWNER TODO: once the Google Group that backs the closed-test tester list is
+// created, paste its invite / join URL here (e.g.
+// "https://groups.google.com/g/<your-group>"). While this is an empty string,
+// Step 1 falls back to the mailto request below so testers can still ask to be
+// added immediately.
+export const GOOGLE_GROUP_URL = "";
+
+export const GROUP_REQUEST_MAILTO = `mailto:${TESTING_EMAIL}?subject=Pulse%2014-Day%20Android%20Closed%20Test&body=Hi%2C%20please%20add%20my%20Gmail%20to%20the%20Pulse%2014-day%20closed%20testing%20Google%20Group.`;
+
+export const HAS_GOOGLE_GROUP = GOOGLE_GROUP_URL.trim().length > 0;
+export const GROUP_STEP_URL = HAS_GOOGLE_GROUP
+  ? GOOGLE_GROUP_URL
+  : GROUP_REQUEST_MAILTO;
 
 export const NAV_LINKS = [
   { label: "Features", href: "#features" },
@@ -78,9 +99,9 @@ export const FAQ_ITEMS: AccordionEntry[] = [
   },
   {
     num: "05",
-    title: "When is Pulse launching on Play Store?",
-    body: "Pulse is in final polish and marked Coming soon while we prepare the Play Store release. You can follow updates on ",
-    linkLabel: "GitHub",
-    linkHref: GITHUB_URL,
+    title: "How do I join the Pulse Android beta?",
+    body: "Pulse is in a 14-day Google Play closed test. First join the tester Google Group with your Gmail (or request access by email), then opt in on Google Play and keep Pulse installed for 14 days. ",
+    linkLabel: "Opt in on Google Play",
+    linkHref: PLAY_OPT_IN_URL,
   },
 ];

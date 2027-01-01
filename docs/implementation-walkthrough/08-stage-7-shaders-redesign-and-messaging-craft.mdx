@@ -1,0 +1,189 @@
+---
+title: "Stage 7: GPU Skia Shaders, Dark-Only Redesign & Messaging Craft"
+description: How we moved to a pure obsidian dark-only UI with 10 procedural Skia SkSL 3D orb shaders (and WebGL2 web parity), 120fps decoupled GPU sheet + orb scaling, a single-canvas Skia splash screen, ephemeral typing indicators, resilient haptics, WhatsApp-style chat bubbles, and symmetric peer unpair.
+---
+
+# Stage 7: GPU Skia Shaders, Dark-Only Redesign & Messaging Craft
+
+## Goal
+
+After Stage 6 added decentralized offline group chat, Pulse had a complete local-first P2P engine — but its UI still carried a light/dark toggle, DOM-heavy splash animations, basic chat bubbles, and several subtle protocol edge cases around unpairing and tab navigation. Stage 7 elevated Pulse into a cohesive **dark-cinema mobile experience** with zero-jank GPU graphics and battle-tested messaging craft:
+
+1. **Procedural GPU Skia shaders & dark-only obsidian redesign:** 10 real-time volumetric 3D orb themes rendered via a single SkSL `RuntimeEffect` (with a matching raw WebGL2 shader on the landing page), a gravitational dot-matrix Radar shader, and a pure `#0A0B0D` dark-only design system with a disciplined typography scale.
+2. **120fps decoupled UI-thread motion & single-canvas Skia splash:** Reanimated `SharedValue`-driven sheet drag + orb scaling with zero React re-renders, a swipeable bottom floating dock (`TopTabs` + `ViewPager2`), and collapsing 262 native `<View>` splash dots into a single GPU Skia `<Canvas>`.
+3. **Messaging craft:** ephemeral `TYPING` protocol with heartbeat + TTL expiry, lazy-loaded tactile `HapticsManager`, WhatsApp-style grouped/inline-timestamp/emoji-only chat bubbles, and fixing real Android layout quirks (nested `<Text>` opacity bug and Yoga padding specificity).
+4. **Symmetric unpair & sync safety:** scoped `PEER_UNPAIRED` (`DIRECT_ONLY` vs `ALL`), offline-forget detection via `HELLO.isFreshPair`, `SYNC_REQUEST.sinceTimestamp` replay watermark, in-group 1-to-1 pairing (`PAIR_REQUEST` / `PAIR_ACCEPT`), and duplicate-redirect guarding in the Requests tab.
+
+---
+
+## Phase 7A — Why Skia SkSL & Raw WebGL2 Beat Lottie, GIFs, and Three.js
+
+Pulse's Radar centerpiece is an interactive, theme-colored 3D-lit energy sphere that responds dynamically to discovery state (smoothly slowing down and retracting its aura when paused) and scales smoothly as the user drags the bottom sheet. Before writing `src/components/OrbShaderCanvas.tsx`, we evaluated four rendering options:
+
+| Approach | Bundle / RAM cost | Visual fidelity & control | Runtime performance on Android |
+| --- | --- | --- | --- |
+| **GIF / animated WebP / MP4** | Heavy (multiple MB for 10 hi-DPI loops + high decoded frame-buffer RAM) | Fixed resolution, visible compression banding on dark obsidian, cannot smoothly decelerate or tint dynamically | Media decode jitter when toggling active/paused states |
+| **Lottie (JSON vectors)** | Medium (10 JSON files + runtime parser) | Great for flat 2D icons; cannot render volumetric Fresnel lighting, 4-octave FBM mist, Voronoi magma fissures, or seamless non-looping physics | CPU vector rasterization per frame |
+| **Three.js / `expo-gl`** | Heavy (hundreds of KB of scene-graph JS + GL bridge boilerplate) | Full 3D, but overkill for a single procedural sphere | Separate GL `SurfaceView`/`TextureView` composition artifacts inside Android `ViewPager2` and Reanimated transforms |
+| **Skia SkSL `RuntimeEffect` (app) + raw WebGL2 (web)** | Tiny (~12 KB of pure shader text, zero raster assets) | Resolution-independent ray/normal math, SDF emblems, continuous FBM turbulence, and real-time uniform control (`u_time`, `u_aura`, `u_intensity`, colors) | Compiles once (`Skia.RuntimeEffect.Make`), runs 100% on the GPU inside Skia's native Vulkan/GL compositor, driven directly by Reanimated UI-thread worklets |
+
+### 1. Single unified 10-theme SkSL fragment shader (`src/components/OrbShaderCanvas.tsx`)
+
+- `ORB_SHADER_SKSL` is compiled **once** and cached in module scope (`cachedEffect`). A single `u_mode` float (`0..9`) selects between 10 volumetric presets defined in `ORB_SHADER_PRESETS` and `src/theme/colors.ts` (`pulse`, `batman`, `doom`, `spiderman`, `ultron`, `ironman`, `captain`, `blackwidow`, `thor`, `hulk`).
+- Every preset computes analytical sphere normals (`z = sqrt(max(0.0, 1.0 - dot(sp, sp)))`), directional Blinn-Phong specular highlights, Fresnel rim glow, and procedural geometry:
+  - 4-octave rotated `fbm()` mist and filaments (`modePulse`, `modeBatman`, `modeThor`, `modeHulk`).
+  - Dual-layer `voronoiCrack()` magma fissures on gunmetal plates (`modeDoom`).
+  - Analytical Signed Distance Fields (SDFs): `sdSpider`, `sdBat`, `sdStar5`, `sdHourglass`, and tilted dashed `orbitalRing()` arcs (`modeUltron`, `modeIronMan`).
+- **Zero-strobe continuity:** all time-varying terms use continuous sinusoidal / FBM phase motion (never stepped `floor(t * ...)` flickers). Premultiplied alpha is strictly clamped (`e = min(e, float3(a))`) so transparent outer halos blend cleanly onto `#0A0B0D` without dark fringing.
+- **Zero-cost idle & precision guards:**
+  - `useFrameCallback` advances `time` by `(Math.min(dtMs, 48) / 1000) * speed.value` modulo `TIME_WRAP_S = 900` seconds (preventing 32-bit float precision degradation in `sin()`/`fract()` after long sessions).
+  - When `active` flips to `false`, `speed` and `aura` (`u_aura`) ease smoothly to `0` over `900 ms` (`Easing.out(Easing.cubic)`), and only after the settle completes does `runOnJS(stopClockIfInactive)` call `clock.setActive(false)` so paused orbs consume **zero GPU frames**.
+  - In `src/app/(tabs)/profile.tsx`, the horizontal theme picker mounts 10 `OrbShaderCanvas` previews at `size={56}` with `active={orbTheme === theme.id}`: only the selected tile ticks live, while the other 9 render as static GPU snapshots at each preset's curated `staticTime`.
+
+### 2. Matching raw WebGL2 shader on the landing page (`website/src/components/sections/Hero.astro`)
+
+To keep the marketing site visually identical to the app without shipping Three.js or multi-megabyte hero videos, `Hero.astro` renders the volumetric orbs directly in a `#version 300 es` WebGL2 fragment shader over a single oversized clip-space triangle (`[-1, -1, 3, -1, -1, 3]`):
+
+- Caps canvas backing resolution at `Math.min(devicePixelRatio || 1, 2)` to protect battery on 3x mobile displays.
+- Smoothly cross-slides between orb themes (`uM`, `uP`, `uK`, `uS` uniforms) over 860ms on conveyor clicks/auto-advance.
+- Respects `prefers-reduced-motion` (draws a single static frame) and pauses `requestAnimationFrame` automatically via `IntersectionObserver` and `document.hidden`.
+
+---
+
+## Phase 7B — Dark-Only Obsidian Redesign, Radar Shader & 120fps Decoupled Motion
+
+### 1. Pure dark obsidian theme & typography scale
+
+- **Dark-only commitment (`src/theme/colors.ts`, `src/theme/useTheme.ts`):** Removed the light/dark toggle (`isDark: true` unconditionally) and standardized on deep obsidian surfaces (`#0A0B0D` background, `#14161A` surface, `#1D2026` surfaceMuted, `#262A32` border) paired with `buildDarkThemeColors(orbTheme)` for dynamic accent, soft-accent, contrast-aware `accentText`, and `glowColor` tokens.
+- **Persisted preferences (`src/core/database/DatabaseManager.ts`, `src/core/state/appStore.ts`):** Added an `app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)` SQLite table via `getSetting` / `setSetting` to persist `orb_theme` and `haptics_enabled` offline without altering migration version numbers.
+- **Minimal Swiss typography scale (`src/theme/typography.ts`):** Centralized `TYPOGRAPHY` tokens (`screenTitle` 23/600, `detailTitle` 20/600, `sectionTitle` 14.5/600, `rowTitle` 15.5/600, `body` 14/400, `caption` 12.5/400, `micro` 11.5/500), capping max heading weight at `600` with subtle negative tracking (`-0.4` to `-0.1`) so screens feel calm and editorial rather than poster-heavy.
+- **Swipeable 4-tab floating dock (`src/app/(tabs)/_layout.tsx`, `src/components/FloatingTabBar.tsx`, `src/app/(tabs)/alerts.tsx`):**
+  - Replaced static bottom tabs with `TopTabs` (`expo-router/js-top-tabs`, `tabBarPosition="bottom"`, `swipeEnabled: true`) backed by `react-native-pager-view`.
+  - Promoted Alerts from a standalone modal (`src/app/alerts.tsx`) to the 3rd swipeable tab (`src/app/(tabs)/alerts.tsx` — **Requests**), consolidating Nearby connection requests, 1-to-1 pair requests from group peers, and group invites under a single unread badge.
+  - `FloatingTabBar` interpolates its `slidingHighlight` pill directly from the pager's native `position` animated value (`i * ITEM_STEP`, where `ITEM_STEP = 54 + 8 = 62`) and triggers `HapticsManager.selection()` on index change.
+
+### 2. Circular space-time dot-matrix Radar shader & smooth aura fade (`src/components/RadarCanvas.tsx`)
+
+- **`DOT_GRID_SKSL`:** A second cached SkSL `RuntimeEffect` renders a `22.0`px spaced dot matrix behind the Radar with:
+  - A subtle gravitational lens warp (`bend = 1.0 - 0.16 * exp(-r * r * 2.6)`) curving dots gently inward toward the orb.
+  - A pure circular ring mask (`centerFade = smoothstep(0.54, 0.78, r)`, `outerFade = smoothstep(1.0, 0.74, r)`) keeping pure `#0A0B0D` behind the sphere and fading smoothly into the viewport edges.
+  - An outward circular radar wave (`wavePhase = fract(u_time * 0.24)`) that illuminates dots and blends toward `u_accent`, gated by `u_waveStrength`.
+- **Coordinated aura & pause fade:** The ambient multi-stop `radial-gradient` aura (`auraMaster` multiplied by `auraOpacity` and `auraScale`), the two `SoftPulseWave` rings, the `DotGridBackground` wave, and `OrbShaderCanvas` (`hideAuraWhenInactive`) all share matched `950 ms` fade-in / `900 ms` fade-out cubic curves and only cancel animations or stop frame callbacks after the fade finishes.
+- **No swipe flicker in `ViewPager2`:** `RadarCanvas` deliberately keys `isActive = isDiscovering` rather than `isFocused` so swiping between Radar and Chats never causes the orb or dot grid to snap-reset mid-gesture.
+
+### 3. 120fps decoupled GPU sheet + orb scaling (`src/app/(tabs)/index.tsx`, `src/components/ConnectedDevicesSheet.tsx`)
+
+Previously, expanding a bottom sheet via React state forced JS re-renders and layout recalculations across the entire Radar screen on every drag frame.
+
+- `RadarScreen` allocates two Reanimated `SharedValue`s — `sheetProgress` (`0` collapsed → `1` expanded) and `sheetExpandedHeight` — and passes both to `ConnectedDevicesSheet` and `RadarCanvas`.
+- `ConnectedDevicesSheet` binds a `Gesture.Exclusive(panGesture, tapGesture)` on the sheet handle. Pan updates compute `sheetProgress.value` purely inside a UI-thread worklet and release into `withSpring(target, { damping: 32, stiffness: 320, mass: 0.85, overshootClamping: true, velocity })`.
+- `RadarCanvas` subscribes to the exact same `SharedValue`s via two GPU-only `useAnimatedStyle` worklets:
+  - `radarTransformStyle`: shifts the orb, aura, waves, and peer bubbles upward by `-sheetProgress.value * (sheetExpandedHeight.value * 0.5)` and scales smoothly from `1` down to `0.72`.
+  - `dotGridShiftStyle`: translates the dot-matrix canvas upward in lockstep without resizing the Skia backing surface (avoiding expensive GPU texture reallocations during drag).
+- `RadarScreen` also wraps the Radar viewport in a pull-down `Gesture.Pan()` (`PULL_THRESHOLD = 44`, `PULL_MAX = 64`) that triggers `NetworkingCoordinator.triggerDiscoveryScan(profile)` with medium haptic feedback.
+
+### 4. Single-canvas GPU Skia splash screen (`src/components/AnimatedSplash.tsx`, `src/components/pulseLogoDots.ts`)
+
+The initial splash animation (`4e9d68f`) rendered **262 individual React Native `<View>` dots** across 8 `<Animated.View>` ring wrappers with 16 independent Reanimated animations — right in the middle of cold-start SQLite and Keystore bootstrapping.
+
+Stage 7 rewrote `AnimatedSplash.tsx` as a **single GPU Skia `<Canvas>`**:
+
+- **Volumetric mist backdrop (`SPLASH_MIST_SKSL`):** a lightweight 3-octave FBM shader fades in behind the logo (`mistReveal`, `900 ms`) while `useFrameCallback` ticks `mistTime`.
+- **Pre-baked `SkPath` rings (`getLogoRingPaths`):** the 262 normalized dots in `PULSE_LOGO_DOTS` (across `RING_COUNT = 8` concentric rings) are grouped once into cached `corePath` (`#F5F6F8`) and `haloPath` (`#4A505C`) `SkPath` objects via `Skia.PathBuilder.Make().addCircle(...)`. That collapses 262 native views into at most 16 GPU path draw calls inside one canvas.
+- **Single linear formation driver:** one `formation` `SharedValue` (`0 → 1` over `FORMATION_DURATION_MS = 1150`) drives every `SplashRing` via `useDerivedValue` (`start = ringIndex * 0.065`, `span = 0.54`, cubic-out easing, `scale: 1.36 → 1.0`, alternating ±0.1 rad counter-rotation), followed by a subtle `logoBreath` (`1 → 1.032 → 1`) settle pulse.
+- **Deterministic handoff (`src/app/_layout.tsx`):** `SplashScreen.hideAsync()` clears the static OS splash immediately while `AnimatedSplash` stays mounted for at least `MIN_DISPLAY_MS = 1550` **and** until `readyToDismiss={isBootstrapped}` turns true, then exits with a `360 ms` scale-up (`1.035`) and opacity fade.
+
+---
+
+## Phase 7C — Messaging Craft: Typing Indicators, Haptics & WhatsApp-Style Chat Bubbles
+
+### 1. Ephemeral typing indicators (`typingStore.ts`, `useTypingEmitter.ts`, `TypingDotsBubble.tsx`, `SyncCoordinator.ts`)
+
+- **Protocol (`src/core/networking/protocol/messages.ts`):** Added `TYPING` to `PulseEventType` with Zod schema `{ isTyping: z.boolean(), groupId: z.string().min(1).optional() }`. Typing frames are strictly ephemeral and never persisted to SQLite.
+- **Throttled emitter (`src/hooks/useTypingEmitter.ts`):**
+  - Sends `isTyping: true` immediately on the first non-whitespace keystroke.
+  - Heartbeats every `HEARTBEAT_MS = 2500` ms while the user keeps typing.
+  - Emits `isTyping: false` after `IDLE_TIMEOUT_MS = 2200` ms of inactivity, when the draft is cleared, immediately on send (`notifySent`), or on screen unmount.
+  - For groups, `SyncCoordinator.sendGroupTypingStatus()` fans out `TYPING` envelopes only to `ACTIVE` members with a completed Nearby handshake.
+- **TTL-protected store (`src/core/state/typingStore.ts`):**
+  - Tracks `directTyping[peerId]` and `groupTyping[groupId][senderId]` with an automatic `TYPING_TTL_MS = 4500` ms expiry timer per peer/group pair. If a peer walks out of Bluetooth/Wi-Fi range mid-sentence, the indicator self-clears cleanly within 4.5 seconds.
+  - Receiving a `MESSAGE` immediately clears `directTyping` for that peer, and `clearPeer(peerId)` purges all direct and group typing timers on disconnect.
+- **UI (`src/components/TypingDotsBubble.tsx`, `src/app/(tabs)/chats.tsx`):** Renders a 3-dot staggered Reanimated bubble (`0 / 160 / 320 ms` delays) in `FlashList`'s `ListFooterComponent` and live `"typing…"` / `"<Name> is typing…"` status text inside the Chats list.
+
+### 2. Resilient tactile haptics (`src/core/haptics/HapticsManager.ts`)
+
+- Wraps `expo-haptics` behind a **lazy `require("expo-haptics")`** cached in `getNativeHaptics()`. If an OTA JavaScript update or dev-client bundle loads onto an older native APK built before `expo-haptics` was linked, it degrades gracefully to React Native's `Vibration.vibrate(...)` instead of crashing at module evaluation time.
+- Exposes five semantic presets (`selection`, `light`, `medium`, `success`, `warning`), using Android's native `performAndroidHapticsAsync(AndroidHaptics.Virtual_Key)` for crisp dock/theme selection clicks, all gated by the `hapticsEnabled` toggle in `Profile`.
+
+### 3. WhatsApp-style chat bubbles & emoji-only rendering (`src/app/chat/[id].tsx`, `src/app/group/[id]/index.tsx`, `src/utils/emoji.ts`, `src/components/VoiceNoteBubble.tsx`)
+
+- **2-minute sender grouping:** Consecutive messages from the same sender within `GROUP_COLLAPSE_WINDOW_MS = 120_000` tighten spacing (`bubbleRowTight` `marginTop: 2.5` vs `bubbleRowSpaced` `marginTop: 9`), omit the directional tail corner (`borderBottomRightRadius: 4` / `borderBottomLeftRadius: 4`), and hide repeated sender names in group threads.
+- **Dynamic contrast luminance (`isDarkHex`):** Because accent colors range from bright monochrome silver (`#F5F6F8` with dark `#0A0B0D` text) to deep cobalt/crimson (`#3B82F6`/`#EF4444` with `#FFFFFF` text), both chat screens and `VoiceNoteBubble.tsx` compute perceived luminance (`0.299 * r + 0.587 * g + 0.114 * b < 128`) on `colors.accentText` to pick crisp icon wells, waveform track tints, and timestamp opacity on outgoing bubbles.
+- **Borderless emoji-only bubbles (`src/utils/emoji.ts`):** `isEmojiOnlyMessage()` tests trimmed text (max 32 UTF-16 units, whitespace stripped) against a Unicode regex covering `\p{Extended_Pictographic}`, ZWJ sequences, Fitzpatrick skin-tone modifiers, keycap sequences, and regional-indicator flags (1 to 3 clusters). Matching messages render borderless at `fontSize: 36` with a floating pill timestamp (`emojiTimePill`).
+- **VoiceNoteBubble inline metadata:** Updated `VoiceNoteBubble` to accept `trailingMeta` so timestamp + delivery ticks sit flush inside the voice card footer alongside elapsed duration and file size.
+
+---
+
+## Phase 7D — Symmetric Unpair, Replay Watermark & Group-to-Direct Pairing
+
+### 1. Scoped `PEER_UNPAIRED` & offline forget recovery (`src/core/networking/NetworkingCoordinator.ts`)
+
+Unpairing in an offline P2P app with both 1-to-1 chats and shared groups introduces two tricky consistency problems:
+
+1. **Shared-group preservation:** `forgetPeer(userId, scope)` now accepts `scope: "DIRECT_ONLY" | "ALL"` (defaulting to `"ALL"` if no shared active groups exist).
+   - Under `"ALL"`, Pulse first flushes `GROUP_MEMBER_LEAVE` tombstones for every shared group while the link is still active, sends `PEER_UNPAIRED` (`{ reason: "FORGOT_DEVICE", scope }`), waits `400 ms` for transport flush, then disconnects, clears local peer/chat rows, and restarts discovery.
+   - Under `"DIRECT_ONLY"`, both sides symmetrically delete the 1-to-1 peer row (`UserRepository.deletePeer`) and 1-to-1 messages, downgrade group member trust to `GROUP_INTRODUCED`, and **keep the Nearby session alive** (`keepGroupLink`) so shared group messaging continues uninterrupted.
+2. **Offline forget asymmetry (`HELLO.isFreshPair`):** If Device A forgets Device B while B is out of range, B never receives `PEER_UNPAIRED`. When A later sees B on Radar as a stranger and taps Connect, `sendHello()` sets `isFreshPair = !trustedMatch && !hasSharedGroup`. When B receives a `HELLO` with `isFreshPair: true` from a peer B still marks `isTrusted`, B immediately recognizes that the remote side forgot it, symmetrically wipes its stale 1-to-1 state, disconnects, and restarts discovery so the next request triggers a clean mutual Accept/Decline handshake.
+
+### 2. Preventing post-unpair message resurrection (`sinceTimestamp` watermark)
+
+After unpairing and re-pairing, `MessageRepository.getMaxSequenceForSender()` starts back at `0`. If one device somehow retained older pre-unpair messages, a raw `SYNC_REQUEST` with `lastReceivedSequence: 0` would pull deleted history back into the fresh chat.
+
+- `SyncCoordinator.sendSyncRequest()` now attaches `sinceTimestamp: peer?.createdAt ? Math.max(0, peer.createdAt - 5000) : undefined` (allowing 5 seconds of clock skew around the new pairing timestamp).
+- On receiving `SYNC_REQUEST`, `SyncCoordinator` filters candidate rows with `missing.filter((m) => m.createdAt >= since)` before batching `SYNC_RESPONSE`.
+
+### 3. In-group 1-to-1 pairing (`PAIR_REQUEST` / `PAIR_ACCEPT` / `PAIR_DECLINE` / `PAIR_CANCEL`)
+
+Peers connected over a shared group link can promote to a trusted 1-to-1 pair directly from the **Active nearby** sheet or group info without going back to Radar:
+
+- Includes **simultaneous glare auto-accept** (if both sides tap Pair and public keys match, both commit trust immediately).
+- Enforces a `45_000 ms` request timeout (`PAIR_REQUEST_TIMEOUT_MS`) and a `30_000 ms` anti-spam cooldown after a decline (`PAIR_DECLINE_COOLDOWN_MS`).
+- If `PAIR_ACCEPT` arrives after the requester already cancelled or timed out, the requester sends a `PEER_UNPAIRED` (`scope: "DIRECT_ONLY"`) rollback envelope so trust never ends up one-sided.
+
+---
+
+## Bugs hit and how we fixed them
+
+| Bug / symptom | Root cause | Fix |
+| --- | --- | --- |
+| Inline message timestamps overlapped text, wrapped unpredictably, or left ghost gaps on Android | The classic React Native WhatsApp trick — nesting an invisible spacer `<Text style={{ opacity: 0 }}>` inside the message `<Text>` for an absolutely positioned timestamp — miscomputes line breaks and span opacity inconsistently inside Android `ReactTextView` / `SpannableString`, especially across OEM font scales | Replaced nested-Text spacers with pure Flexbox wrapping (`textInlineWrap`: `flexDirection: "row"`, `flexWrap: "wrap"`, `alignItems: "flex-end"`, `justifyContent: "flex-end"`, `columnGap: 8`) pairing `bubbleText` (`flexShrink: 1`) with `textTimeInline` (`marginLeft: "auto"`). Short messages place the timestamp on the same line; multi-line messages wrap it cleanly onto the bottom-right line |
+| Inline photo bubbles had an unwanted 11px/7px border frame around the image despite `padding: 0` | In React Native's Yoga layout engine, directional shorthands (`paddingHorizontal`, `paddingVertical` on `styles.bubble`) take **higher specificity** than `padding: 0` on `styles.imageBubble`, regardless of array order | Explicitly zeroed `padding: 0`, `paddingHorizontal: 0`, and `paddingVertical: 0` in `styles.imageBubble` in both `src/app/chat/[id].tsx` and `src/app/group/[id]/index.tsx`, and moved timestamps onto a translucent bottom-right `imageTimePill` overlay |
+| Accepting a connection request on the Requests tab sometimes pushed the same `/chat/[id]` screen twice | Moving Alerts from a popped modal (`router.replace`) into a persistent `TopTabs` screen kept `AlertsScreen` mounted; multiple `onPeerSessionReady` callbacks for the same `endpointId` re-triggered `router.push` | Added a `redirectedEndpointsRef = useRef<Set<string>>(new Set())` guard in `src/app/(tabs)/alerts.tsx` that marks `epId` before navigating, removes the entry from `acceptedMap`, and resets `epId` only on a new `handleAccept` |
+| Cold-start splash dropped frames on mid-range Android phones while SQLite & Keystore initialized | The original `AnimatedSplash.tsx` mounted 262 individual React Native `<View>` dots across 8 `<Animated.View>` rings with 16 concurrent Reanimated timers | Replaced all 262 views with a single Skia `<Canvas>` drawing 8 pre-baked `SkPath` ring pairs + a 3-octave FBM mist shader driven by one linear `formation` `SharedValue` |
+| Swiping between Radar and Chats caused a brief animation snap/flash | Tying `RadarCanvas` animations to `isFocused` restarted/cancelled Reanimated loops mid-swipe inside `ViewPager2` | Drove `RadarCanvas` purely from `isDiscovering` and smoothly ramped shader `speed` + `u_aura` over 900ms before stopping `useFrameCallback` |
+| Unpairing while a peer was offline left the remote phone permanently stuck in a broken "trusted" state (and re-pairing risked replaying old messages) | The offline peer never received `PEER_UNPAIRED`, and fresh `SYNC_REQUEST` sent `lastReceivedSequence: 0` without a time floor | Added `HELLO.isFreshPair` to trigger symmetric wipe on reconnect, and added `SYNC_REQUEST.sinceTimestamp` (`peer.createdAt - 5000`) to block pre-unpair history replay |
+| Adding `expo-haptics` broke JS-only dev-client reloads on older native APKs | Static `import * as Haptics from "expo-haptics"` threw during module evaluation when the native binary lacked the module | Lazy-loaded `expo-haptics` inside `try { require("expo-haptics") }` in `HapticsManager.ts` with a `Vibration.vibrate()` fallback |
+
+---
+
+## Verification
+
+- `pnpm run typecheck` (`tsc --noEmit`): passed with 0 errors across all Skia shader components, theme tokens, typing protocol, and chat screens.
+- Physical Android device verification (Vivo V2356 + Motorola Edge 60 Pro):
+  - Verified smooth 60–120fps drag scaling between `ConnectedDevicesSheet` and `RadarCanvas` with zero React re-renders and zero `ViewPager2` tab-swipe flicker across all 4 tabs.
+  - Verified all 10 SkSL orb presets on Radar and Profile, smooth 900ms aura deceleration on pause, and single-canvas Skia splash convergence on cold start.
+  - Verified real-time typing dots in both 1-to-1 and group chats plus 4.5s TTL expiry on sudden radio drop.
+  - Verified `DIRECT_ONLY` vs `ALL` symmetric unpair, offline-forget `isFreshPair` recovery, and `sinceTimestamp` replay filtering.
+  - Verified inline timestamp wrapping, edge-to-edge photo bubbles, and borderless 1–3 emoji bubbles across short, long, and multi-line messages.
+
+---
+
+## Interview talking points
+
+1. **Why Skia SkSL `RuntimeEffect` (and raw WebGL2 on web) over Lottie, GIFs, or Three.js?** Procedural fragment shaders eliminate multi-megabyte raster loops and Three.js's scene-graph/GL-surface overhead. A single compiled SkSL shader gives us 10 resolution-independent 3D-lit themes with analytical SDF emblems and dynamic uniform control (`u_time`, `u_aura`, `u_intensity`), runs inside Skia's native compositor alongside Reanimated worklets with zero JS-thread cost, and stops its frame callback completely when paused so idle GPU usage drops to zero.
+2. **How do you keep a draggable bottom sheet and a live GPU shader canvas locked at 120fps?** Decouple them via shared Reanimated `SharedValue`s (`sheetProgress`, `sheetExpandedHeight`) mutated inside UI-thread gesture worklets — zero React state updates during drag. Drive the Radar orb and dot-matrix container purely with GPU transform matrices (`translateY`, `scale`) rather than resizing the Skia `<Canvas>` layout dimensions, which avoids reallocating GPU backing textures on every frame.
+3. **Why did you rewrite the splash screen from 262 React Native `<View>` dots to a single Skia `<Canvas>`?** Cold startup is the worst possible moment to flood the UI/Shadow threads with 262 native views and 16 animations while SQLite and Android Keystore are initializing. Pre-baking those 262 circles into 8 cached `SkPath` pairs inside one `<Canvas>` driven by a single linear `SharedValue` cut view count by ~99% and made startup visibly smoother.
+4. **Why did Android break the classic WhatsApp inline timestamp trick, and how does `flexWrap: "wrap"` solve it?** Nesting an invisible `<Text style={{ opacity: 0 }}>` spacer inside `<Text>` relies on platform text-span layout assumptions that break across Android OEM font scalers and `SpannableString` metrics. A flex row with `flexWrap: "wrap"`, `flexShrink: 1` on the message text, and `marginLeft: "auto"` on the metadata container gives native Flexbox deterministic layout: short messages share one line, and wrapped lines place the timestamp cleanly at the bottom-right with zero overlap.
+5. **What is the Yoga padding specificity gotcha on React Native image bubbles?** Yoga treats `paddingHorizontal` and `paddingVertical` as more specific than `padding`, so `{ padding: 0 }` in a later style object will **not** override `paddingHorizontal: 11` from a base bubble style. Explicitly resetting `paddingHorizontal: 0` and `paddingVertical: 0` removes the unwanted frame cleanly.
+6. **How do you handle symmetric unpairing when the other peer is offline in a serverless P2P app?** When online, `PEER_UNPAIRED` wipes both sides immediately (optionally with `scope: "DIRECT_ONLY"` to preserve shared group links). When offline, the unpairing device cannot deliver `PEER_UNPAIRED`, so on future reconnection its `HELLO` carries `isFreshPair: true`. If the remote peer still holds a trusted record for that sender, it detects the asymmetry, wipes its stale state symmetrically, and forces a fresh Accept/Decline handshake — while `SYNC_REQUEST.sinceTimestamp` (`peer.createdAt - 5000`) ensures pre-unpair history can never be replayed.
+7. **How do you prevent stuck typing indicators over flaky P2P radios?** Combine three layers: sender-side debounced heartbeats (`2.5 s` interval, `2.2 s` idle stop, immediate stop on send/unmount), receiver-side per-peer TTL timers (`4.5 s` auto-expiry in `useTypingStore`), and immediate clearing on incoming `MESSAGE` or transport disconnect.

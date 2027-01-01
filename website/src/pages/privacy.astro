@@ -3,7 +3,6 @@ import { Image } from "astro:assets";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import Footer from "../components/sections/Footer.astro";
 import pulseLogo from "../assets/images/pulse-logo.png";
-import { GITHUB_URL } from "../data/content";
 
 const lastUpdated = "January 1, 2027";
 ---
@@ -28,14 +27,6 @@ const lastUpdated = "January 1, 2027";
       </a>
 
       <div class="nav-actions">
-        <a
-          href={GITHUB_URL}
-          target="_blank"
-          rel="noreferrer"
-          class="btn btn-sm btn-ghost"
-        >
-          GitHub
-        </a>
         <a href="/" class="btn btn-sm btn-dark">Back home</a>
       </div>
     </div>
@@ -49,7 +40,7 @@ const lastUpdated = "January 1, 2027";
           Built to stay <em>off</em> the cloud.
         </h1>
         <p class="privacy-lead">
-          Pulse is a free, open-source offline messaging app for Android
+          Pulse is a free offline messaging app for Android
           developed by Anmol Kumar at Zarasana Design &amp; Development Studio.
           We do not operate message servers, require user accounts, or collect
           personal data.
@@ -241,11 +232,6 @@ const lastUpdated = "January 1, 2027";
           <p>
             If we ever update this privacy policy, we will revise the &ldquo;Last
             updated&rdquo; date above and publish the changes on this page.
-            Because Pulse is open source, you can inspect the source code at{" "}
-            <a href={GITHUB_URL} target="_blank" rel="noreferrer">
-              github.com/AnmolDotX/pulse-chat
-            </a>
-            .
           </p>
           <p>
             Questions or privacy inquiries can be directed to{" "}
@@ -253,7 +239,11 @@ const lastUpdated = "January 1, 2027";
             <a href="https://zarasana.com" target="_blank" rel="noreferrer">
               Zarasana Design &amp; Development Studio
             </a>{" "}
-            or by opening an issue on GitHub.
+            or by email at{" "}
+            <a href="mailto:connectwithzarasana@gmail.com">
+              connectwithzarasana@gmail.com
+            </a>
+            .
           </p>
         </section>
       </article>

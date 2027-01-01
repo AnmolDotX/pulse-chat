@@ -1,0 +1,235 @@
+---
+title: "Stage 6 LLD: Offline Group Chat, Signed Gossip & Scoped Peer Lifecycle"
+description: Low-level design for P2P_CLUSTER opportunistic mesh linking, SQLite v2 group tables, Keystore ECDSA canonical signing, CRDT membership, hybrid Lamport/vector-clock gossip sync, peer-assisted file pull, and group/1-to-1 trust isolation.
+---
+
+# Stage 6 LLD: Offline Group Chat, Signed Gossip & Scoped Peer Lifecycle
+
+This document specifies the low-level contracts introduced in **Stage 6** across Android Keystore signing, SQLite v2 persistence, signed group wire envelopes, pairwise vector-clock gossip, peer-assisted media streaming, and decoupled 1-to-1 vs group peer lifecycles. For the step-by-step implementation narrative and real-world bug fixes, see [07-stage-6-offline-group-chat](../../implementation-walkthrough/07-stage-6-offline-group-chat.mdx).
+
+---
+
+## 1. `P2P_CLUSTER` Topology & Opportunistic Auto-Connect Mesh
+
+`NearbyConnectionManager.kt` configures Google Nearby Connections with `Strategy.P2P_CLUSTER`, enabling simultaneous advertising and discovery alongside multiple concurrent peer-to-peer links. In 1-to-1 chat, links open only on explicit user action; for groups, `NetworkingCoordinator.ts` forms a bounded background mesh among nearby members of shared active groups.
+
+```mermaid
+flowchart TD
+    Found["onEndpointFound (decode 8-char idHint)"] --> CheckTrusted{"Matches 1-to-1 trustedPeers?"}
+    CheckTrusted -->|Yes| InRange1["Mark inRangePeerEndpoints (manual or user reconnect)"]
+    CheckTrusted -->|No| CheckGroup{"GroupRepository.findKnownGroupMemberByHint?"}
+    CheckGroup -->|No| Stranger["Upsert nearbyStrangers on Radar"]
+    CheckGroup -->|Yes| InRangeG["Mark inRangePeerEndpoints"]
+    InRangeG --> TieBreak{"selfId < peerUserId?"}
+    TieBreak -->|No| WaitPassive["Wait passively for peer to initiate"]
+    TieBreak -->|Yes| Guards{"Not paused/backoff & active+outgoing < 4?"}
+    Guards -->|Yes| Queue["Enqueue staggered requestConnection (400 ms)"]
+    Guards -->|No| Skip["Skip for now; gossip retries on next scan"]
+
+    WaitPassive --> Incoming["onConnectionInitiated (incoming)"]
+    Incoming --> AutoAccept["Silent acceptConnection (no 4-digit prompt)"]
+    Queue --> Hello["HELLO / HELLO_ACK (verify publicKey vs group_members)"]
+    AutoAccept --> Hello
+```
+
+### Mesh, Gossip & Lifecycle Constants
+
+| Constant | Value | File | Purpose |
+| --- | --- | --- | --- |
+| `MAX_GROUP_MEMBERS` | `16` | `protocol/groups.ts` | Upper bound on active + invited members per group |
+| `MAX_GROUP_NAME_LENGTH` | `40` | `protocol/groups.ts` | Maximum UTF-16 length for group names |
+| `MAX_GROUP_MESSAGE_CHARS` | `8_000` | `protocol/groups.ts` | Maximum text characters per `GROUP_MESSAGE` |
+| `GROUP_SYNC_BATCH_MAX_BYTES` | `28_672` (28 KB) | `protocol/groups.ts` | UTF-8 batch ceiling (`1_024` B headroom inside `32_768` B control limit) |
+| `MAX_MISSING_SEQS_PER_MEMBER` | `32` | `GroupRepository.ts` | Cap on explicit sequence gaps reported above contiguous watermark |
+| `MAX_CONCURRENT_AUTO_LINKS` | `4` | `NetworkingCoordinator.ts` | Maximum simultaneous active + outgoing links for group auto-connect |
+| `AUTO_CONNECT_STAGGER_MS` | `400` ms | `NetworkingCoordinator.ts` | Delay between queued background `requestConnection()` calls |
+| `SYNC_COOLDOWN_MS` | `2_000` ms | `GroupSyncCoordinator.ts` | Per-`(peerId, groupId)` minimum interval between automatic sync requests |
+| `GOSSIP_DEBOUNCE_MS` | `750` ms | `GroupSyncCoordinator.ts` | Debounce delay before forwarding newly inserted deltas to other connected members |
+| `MAX_CONCURRENT_GROUP_STREAMS` | `2` | `GroupFileTransferService.ts` | Maximum concurrent `(fileId, recipientId)` 256 KB upload streams |
+| `PAIR_REQUEST_TIMEOUT_MS` | `45_000` ms | `NetworkingCoordinator.ts` | TTL for incoming/outgoing 1-to-1 pair requests over a group link |
+| `PAIR_DECLINE_COOLDOWN_MS` | `30_000` ms | `NetworkingCoordinator.ts` | Cooldown suppressing repeat `PAIR_REQUEST` spam after a decline |
+| `MANUAL_DISCONNECT_PAUSE_MS` | `300_000` ms (5 min) | `NetworkingCoordinator.ts` | Sender-side pause preventing `enqueueGroupAutoConnect` after manual Disconnect |
+| `REMOTE_DISCONNECT_BACKOFF_MS` | `30_000` ms | `NetworkingCoordinator.ts` | Receiver-side backoff after clean disconnect so auto-link does not ping-pong |
+
+---
+
+## 2. SQLite v2 Schema, CRDT Roster & Causal Ordering
+
+`src/core/database/migrations.ts` bumps `DATABASE_VERSION = 2` (`PRAGMA user_version = 2`) and adds eight tables under `MIGRATION_V2_SQL`:
+
+| Table | Primary / Unique Keys | Core Columns | Key Indexes & Invariants |
+| --- | --- | --- | --- |
+| `groups` | `id` (PK) | `name`, `avatar_type`, `avatar_value`, `creator_id`, `invite_policy`, `local_status`, `invited_by`, `membership_epoch`, `meta_lamport_ts`, `meta_updated_by`, `lamport_clock`, `is_muted`, `created_at`, `updated_at` | `idx_groups_status_updated(local_status, updated_at DESC)` |
+| `group_members` | `(group_id, user_id)` (PK) | `display_name`, `avatar_type`, `avatar_value`, `public_key`, `trust_source`, `key_mismatch_warning`, `role`, `state`, `state_epoch`, `state_lamport_ts`, `updated_by`, `last_event_id`, `invite_delivered`, `joined_at`, `updated_at` | **No FK to `users(id)`** (`UserRepository.deletePeer` safe); `idx_group_members_user`; partial `idx_group_members_pending_invites` (`WHERE state = 'INVITED' AND invite_delivered = 0`) |
+| `group_events` | `event_id` (PK) | `group_id`, `event_type`, `actor_id`, `target_user_id`, `member_epoch`, `lamport_ts`, `created_at`, `data_json`, `origin_signature` | `idx_group_events_group_lamport(group_id, lamport_ts ASC)`; `ON DELETE CASCADE` from `groups` |
+| `group_messages` | `id` (PK), `UNIQUE(group_id, sender_id, sender_seq)` | `group_id`, `sender_id`, `sender_seq`, `lamport_ts`, `message_type`, `content`, `file_id`, `origin_signature`, `received_via_relay`, `local_read_at`, `created_at`, `received_at` | `idx_group_messages_order(group_id, lamport_ts ASC, created_at ASC, id ASC)`; `idx_group_messages_vector(group_id, sender_id, sender_seq ASC)`; partial `idx_group_messages_unread` |
+| `group_message_receipts` | `(message_id, recipient_id)` (PK) | `group_id`, `status` (`PENDING` / `DELIVERED` / `READ`), `delivered_at`, `read_at`, `updated_at` | Partial `idx_group_receipts_pending_peer` (`WHERE status = 'PENDING'`); `idx_group_receipts_group_status` |
+| `group_file_assets` | `file_id` (PK) | `group_id`, `message_id`, `owner_id`, `file_name`, `mime_type`, `file_size`, `checksum_sha256`, `chunk_size` (`262144`), `total_chunks`, `transferred_chunks`, `local_uri`, `local_status`, `duration_ms`, `thumbnail_base64`, `completed_at` | `idx_group_file_assets_group(group_id, local_status)` (`AVAILABLE_REMOTE` through `COMPLETED`) |
+| `group_file_deliveries` | `(file_id, recipient_id)` (PK) | `next_chunk_index`, `transferred_chunks`, `transfer_status`, `updated_at` | Tracks independent per-peer upload cursors from one local asset |
+| `group_file_chunks` | `(file_id, chunk_index)` (PK) | `byte_offset`, `chunk_size`, `checksum_sha256`, `status` (`PENDING` / `IN_FLIGHT` / `COMPLETED`), `updated_at` | Resumable download checkpoints per 256 KB slice |
+
+### CRDT Join-Semilattice & Metadata LWW (`GroupRepository.ts`)
+
+1. **Anti-resurrection member merge (`shouldRemoteMemberWin`):** Departed or removed rows are retained as tombstones. A remote snapshot overwrites a local `group_members` row iff it wins under the strict lexicographic tuple:
+   - `stateEpoch` (higher wins — incremented on every re-invite, accept, decline, leave, or remove),
+   - `stateLamportTs` (higher wins),
+   - `STATE_PRECEDENCE[state]` (`INVITED = 1`, `ACTIVE = 2`, `DECLINED = 3`, `LEFT = 4`, `REMOVED = 5`),
+   - `lastEventId` (lexicographic UUID tie-breaker).
+   When `upsertMemberWithCrdt` mutates state, `groups.membership_epoch` increments atomically so peers detect roster divergence in O(1) during `GROUP_SYNC_REQUEST`.
+2. **Trust preservation:** Merging a remote `GROUP_INTRODUCED` snapshot never downgrades a local `SELF` or `DIRECT_TOFU` `trust_source`, and sets `key_mismatch_warning = 1` if `existing.publicKey !== member.publicKey`.
+3. **Metadata LWW (`updateGroupMetadataLww`):** Group `name`, `avatar_value`, and `invite_policy` converge via `(metaLamportTs, metaUpdatedBy)`.
+4. **Leaderless admin fallback (`getEffectiveRole`):** If no `ACTIVE` member holds `CREATOR` or `ADMIN`, every device deterministically resolves the lexicographically smallest `ACTIVE` `userId` as `ADMIN`.
+
+### Hybrid Causal Ordering Contract
+
+- **Local allocation (`allocateLocalMessageMeta`):** Runs inside a serialized SQLite transaction, computing `lamportTs = groups.lamport_clock + 1` and `senderSeq = COALESCE(MAX(sender_seq), 0) + 1` for `(groupId, selfId)`.
+- **Remote clock advance (`insertGroupMessageIdempotent` / `recordGroupEvent`):** Updates `groups.lamport_clock = MAX(lamport_clock, remote.lamportTs)` on every newly inserted message or event. Any reply authored after observing message `M` is therefore guaranteed `reply.lamportTs > M.lamportTs` even if the replier's wall clock is behind `M.createdAt`.
+- **Total transcript order:** Concurrent messages created offline with identical `lamportTs` are ordered deterministically by `(lamport_ts ASC, created_at ASC, id ASC)` in SQLite (`getGroupMessages`) and `a.id.localeCompare(b.id)` in `getMissingMessagesForPeer`.
+
+---
+
+## 3. Android Keystore ECDSA Signatures & Canonical Formats
+
+### Native Crypto Bridge (`KeystoreIdentityManager.kt` → `NativePulseApisModule`)
+
+| Method | Signature | Implementation Details |
+| --- | --- | --- |
+| `signData` | `(data: string) => Promise<string>` | Loads `PrivateKeyEntry` (`pulse_identity_key_v1`, `secp256r1` in `AndroidKeyStore`), signs UTF-8 bytes with `SHA256withECDSA`, returns `Base64.NO_WRAP` DER signature |
+| `verifySignature` | `(publicKeyBase64: string, data: string, signatureBase64: string) => Promise<boolean>` | Reconstructs X.509 EC `PublicKey` via `KeyFactory.getInstance("EC")`, verifies `SHA256withECDSA`, returns `false` on mismatch or malformed input |
+
+### Canonical Signing Payloads (`src/core/networking/protocol/groups.ts`)
+
+Both builders pre-hash variable-length content with `Crypto.digestStringAsync(SHA256, ...)` so delimiters inside user text or JSON never create canonicalization ambiguities:
+
+```text
+# buildCanonicalGroupMessageSignString (text & file messages)
+v1|GMSG|<groupId>|<messageId>|<originSenderId>|<senderSeq>|<lamportTs>|<createdAt>|<messageType>|<sha256Hex(content)>|<fileChecksumSha256_or_empty>
+
+# buildCanonicalGroupEventSignString (membership & metadata events)
+v1|GEVT|<groupId>|<eventId>|<eventType>|<actorId>|<targetUserId_or_empty>|<memberEpoch>|<lamportTs>|<sha256Hex(dataJson)>
+```
+
+- **Verification gate:** `GroupSyncCoordinator` verifies `originSignature` against the author's stored `group_members.public_key` (and checks `!sender.keyMismatchWarning`) before persisting any `GROUP_MESSAGE`, `GROUP_SYNC_RESPONSE` item, `GROUP_INVITE`, `GROUP_INVITE_ACCEPT`/`DECLINE`, `GROUP_STATE_SYNC` event, or `GROUP_MEMBER_*` / `GROUP_META_UPDATE` mutation.
+
+---
+
+## 4. Wire Protocol Envelopes (`groups.ts`, `envelope.ts`, `files.ts`, `messages.ts`)
+
+All control envelopes use `PulseEnvelope` (`protocol: "pulse"`, `version: 1`) within `MAX_CONTROL_PAYLOAD_BYTES = 32_768`:
+
+| Event Type | Schema | Key Payload Fields | Purpose |
+| --- | --- | --- | --- |
+| `GROUP_INVITE` | `groupInvitePayloadSchema` | `group`, `members` (up to 16), `inviteEvent` | Delivers group snapshot, roster public keys, and signed invite proof |
+| `GROUP_INVITE_ACCEPT` | `groupInviteResponsePayloadSchema` | `groupId`, `event`, `responderProfile` | Signed transition from `INVITED` to `ACTIVE` |
+| `GROUP_INVITE_DECLINE` | `groupInviteResponsePayloadSchema` | `groupId`, `event`, `responderProfile` | Signed transition from `INVITED` to `DECLINED` |
+| `GROUP_STATE_SYNC` | `groupStateSyncPayloadSchema` | `group`, `members`, `events` (up to 32), `batchIndex`, `hasMore` | Reconciles LWW metadata, CRDT roster, and signed event proofs |
+| `GROUP_MEMBER_ADD` | `groupEventPayloadSchema` | `groupId`, `event`, `targetMember` | Broadcasts newly invited member snapshot to active peers |
+| `GROUP_MEMBER_LEAVE` | `groupEventPayloadSchema` | `groupId`, `event`, `targetMember` | Propagates signed `LEFT` tombstone (live or flushed on reconnect) |
+| `GROUP_MEMBER_REMOVE` | `groupEventPayloadSchema` | `groupId`, `event`, `targetMember` | Propagates admin/creator-signed `REMOVED` tombstone |
+| `GROUP_META_UPDATE` | `groupEventPayloadSchema` | `groupId`, `event` | Broadcasts signed name / avatar / `invitePolicy` update |
+| `GROUP_MESSAGE` | `groupMessagePayloadSchema` | `groupId`, `messageId`, `originSenderId`, `senderSeq`, `lamportTs`, `createdAt`, `messageType`, `content`, `fileMeta?`, `originSignature` | Live fan-out of a signed text or file-stub message |
+| `GROUP_MESSAGE_ACK` | `groupMessageAckPayloadSchema` | `groupId`, `messageIds` (1..64), `deliveredAt` | Confirms SQLite commit of up to 64 group messages |
+| `GROUP_READ_RECEIPT` | `groupReadReceiptPayloadSchema` | `groupId`, `readerId`, `readWatermarks` (`Record<senderId, seq>`), `readAt` | Marks all messages up to each sender's contiguous read sequence as `READ` |
+| `GROUP_SYNC_REQUEST` | `groupSyncRequestPayloadSchema` | `groupId`, `syncSessionId`, `membershipEpoch`, `metaLamportTs`, `vectorClock`, `missingSeqs`, `localReadWatermarks` | Requests missing deltas across all senders and piggybacks read watermarks |
+| `GROUP_SYNC_RESPONSE` | `groupSyncResponsePayloadSchema` | `groupId`, `syncSessionId`, `batchIndex`, `hasMore`, `messages`, `readWatermarksByReader?` | Streams 28 KB batches of signed missing messages (direct + relayed) |
+| `GROUP_FILE_REQUEST` | `groupFileRequestPayloadSchema` | `groupId`, `fileId`, `messageId`, `nextChunkIndex` | Pulls resumable 256 KB binary chunks from owner or peer-assisted seed |
+| `PAIR_REQUEST` | `pairRequestPayloadSchema` | `displayName`, `avatarType`, `avatarValue`, `publicKey`, `sharedGroupId?`, `sharedGroupName?` | Requests 1-to-1 TOFU pairing over an existing shared-group Nearby link |
+| `PAIR_ACCEPT` | `pairAcceptPayloadSchema` | `displayName`, `avatarType`, `avatarValue`, `publicKey` | Confirms mutual 1-to-1 trust without touching the radio link |
+| `PAIR_DECLINE` | `pairDeclinePayloadSchema` | `reason` (`"DECLINED"` / `"TIMEOUT"` / `"KEY_MISMATCH"`) | Rejects 1-to-1 pair request while keeping shared-group session alive |
+| `PAIR_CANCEL` | `pairCancelPayloadSchema` | `reason` (`"CANCELLED"`) | Withdraws pending outgoing 1-to-1 pair request |
+| `PEER_UNPAIRED` | `peerUnpairedPayloadSchema` | `reason` (`"FORGOT_DEVICE"`), `scope` (`"DIRECT_ONLY"` / `"ALL"`) | Scoped 1-to-1 trust revocation (keeps or drops shared-group link) |
+
+In addition, `typingPayloadSchema` (`protocol/messages.ts`) adds optional `groupId?: string`, and `FILE_CHUNK_META`, `FILE_ACK`, `FILE_RESUME`, `FILE_COMPLETE`, and `FILE_CANCEL` (`protocol/files.ts`) carry optional `groupId?: string` so `FileTransferService` and `GroupFileTransferService` partition traffic cleanly.
+
+---
+
+## 5. Pairwise Vector-Clock Gossip & Transitive Relay
+
+When disjoint subgroups reconnect (e.g. Alice and Bob chat while Charlie is out of range, then Alice disconnects and Bob meets Charlie), `GroupSyncCoordinator` achieves transitive convergence without central servers:
+
+```mermaid
+sequenceDiagram
+    participant A as "Alice (Offline in Leg 2)"
+    participant B as "Bob (Relay Peer)"
+    participant C as "Charlie (Reconnecting)"
+
+    Note over A,B: Leg 1 — Alice & Bob connected
+    A->>B: GROUP_MESSAGE (originSenderId=A, seq=4, lamport=12, sig_A)
+    B->>B: Verify sig_A -> SQLite commit
+    B-->>A: GROUP_MESSAGE_ACK ([msgId])
+
+    Note over B,C: Leg 2 — Alice out of range, Bob & Charlie connect (P2P_CLUSTER)
+    C->>B: GROUP_SYNC_REQUEST (epoch, vectorClock A=3 B=5 C=2, missingSeqs, readWatermarks)
+    opt Epoch mismatch or newer metaLamportTs
+        B->>C: GROUP_STATE_SYNC (group, members with publicKeys, signed group_events)
+        C->>C: Verify event sigs -> merge CRDT roster
+    end
+    B->>B: Implicit ACK (vectorClock[B]) + apply C's localReadWatermarks
+    B->>B: getMissingMessagesForPeer across ALL sender_ids (finds A seq=4)
+    B->>C: GROUP_SYNC_RESPONSE (batch 0, messages=[A seq=4 with sig_A])
+    C->>C: Verify sig_A against A's publicKey in group_members
+    C->>C: Commit with received_via_relay = 1 -> scheduleGossipCatchup (750 ms)
+```
+
+### Receipt & Watermark Rules
+
+- **Outbox initialization:** `insertGroupMessageIdempotent(record, recipientIds)` creates `PENDING` rows in `group_message_receipts` for all currently `ACTIVE` peers.
+- **Monotonic upgrades:** `PENDING → DELIVERED` (via `GROUP_MESSAGE_ACK` or responder observing `req.vectorClock[selfId]`) and `PENDING | DELIVERED → READ` (via `GROUP_READ_RECEIPT` or `req.localReadWatermarks`). SQL `WHERE status = 'PENDING'` / `status IN ('PENDING', 'DELIVERED')` prevents out-of-order packets from downgrading `READ` back to `DELIVERED`.
+- **Self-healing ACKs & missing public keys:** Duplicate `GROUP_MESSAGE` arrivals still emit `GROUP_MESSAGE_ACK`. If a live relayed `GROUP_MESSAGE` fails signature verification (e.g. a newly added member's `GROUP_MEMBER_ADD` has not arrived yet), `GroupSyncCoordinator` calls `sendSyncRequest(groupId, envelope.senderId, true)` to pull `GROUP_STATE_SYNC` first, then recovers the message in `GROUP_SYNC_RESPONSE`.
+
+---
+
+## 6. Peer-Assisted Group File Transfer Pipeline
+
+`GroupFileTransferService` decouples message sync from multi-megabyte media delivery and shares native chunk storage + `PulseTransferForegroundService` safely with 1-to-1 `FileTransferService`:
+
+```mermaid
+sequenceDiagram
+    participant A as "Original Sender"
+    participant B as "Peer Seed (has COMPLETED file)"
+    participant C as "Downloader"
+
+    A->>A: prepareOutgoingFile (256 KB chunks, full SHA-256)
+    A->>B: GROUP_MESSAGE (type="file", fileMeta, sig binds fileChecksumSha256)
+    B->>B: Create AVAILABLE_REMOTE asset -> downloadGroupFile -> COMPLETED
+    Note over A,C: Later — C gets GROUP_MESSAGE via B's gossip (A is offline)
+    C->>C: User taps Download -> pick ownerId if connected, else connectedCandidates[0] (B)
+    C->>B: GROUP_FILE_REQUEST (groupId, fileId, nextChunkIndex)
+    B->>B: Upsert group_file_deliveries (QUEUED) -> drainUploadScheduler (max 2 streams)
+    loop Each remaining 256 KB chunk
+        B->>C: Nearby Payload.fromFile (chunkPath) -> payloadId
+        B->>C: FILE_CHUNK_META (groupId, fileId, chunkIndex, sha256, payloadId)
+        C->>C: verifyAndWriteIncomingChunk + markChunkStatus(COMPLETED)
+        C->>B: FILE_ACK (groupId, fileId, chunkIndex, ok=true)
+    end
+    C->>C: finalizeReceivedFile (verify signed full-file SHA-256) -> COMPLETED
+    C->>B: FILE_COMPLETE (groupId, fileId, verified=true)
+```
+
+### Coordinator Isolation Boundaries
+
+| Boundary | 1-to-1 `FileTransferService` | Group `GroupFileTransferService` |
+| --- | --- | --- |
+| Envelope routing | Ignores payloads containing string `groupId` | Ignores `FILE_*` payloads missing string `groupId` |
+| Consent & trigger | Push `FILE_OFFER` → receiver `FILE_ACCEPT` / `FILE_REJECT` | Gossiped `GROUP_MESSAGE` stub → receiver pull `GROUP_FILE_REQUEST` |
+| Source peer | Original `ownerId` only | `ownerId` preferred; falls back to any connected `ACTIVE` member holding `COMPLETED` file |
+| Orphan temp cleanup | `FileTransferService.start()` unions `useTransferStore` active IDs with `GroupFileRepository.getActiveAssetFileIds()` before `cleanupOrphanedTempFiles()` | Preserved across restarts for `QUEUED`, `DOWNLOADING`, and `PAUSED` group assets |
+| Background lifecycle | `NetworkingCoordinator.attachLifecycleListener` keeps radios up when `FileTransferService.hasActiveTransfers() \|\| GroupFileTransferService.hasActiveTransfers()` | Throttles `PulseTransferForegroundService` updates to ~1 Hz |
+
+---
+
+## 7. Decoupled Group vs 1-to-1 Trust State Machine
+
+`group_members.trust_source` (`SELF` | `DIRECT_TOFU` | `GROUP_INTRODUCED`) and `users.is_trusted` allow group membership and 1-to-1 pairing to evolve independently over a single shared Nearby session:
+
+```mermaid
+flowchart LR
+    Stranger["Unpaired Stranger"] -- "GROUP_INVITE / GROUP_STATE_SYNC" --> GI["GROUP_INTRODUCED (group_members only · 1-to-1 blocked by SyncCoordinator.isTrustedPeer)"]
+    Stranger -- "Radar 4-digit TOFU accept" --> DT["DIRECT_TOFU (users.is_trusted = 1 · full 1-to-1 & group access)"]
+    GI -- "Mutual PAIR_REQUEST + PAIR_ACCEPT (PAIR_OVER_GROUP_V1, link stays UP)" --> DT
+    DT -- "Forget 1-to-1 only (PEER_UNPAIRED DIRECT_ONLY, link stays UP)" --> GI
+    DT -- "Forget & leave groups (GROUP_MEMBER_LEAVE + PEER_UNPAIRED ALL, link drops)" --> Stranger
+```
+
+- **Glare & race safety in `PAIR_OVER_GROUP_V1`:** If both `GROUP_INTRODUCED` peers send `PAIR_REQUEST` simultaneously and keys match `group_members.public_key`, `NetworkingCoordinator` auto-accepts idempotently on both devices. If a sender cancels (`PAIR_CANCEL`) or times out (`45 s`) in the same instant the receiver sends `PAIR_ACCEPT`, the sender rolls the receiver back symmetrically with `PEER_UNPAIRED` (`scope: "DIRECT_ONLY"`).
+- **Offline forget reconciliation:** `HELLO` carries `isFreshPair = !trustedMatch && !hasSharedGroup`. If Peer A completely forgets Peer B while offline and later initiates a fresh Radar handshake, Peer B observes `payload.isFreshPair && existingPeer.isTrusted`, wipes its stale `users` / 1-to-1 messages, and downgrades `trust_source` to `GROUP_INTRODUCED`.

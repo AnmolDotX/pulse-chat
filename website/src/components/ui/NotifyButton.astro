@@ -1,5 +1,10 @@
 ---
-import { RELEASES_URL } from "../../data/content";
+import {
+  GROUP_STEP_URL,
+  HAS_GOOGLE_GROUP,
+  PLAY_OPT_IN_URL,
+  SITE_URL,
+} from "../../data/content";
 
 interface Props {
   label?: string;
@@ -8,12 +13,13 @@ interface Props {
 }
 
 const {
-  label = "Coming soon",
+  label = "Join Play Beta",
   size = "md",
   align = "left",
 } = Astro.props;
 
 const popoverId = `notify-popover-${Math.random().toString(36).slice(2, 8)}`;
+const groupExternal = HAS_GOOGLE_GROUP;
 ---
 
 <div class={`notify-wrap notify-wrap--${align}`} data-notify>
@@ -35,34 +41,63 @@ const popoverId = `notify-popover-${Math.random().toString(36).slice(2, 8)}`;
     id={popoverId}
     class="notify-popover"
     role="dialog"
-    aria-label="Play Store release updates"
+    aria-label="Join the 14-day Android closed test"
     hidden
   >
-    <a
-      href={RELEASES_URL}
-      target="_blank"
-      rel="noreferrer"
-      class="notify-option"
-    >
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
-        <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
-      </svg>
-      <span>Watch releases on GitHub</span>
-    </a>
+    <p class="notify-head">14-day Android closed test</p>
+
+    <ol class="notify-steps">
+      <li class="notify-step">
+        <span class="notify-step-num" aria-hidden="true">1</span>
+        <div class="notify-step-body">
+          <a
+            href={GROUP_STEP_URL}
+            class="notify-step-link"
+            {...(groupExternal ? { target: "_blank", rel: "noreferrer" } : {})}
+          >
+            <span>Join the tester Google Group</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M7 17 17 7" />
+              <path d="M8 7h9v9" />
+            </svg>
+          </a>
+          <span class="notify-step-note">
+            {groupExternal
+              ? "Use the Gmail you sign in to Play with."
+              : "Request access by email with your Gmail."}
+          </span>
+        </div>
+      </li>
+      <li class="notify-step">
+        <span class="notify-step-num" aria-hidden="true">2</span>
+        <div class="notify-step-body">
+          <a
+            href={PLAY_OPT_IN_URL}
+            class="notify-step-link"
+            target="_blank"
+            rel="noreferrer"
+          >
+            <span>Opt in on Google Play</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M7 17 17 7" />
+              <path d="M8 7h9v9" />
+            </svg>
+          </a>
+          <span class="notify-step-note">Keep Pulse installed for 14 days.</span>
+        </div>
+      </li>
+    </ol>
 
     <button
       type="button"
-      class="notify-option"
-      data-copy-link="https://pulse.zarasana.com"
+      class="notify-copy"
+      data-copy-link={SITE_URL}
     >
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
         <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
       </svg>
-      <span data-copy-label>Copy link to share</span>
+      <span data-copy-label>Copy invite link</span>
     </button>
-
-    <p class="notify-whisper">Play Store launch in prep · Free &amp; open source</p>
   </div>
 </div>
