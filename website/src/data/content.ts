@@ -6,23 +6,57 @@ export interface AccordionEntry {
   linkHref?: string;
 }
 
+export interface BetaStep {
+  step: 1 | 2 | 3;
+  title: string;
+  cta: string;
+  doneCta: string;
+  note: string;
+  lockedNote?: string;
+  href: string;
+}
+
 // ---------------------------------------------------------------------------
 // 14-Day Android Closed Testing (Google Play Beta)
 // ---------------------------------------------------------------------------
 export const SITE_URL = "https://pulse.zarasana.com";
 export const TESTING_EMAIL = "connectwithzarasana@gmail.com";
 
+export const GOOGLE_GROUP_URL =
+  "https://groups.google.com/g/pulse-chat-testers";
 export const PLAY_OPT_IN_URL =
   "https://play.google.com/apps/testing/com.zarasana.pulsechat";
 export const PLAY_STORE_URL =
   "https://play.google.com/store/apps/details?id=com.zarasana.pulsechat";
 
-// OWNER TODO: once the Google Group that backs the closed-test tester list is
-// created, paste its invite / join URL here (e.g.
-// "https://groups.google.com/g/<your-group>"). While this is an empty string,
-// Step 1 falls back to the mailto request below so testers can still ask to be
-// added immediately.
-export const GOOGLE_GROUP_URL = "";
+export const BETA_STEPS: BetaStep[] = [
+  {
+    step: 1,
+    title: "Join Pulse Testers group",
+    cta: "Join group",
+    doneCta: "Joined",
+    note: "Mandatory first — join with the Gmail you use on Play.",
+    href: GOOGLE_GROUP_URL,
+  },
+  {
+    step: 2,
+    title: "Opt in on the web",
+    cta: "Opt in",
+    doneCta: "Opted in",
+    lockedNote: "Complete Step 1 first",
+    note: "Tap Become a tester using the same Gmail.",
+    href: PLAY_OPT_IN_URL,
+  },
+  {
+    step: 3,
+    title: "Download on Google Play",
+    cta: "Get app",
+    doneCta: "Open Play",
+    lockedNote: "Complete Step 2 first",
+    note: "Install Pulse and keep it for 14 days.",
+    href: PLAY_STORE_URL,
+  },
+];
 
 export const GROUP_REQUEST_MAILTO = `mailto:${TESTING_EMAIL}?subject=Pulse%2014-Day%20Android%20Closed%20Test&body=Hi%2C%20please%20add%20my%20Gmail%20to%20the%20Pulse%2014-day%20closed%20testing%20Google%20Group.`;
 
@@ -100,8 +134,8 @@ export const FAQ_ITEMS: AccordionEntry[] = [
   {
     num: "05",
     title: "How do I join the Pulse Android beta?",
-    body: "Pulse is in a 14-day Google Play closed test. First join the tester Google Group with your Gmail (or request access by email), then opt in on Google Play and keep Pulse installed for 14 days. ",
-    linkLabel: "Opt in on Google Play",
-    linkHref: PLAY_OPT_IN_URL,
+    body: "Pulse is in a 14-day Google Play closed test with 3 required steps in order: first join the Pulse Testers Google Group with your Gmail, next opt in on the Google Play web link, and then download Pulse from Google Play and keep it installed for 14 days. ",
+    linkLabel: "Join the 3-step beta",
+    linkHref: "#join-beta",
   },
 ];

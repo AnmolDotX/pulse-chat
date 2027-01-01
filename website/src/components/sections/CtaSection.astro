@@ -1,15 +1,10 @@
 ---
 import { Picture } from "astro:assets";
-import {
-  GROUP_STEP_URL,
-  HAS_GOOGLE_GROUP,
-  PLAY_OPT_IN_URL,
-  PLAY_STORE_URL,
-} from "../../data/content";
+import { BETA_STEPS } from "../../data/content";
 import ctaFlowers from "../../assets/images/cta-flowers.jpg";
 ---
 
-<section class="cta-section">
+<section class="cta-section" id="join-beta">
   <div class="container">
     <div class="cta-grid" data-reveal>
       <div>
@@ -19,47 +14,62 @@ import ctaFlowers from "../../assets/images/cta-flowers.jpg";
           <span class="muted">doesn't need a signal.</span>
         </h2>
 
-        <div class="beta-card">
+        <div class="beta-card" data-beta-flow>
           <div class="beta-card-head">
-            <span class="beta-card-title">Join the 14-Day Android Beta</span>
-            <p>Pulse is in closed testing on Google Play. Two quick steps.</p>
+            <div class="beta-card-head-copy">
+              <span class="beta-card-title">Join the 14-Day Android Beta</span>
+              <p>Follow all 3 steps in order — each step unlocks the next.</p>
+            </div>
+            <span class="beta-progress-pill" data-beta-progress data-progress-style="count">0 / 3 done</span>
           </div>
 
           <ol class="beta-steps">
-            <li class="beta-step">
-              <span class="beta-step-num" aria-hidden="true">1</span>
-              <div class="beta-step-copy">
-                <span class="beta-step-title">Join the Google Group</span>
-                <span class="beta-step-note">
-                  {HAS_GOOGLE_GROUP
-                    ? "Use the Gmail you sign in to Play with."
-                    : "Request access by email with your Gmail."}
-                </span>
-              </div>
-              <a
-                class="btn-outline-pill"
-                href={GROUP_STEP_URL}
-                {...(HAS_GOOGLE_GROUP ? { target: "_blank", rel: "noreferrer" } : {})}
-              >
-                {HAS_GOOGLE_GROUP ? "Join group" : "Request access"}
-              </a>
-            </li>
-            <li class="beta-step">
-              <span class="beta-step-num" aria-hidden="true">2</span>
-              <div class="beta-step-copy">
-                <span class="beta-step-title">Opt in on Google Play</span>
-                <span class="beta-step-note">Keep Pulse installed for 14 days.</span>
-              </div>
-              <a
-                class="btn-outline-pill"
-                href={PLAY_OPT_IN_URL}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Opt in
-              </a>
-            </li>
+            {BETA_STEPS.map((item) => {
+              const isLocked = item.step > 1;
+              return (
+                <li
+                  class="beta-step"
+                  data-beta-step={String(item.step)}
+                  data-state={isLocked ? "locked" : "active"}
+                  data-locked={isLocked ? "true" : "false"}
+                  data-note={item.note}
+                  data-locked-note={item.lockedNote || ""}
+                >
+                  <span class="beta-step-num" aria-hidden="true" data-beta-badge>{item.step}</span>
+                  <div class="beta-step-copy">
+                    <span class="beta-step-title">{item.title}</span>
+                    <span class="beta-step-note" data-beta-status>
+                      {isLocked ? item.lockedNote : item.note}
+                    </span>
+                  </div>
+                  <a
+                    class="beta-step-btn"
+                    href={item.href}
+                    target="_blank"
+                    rel="noreferrer"
+                    data-beta-link
+                    data-cta={item.cta}
+                    data-done-cta={item.doneCta}
+                    aria-disabled={isLocked ? "true" : "false"}
+                    tabindex={isLocked ? -1 : 0}
+                  >
+                    <svg class="beta-btn-lock" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="4" y="11" width="16" height="10" rx="2" />
+                      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                    </svg>
+                    <span data-beta-btn-label>{item.cta}</span>
+                  </a>
+                </li>
+              );
+            })}
           </ol>
+
+          <div class="beta-card-foot">
+            <span>Use the same Gmail account across all 3 steps.</span>
+            <button type="button" class="beta-unlock-btn" data-beta-unlock>
+              Already joined? Unlock all
+            </button>
+          </div>
         </div>
       </div>
 
@@ -76,8 +86,8 @@ import ctaFlowers from "../../assets/images/cta-flowers.jpg";
         />
         <div class="cta-visual-overlay">
           <h3>No internet. Just nearby devices.</h3>
-          <a class="btn-white" href={PLAY_STORE_URL} target="_blank" rel="noreferrer">
-            View on Google Play
+          <a class="btn-white" href="#join-beta">
+            Follow 3-step setup
           </a>
         </div>
       </div>
@@ -88,6 +98,7 @@ import ctaFlowers from "../../assets/images/cta-flowers.jpg";
 <style>
   .cta-section {
     padding: 96px 0;
+    scroll-margin-top: 96px;
   }
   .editorial-h2 {
     font-family: var(--font-sans);
@@ -115,6 +126,15 @@ import ctaFlowers from "../../assets/images/cta-flowers.jpg";
     flex-direction: column;
     gap: 16px;
   }
+  .beta-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .beta-card-head-copy {
+    min-width: 0;
+  }
   .beta-card-title {
     font-size: 0.95rem;
     font-weight: 500;
@@ -124,6 +144,17 @@ import ctaFlowers from "../../assets/images/cta-flowers.jpg";
     margin-top: 4px;
     font-size: 0.82rem;
     color: var(--ink-2);
+  }
+  .beta-progress-pill {
+    flex: none;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--hairline);
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--ink-2);
+    white-space: nowrap;
   }
   .beta-steps {
     list-style: none;
@@ -139,11 +170,18 @@ import ctaFlowers from "../../assets/images/cta-flowers.jpg";
     border-radius: 14px;
     background: var(--surface);
     box-shadow: inset 0 0 0 1px var(--hairline);
+    transition: opacity 0.22s ease, box-shadow 0.22s ease, background-color 0.22s ease;
+  }
+  .beta-step[data-state="active"] {
+    box-shadow: inset 0 0 0 1px rgba(17, 18, 20, 0.22);
+  }
+  .beta-step[data-state="locked"] {
+    opacity: 0.52;
   }
   .beta-step-num {
     flex: none;
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     border-radius: 50%;
     display: grid;
     place-items: center;
@@ -151,6 +189,17 @@ import ctaFlowers from "../../assets/images/cta-flowers.jpg";
     font-weight: 500;
     color: var(--ink-2);
     box-shadow: inset 0 0 0 1px rgba(17, 18, 20, 0.14);
+    transition: background-color 0.22s ease, color 0.22s ease, box-shadow 0.22s ease;
+  }
+  .beta-step[data-state="active"] .beta-step-num {
+    background: var(--ink);
+    color: #fff;
+    box-shadow: none;
+  }
+  .beta-step[data-state="done"] .beta-step-num {
+    background: rgba(22, 163, 74, 0.12);
+    color: #15803d;
+    box-shadow: none;
   }
   .beta-step-copy {
     flex: 1;
@@ -168,18 +217,76 @@ import ctaFlowers from "../../assets/images/cta-flowers.jpg";
     font-size: 0.76rem;
     color: var(--ink-3);
   }
-  .btn-outline-pill {
+  .beta-step-btn {
     flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     padding: 7px 14px;
     border-radius: 999px;
     font-size: 0.8rem;
     font-weight: 500;
     color: var(--ink);
     box-shadow: inset 0 0 0 1px rgba(17, 18, 20, 0.16);
-    transition: background-color 0.2s ease;
+    transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
   }
-  .btn-outline-pill:hover {
+  .beta-step-btn:hover {
     background: var(--bg);
+  }
+  .beta-step[data-state="active"] .beta-step-btn {
+    background: var(--ink);
+    color: #fff;
+    box-shadow: none;
+  }
+  .beta-step[data-state="active"] .beta-step-btn:hover {
+    background: #23262b;
+  }
+  .beta-step[data-state="done"] .beta-step-btn {
+    background: transparent;
+    color: var(--ink-2);
+    box-shadow: inset 0 0 0 1px var(--hairline);
+  }
+  .beta-step[data-state="locked"] .beta-step-btn {
+    background: transparent;
+    color: var(--ink-3);
+    cursor: not-allowed;
+    box-shadow: inset 0 0 0 1px var(--hairline);
+  }
+  .beta-step[data-state="locked"] .beta-step-btn:hover {
+    background: transparent;
+  }
+  .beta-btn-lock {
+    display: none;
+    flex: none;
+  }
+  .beta-step[data-state="locked"] .beta-btn-lock {
+    display: inline-block;
+  }
+  .beta-card-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 0.74rem;
+    color: var(--ink-3);
+    padding-top: 2px;
+  }
+  .beta-unlock-btn {
+    border: none;
+    background: transparent;
+    padding: 0;
+    font-size: 0.74rem;
+    font-weight: 500;
+    color: var(--ink-2);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-decoration-color: rgba(17, 18, 20, 0.22);
+    transition: color 0.18s ease, text-decoration-color 0.18s ease;
+  }
+  .beta-unlock-btn:hover {
+    color: var(--ink);
+    text-decoration-color: var(--ink);
   }
   .cta-visual-card {
     position: relative;
@@ -218,6 +325,10 @@ import ctaFlowers from "../../assets/images/cta-flowers.jpg";
   @media (max-width: 860px) {
     .cta-grid {
       grid-template-columns: 1fr;
+    }
+    .beta-card-head {
+      flex-direction: column;
+      align-items: flex-start;
     }
     .beta-step {
       flex-wrap: wrap;

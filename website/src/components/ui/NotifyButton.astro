@@ -1,10 +1,5 @@
 ---
-import {
-  GROUP_STEP_URL,
-  HAS_GOOGLE_GROUP,
-  PLAY_OPT_IN_URL,
-  SITE_URL,
-} from "../../data/content";
+import { BETA_STEPS, SITE_URL } from "../../data/content";
 
 interface Props {
   label?: string;
@@ -19,7 +14,6 @@ const {
 } = Astro.props;
 
 const popoverId = `notify-popover-${Math.random().toString(36).slice(2, 8)}`;
-const groupExternal = HAS_GOOGLE_GROUP;
 ---
 
 <div class={`notify-wrap notify-wrap--${align}`} data-notify>
@@ -42,62 +36,81 @@ const groupExternal = HAS_GOOGLE_GROUP;
     class="notify-popover"
     role="dialog"
     aria-label="Join the 14-day Android closed test"
+    data-beta-flow
     hidden
   >
-    <p class="notify-head">14-day Android closed test</p>
+    <div class="notify-head-row">
+      <p class="notify-head">14-day Android beta · 3 required steps</p>
+      <span class="notify-progress" data-beta-progress data-progress-style="step">Step 1 of 3</span>
+    </div>
 
     <ol class="notify-steps">
-      <li class="notify-step">
-        <span class="notify-step-num" aria-hidden="true">1</span>
-        <div class="notify-step-body">
-          <a
-            href={GROUP_STEP_URL}
-            class="notify-step-link"
-            {...(groupExternal ? { target: "_blank", rel: "noreferrer" } : {})}
+      {BETA_STEPS.map((item) => {
+        const isLocked = item.step > 1;
+        return (
+          <li
+            class="notify-step"
+            data-beta-step={String(item.step)}
+            data-state={isLocked ? "locked" : "active"}
+            data-locked={isLocked ? "true" : "false"}
+            data-note={item.note}
+            data-locked-note={item.lockedNote || ""}
           >
-            <span>Join the tester Google Group</span>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M7 17 17 7" />
-              <path d="M8 7h9v9" />
-            </svg>
-          </a>
-          <span class="notify-step-note">
-            {groupExternal
-              ? "Use the Gmail you sign in to Play with."
-              : "Request access by email with your Gmail."}
-          </span>
-        </div>
-      </li>
-      <li class="notify-step">
-        <span class="notify-step-num" aria-hidden="true">2</span>
-        <div class="notify-step-body">
-          <a
-            href={PLAY_OPT_IN_URL}
-            class="notify-step-link"
-            target="_blank"
-            rel="noreferrer"
-          >
-            <span>Opt in on Google Play</span>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M7 17 17 7" />
-              <path d="M8 7h9v9" />
-            </svg>
-          </a>
-          <span class="notify-step-note">Keep Pulse installed for 14 days.</span>
-        </div>
-      </li>
+            <span class="notify-step-num" aria-hidden="true" data-beta-badge>{item.step}</span>
+            <div class="notify-step-body">
+              <a
+                href={item.href}
+                class="notify-step-link"
+                target="_blank"
+                rel="noreferrer"
+                data-beta-link
+                data-cta={item.cta}
+                data-done-cta={item.doneCta}
+                aria-disabled={isLocked ? "true" : "false"}
+                tabindex={isLocked ? -1 : 0}
+              >
+                <span class="notify-step-title">{item.title}</span>
+                <span class="notify-step-icon notify-step-icon--arrow" aria-hidden="true">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M7 17 17 7" />
+                    <path d="M8 7h9v9" />
+                  </svg>
+                </span>
+                <span class="notify-step-icon notify-step-icon--lock" aria-hidden="true">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="4" y="11" width="16" height="10" rx="2" />
+                    <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                  </svg>
+                </span>
+              </a>
+              <span class="notify-step-note" data-beta-status>
+                {isLocked ? item.lockedNote : item.note}
+              </span>
+            </div>
+          </li>
+        );
+      })}
     </ol>
 
-    <button
-      type="button"
-      class="notify-copy"
-      data-copy-link={SITE_URL}
-    >
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-      </svg>
-      <span data-copy-label>Copy invite link</span>
-    </button>
+    <div class="notify-footer">
+      <button
+        type="button"
+        class="notify-unlock"
+        data-beta-unlock
+      >
+        Already joined? Unlock all
+      </button>
+      <button
+        type="button"
+        class="notify-copy"
+        data-copy-link={SITE_URL}
+      >
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+        </svg>
+        <span data-copy-label>Copy invite link</span>
+      </button>
+    </div>
   </div>
 </div>

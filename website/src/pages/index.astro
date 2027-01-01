@@ -232,6 +232,182 @@ import BaseLayout from "../layouts/BaseLayout.astro";
       }
     });
 
+    // 3b. Sequential 3-step Play Store closed-test controller
+    const BETA_STORAGE_KEY = "pulse_beta_progress_v1";
+    const betaFlows = Array.from(
+      document.querySelectorAll<HTMLElement>("[data-beta-flow]"),
+    );
+
+    interface BetaState {
+      completed: number;
+      unlockedAll: boolean;
+    }
+
+    const loadBetaState = (): BetaState => {
+      try {
+        const raw = window.localStorage.getItem(BETA_STORAGE_KEY);
+        if (!raw) return { completed: 0, unlockedAll: false };
+        const parsed = JSON.parse(raw) as Partial<BetaState>;
+        const completed = Math.max(
+          0,
+          Math.min(3, Number(parsed.completed) || 0),
+        );
+        return {
+          completed,
+          unlockedAll: Boolean(parsed.unlockedAll),
+        };
+      } catch {
+        return { completed: 0, unlockedAll: false };
+      }
+    };
+
+    const saveBetaState = (state: BetaState) => {
+      try {
+        window.localStorage.setItem(BETA_STORAGE_KEY, JSON.stringify(state));
+      } catch {
+        // ignore storage errors in private browsing
+      }
+    };
+
+    let betaState = loadBetaState();
+
+    const syncBetaFlows = () => {
+      betaFlows.forEach((flow) => {
+        const progressEl = flow.querySelector<HTMLElement>(
+          "[data-beta-progress]",
+        );
+        if (progressEl) {
+          const style = progressEl.dataset.progressStyle;
+          if (betaState.unlockedAll) {
+            progressEl.textContent = "All steps unlocked";
+          } else if (betaState.completed >= 3) {
+            progressEl.textContent =
+              style === "step" ? "All 3 done" : "3 / 3 done";
+          } else if (style === "step") {
+            progressEl.textContent = `Step ${betaState.completed + 1} of 3`;
+          } else {
+            progressEl.textContent = `${betaState.completed} / 3 done`;
+          }
+        }
+
+        const unlockBtn =
+          flow.querySelector<HTMLButtonElement>("[data-beta-unlock]");
+        if (unlockBtn) {
+          unlockBtn.textContent = betaState.unlockedAll
+            ? "Use guided order"
+            : "Already joined? Unlock all";
+        }
+
+        flow
+          .querySelectorAll<HTMLElement>("[data-beta-step]")
+          .forEach((stepEl) => {
+            const num = Number(stepEl.dataset.betaStep) || 1;
+            const isDone = num <= betaState.completed;
+            const isLocked =
+              !betaState.unlockedAll && num > betaState.completed + 1;
+            const isActive =
+              !isDone &&
+              !isLocked &&
+              (betaState.unlockedAll || num === betaState.completed + 1);
+            const stateName = isDone
+              ? "done"
+              : isLocked
+                ? "locked"
+                : isActive
+                  ? "active"
+                  : "active";
+
+            stepEl.dataset.state = stateName;
+            stepEl.dataset.locked = isLocked ? "true" : "false";
+
+            const badge = stepEl.querySelector<HTMLElement>("[data-beta-badge]");
+            if (badge) {
+              badge.textContent = isDone ? "✓" : String(num);
+            }
+
+            const status =
+              stepEl.querySelector<HTMLElement>("[data-beta-status]");
+            if (status) {
+              status.textContent = isLocked
+                ? stepEl.dataset.lockedNote || `Complete Step ${num - 1} first`
+                : stepEl.dataset.note || "";
+            }
+
+            const link =
+              stepEl.querySelector<HTMLAnchorElement>("[data-beta-link]");
+            if (link) {
+              link.setAttribute("aria-disabled", isLocked ? "true" : "false");
+              link.tabIndex = isLocked ? -1 : 0;
+              const btnLabel = link.querySelector<HTMLElement>(
+                "[data-beta-btn-label]",
+              );
+              if (btnLabel) {
+                btnLabel.textContent = isDone
+                  ? link.dataset.doneCta || link.dataset.cta || ""
+                  : link.dataset.cta || "";
+              }
+            }
+          });
+      });
+    };
+
+    const nudgeStep = (flow: HTMLElement, stepNum: number) => {
+      const target = flow.querySelector<HTMLElement>(
+        `[data-beta-step="${stepNum}"]`,
+      );
+      if (!target) return;
+      target.classList.remove("is-nudged");
+      void target.offsetWidth;
+      target.classList.add("is-nudged");
+      const status = target.querySelector<HTMLElement>("[data-beta-status]");
+      if (status && target.dataset.note) {
+        status.textContent = `Complete Step ${stepNum} first — ${target.dataset.note}`;
+      }
+      window.setTimeout(() => {
+        target.classList.remove("is-nudged");
+      }, 450);
+    };
+
+    betaFlows.forEach((flow) => {
+      flow
+        .querySelectorAll<HTMLAnchorElement>("[data-beta-link]")
+        .forEach((link) => {
+          link.addEventListener("click", (e) => {
+            const stepEl = link.closest<HTMLElement>("[data-beta-step]");
+            if (!stepEl) return;
+            const stepNum = Number(stepEl.dataset.betaStep) || 1;
+            const isLocked = link.getAttribute("aria-disabled") === "true";
+
+            if (isLocked) {
+              e.preventDefault();
+              nudgeStep(flow, Math.max(1, betaState.completed + 1));
+              return;
+            }
+
+            if (stepNum > betaState.completed) {
+              betaState = { ...betaState, completed: stepNum };
+              saveBetaState(betaState);
+              window.setTimeout(syncBetaFlows, 0);
+            }
+          });
+        });
+
+      const unlockBtn =
+        flow.querySelector<HTMLButtonElement>("[data-beta-unlock]");
+      unlockBtn?.addEventListener("click", () => {
+        betaState = {
+          ...betaState,
+          unlockedAll: !betaState.unlockedAll,
+        };
+        saveBetaState(betaState);
+        syncBetaFlows();
+      });
+    });
+
+    if (betaFlows.length > 0) {
+      syncBetaFlows();
+    }
+
     // 4. Hero 2-segment switcher (Radar / Chat)
     const heroTabsWrap =
       document.querySelector<HTMLElement>("[data-hero-tabs]");
