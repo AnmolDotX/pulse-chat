@@ -1,0 +1,185 @@
+name: Release Pulse Chat (OTA, Rollback & Play Store)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_type:
+        description: 'Release action (ota = JS/Assets | rollback = Re-sign previous tag | playstore = Signed .aab)'
+        required: true
+        default: 'ota'
+        type: choice
+        options:
+          - ota
+          - rollback
+          - playstore
+      play_track:
+        description: 'Google Play track (playstore mode only)'
+        required: false
+        default: 'alpha'
+        type: choice
+        options:
+          - alpha
+          - internal
+          - production
+      skip_play_upload:
+        description: 'Skip Play Console upload (use true for the very first manual .aab upload)'
+        required: false
+        default: false
+        type: boolean
+      rollback_tag:
+        description: 'Previous GitHub Release tag to roll back to (rollback mode only)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout main branch
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm v10
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js 24 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'pnpm'
+
+      - name: Verify OTA public certificate exists
+        run: |
+          if [ ! -f certs/ota-cert.pem ]; then
+            echo "ERROR: certs/ota-cert.pem is missing. Generate your expo-updates code-signing cert before releasing." >&2
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # ---------------------------------------------------------
+      # 1. OTA RELEASE (JS + assets -> GitHub Releases -> VPS manifest)
+      # ---------------------------------------------------------
+      - name: Resolve Android fingerprint runtimeVersion
+        if: github.event.inputs.release_type == 'ota'
+        id: fp
+        run: |
+          FP=$(pnpm exec expo-updates runtimeversion:resolve --platform android | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.runtimeVersion ?? '');")
+          if [ -z "$FP" ]; then
+            echo "ERROR: Failed to resolve Android fingerprint runtimeVersion" >&2
+            exit 1
+          fi
+          TAG="ota-${FP:0:12}-$(date -u +%Y%m%d%H%M%S)"
+          echo "runtime_version=$FP" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Resolved runtimeVersion=$FP releaseTag=$TAG"
+
+      - name: Export Android JS bundle & assets
+        if: github.event.inputs.release_type == 'ota'
+        run: pnpm exec expo export --platform android --output-dir dist
+
+      - name: Prepare flattened OTA assets & metadata
+        if: github.event.inputs.release_type == 'ota'
+        run: |
+          node scripts/publish-ota.mjs \
+            --prepare \
+            --runtime-version "${{ steps.fp.outputs.runtime_version }}" \
+            --release-tag "${{ steps.fp.outputs.release_tag }}" \
+            --repo "${{ github.repository }}"
+
+      - name: Publish OTA assets to GitHub Release
+        if: github.event.inputs.release_type == 'ota'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ steps.fp.outputs.release_tag }}" ota-release-assets/* \
+            --title "OTA ${{ steps.fp.outputs.release_tag }}" \
+            --notes "Code-signed Android OTA update for runtime fingerprint \`${{ steps.fp.outputs.runtime_version }}\`." \
+            --prerelease
+
+      - name: Sign & publish manifest to VPS
+        if: github.event.inputs.release_type == 'ota'
+        env:
+          OTA_CODE_SIGNING_PRIVATE_KEY: ${{ secrets.OTA_CODE_SIGNING_PRIVATE_KEY }}
+          OTA_PUBLISH_SECRET: ${{ secrets.OTA_PUBLISH_SECRET }}
+        run: node scripts/publish-ota.mjs --publish
+
+      # ---------------------------------------------------------
+      # 2. ROLLBACK (Re-sign previous release tag with NEW UUID + timestamp)
+      # ---------------------------------------------------------
+      - name: Re-sign & publish rollback release
+        if: github.event.inputs.release_type == 'rollback'
+        env:
+          OTA_CODE_SIGNING_PRIVATE_KEY: ${{ secrets.OTA_CODE_SIGNING_PRIVATE_KEY }}
+          OTA_PUBLISH_SECRET: ${{ secrets.OTA_PUBLISH_SECRET }}
+        run: |
+          if [ -z "${{ github.event.inputs.rollback_tag }}" ]; then
+            echo "ERROR: rollback_tag input is required for rollback mode." >&2
+            exit 1
+          fi
+          node scripts/publish-ota.mjs \
+            --rollback-tag "${{ github.event.inputs.rollback_tag }}" \
+            --repo "${{ github.repository }}"
+
+      # ---------------------------------------------------------
+      # 3. PLAY STORE RELEASE (CNG prebuild -> Signed .aab -> Play Console)
+      #    (No redundant OTA pushed — JS is already embedded in the .aab)
+      # ---------------------------------------------------------
+      - name: Setup Java 17
+        if: github.event.inputs.release_type == 'playstore'
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle Cache
+        if: github.event.inputs.release_type == 'playstore'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prebuild native Android project (CNG)
+        if: github.event.inputs.release_type == 'playstore'
+        run: pnpm exec expo prebuild --platform android --no-install --non-interactive
+
+      - name: Decode Android upload keystore
+        if: github.event.inputs.release_type == 'playstore'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          MYAPP_UPLOAD_STORE_FILE: ${{ secrets.MYAPP_UPLOAD_STORE_FILE }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "android/app/$MYAPP_UPLOAD_STORE_FILE"
+
+      - name: Build signed Release AAB
+        if: github.event.inputs.release_type == 'playstore'
+        env:
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_STORE_FILE: ${{ secrets.MYAPP_UPLOAD_STORE_FILE }}
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_KEY_ALIAS: ${{ secrets.MYAPP_UPLOAD_KEY_ALIAS }}
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_STORE_PASSWORD: ${{ secrets.MYAPP_UPLOAD_STORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_KEY_PASSWORD: ${{ secrets.MYAPP_UPLOAD_KEY_PASSWORD }}
+        run: |
+          cd android
+          ./gradlew bundleRelease
+
+      - name: Upload AAB to GitHub Artifacts
+        if: github.event.inputs.release_type == 'playstore'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse-chat-release-aab
+          path: android/app/build/outputs/bundle/release/app-release.aab
+
+      - name: Upload AAB to Google Play Console
+        if: github.event.inputs.release_type == 'playstore' && github.event.inputs.skip_play_upload != true
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+          packageName: com.zarasana.pulsechat
+          releaseFiles: android/app/build/outputs/bundle/release/app-release.aab
+          track: ${{ github.event.inputs.play_track }}
+          status: completed

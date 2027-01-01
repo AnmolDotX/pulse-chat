@@ -1,0 +1,25 @@
+services:
+  pulse-ota:
+    image: ghcr.io/anmoldotx/pulse-ota-server:${IMAGE_TAG:-latest}
+    container_name: pulse-ota
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4101:4101"
+    env_file:
+      - .env
+    volumes:
+      - pulse_ota_data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 128m
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  pulse_ota_data:

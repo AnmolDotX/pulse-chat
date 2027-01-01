@@ -1,0 +1,445 @@
+---
+import { Image } from "astro:assets";
+import BaseLayout from "../layouts/BaseLayout.astro";
+import Footer from "../components/sections/Footer.astro";
+import pulseLogo from "../assets/images/pulse-logo.png";
+import { GITHUB_URL } from "../data/content";
+
+const lastUpdated = "January 1, 2027";
+---
+
+<BaseLayout
+  title="Privacy Policy — Pulse"
+  description="Pulse privacy policy. No accounts, no analytics, no cloud servers. All messages and files stay strictly on-device or peer-to-peer offline."
+  canonicalPath="/privacy"
+>
+  <header class="site-nav" id="top">
+    <div class="nav-inner">
+      <a href="/" class="brand" aria-label="Pulse home">
+        <Image
+          src={pulseLogo}
+          alt="Pulse logo"
+          width={64}
+          height={64}
+          class="brand-logo"
+          loading="eager"
+        />
+        <span>Pulse</span>
+      </a>
+
+      <div class="nav-actions">
+        <a
+          href={GITHUB_URL}
+          target="_blank"
+          rel="noreferrer"
+          class="btn btn-sm btn-ghost"
+        >
+          GitHub
+        </a>
+        <a href="/" class="btn btn-sm btn-dark">Back home</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="privacy-main">
+    <div class="container privacy-wrap">
+      <header class="privacy-hero">
+        <p class="privacy-kicker">Privacy Policy</p>
+        <h1 class="privacy-title">
+          Built to stay <em>off</em> the cloud.
+        </h1>
+        <p class="privacy-lead">
+          Pulse is a free, open-source offline messaging app for Android
+          developed by Anmol Kumar at Zarasana Design &amp; Development Studio.
+          We do not operate message servers, require user accounts, or collect
+          personal data.
+        </p>
+        <p class="privacy-updated">Last updated: {lastUpdated}</p>
+      </header>
+
+      <div class="privacy-summary">
+        <div class="summary-tile">
+          <span class="summary-label">Accounts</span>
+          <span class="summary-value">None required</span>
+        </div>
+        <div class="summary-tile">
+          <span class="summary-label">Analytics &amp; Ads</span>
+          <span class="summary-value">Zero tracking</span>
+        </div>
+        <div class="summary-tile">
+          <span class="summary-label">Messages &amp; Files</span>
+          <span class="summary-value">Local &amp; peer-to-peer</span>
+        </div>
+        <div class="summary-tile">
+          <span class="summary-label">Updates</span>
+          <span class="summary-value">Code-signed OTA</span>
+        </div>
+      </div>
+
+      <article class="privacy-article">
+        <section class="policy-section">
+          <h2>1. Information We Do Not Collect</h2>
+          <p>
+            Pulse has no sign-up flow, no user accounts, no cloud database, no
+            advertising SDKs, and no analytics or crash telemetry services. We do
+            not collect, sell, rent, or transmit your name, phone number, email
+            address, contacts, location history, messages, voice notes, photos,
+            or files to Zarasana or any third party.
+          </p>
+        </section>
+
+        <section class="policy-section">
+          <h2>2. Data Stored Strictly on Your Device</h2>
+          <p>
+            When you use Pulse, the following data is generated and stored
+            locally on your Android device:
+          </p>
+          <ul>
+            <li>
+              <strong>Local profile:</strong> Your chosen display name, emoji
+              avatar, and a randomly generated device UUID stored in a local
+              SQLite database.
+            </li>
+            <li>
+              <strong>Cryptographic identity:</strong> An EC P-256 keypair
+              generated offline and stored inside hardware-backed Android
+              Keystore. Your private key never leaves your device.
+            </li>
+            <li>
+              <strong>Conversations, groups &amp; media:</strong> Direct and
+              group messages, voice notes, images, and shared files are stored
+              locally on your device and transmitted directly between paired
+              peers over encrypted local peer-to-peer connections.
+            </li>
+            <li>
+              <strong>App preferences:</strong> Local UI settings such as your
+              selected orb theme and haptic feedback preference.
+            </li>
+          </ul>
+        </section>
+
+        <section class="policy-section">
+          <h2>3. Android Permissions &amp; Why They Are Needed</h2>
+          <p>
+            Pulse requests runtime permissions only when needed for core
+            offline functionality:
+          </p>
+          <ul>
+            <li>
+              <strong>Bluetooth &amp; Nearby Wi-Fi Devices:</strong> Used solely
+              to discover and connect directly to nearby Pulse devices via
+              Google&apos;s Nearby Connections API (Bluetooth, BLE, and Wi-Fi
+              Direct) with no internet connection.
+            </li>
+            <li>
+              <strong>Location (Android system requirement):</strong> Android
+              requires Location permission on certain OS versions to scan for
+              nearby Bluetooth and Wi-Fi peers via Google Nearby Connections.
+              Pulse never reads, stores, tracks, or shares your GPS location.
+            </li>
+            <li>
+              <strong>Microphone:</strong> Used only when you actively record a
+              voice note inside a chat to send to a nearby peer.
+            </li>
+            <li>
+              <strong>Camera &amp; Photos / Media:</strong> Used only when you
+              choose to take a photo or select a file or image to share with a
+              connected peer.
+            </li>
+          </ul>
+        </section>
+
+        <section class="policy-section">
+          <h2>4. Over-the-Air (OTA) App Updates</h2>
+          <p>
+            To deliver bug fixes and interface improvements between Google Play
+            Store releases, Pulse checks for optional app updates using
+            <code>expo-updates</code>.
+          </p>
+          <ul>
+            <li>
+              <strong>Update check endpoint:</strong> When internet access is
+              available, Pulse sends a request to{" "}
+              <code>https://ota-pulse.zarasana.com/api/manifest</code>{" "}
+              containing only technical compatibility metadata: platform (
+              <code>android</code>), the app&apos;s native runtime fingerprint,
+              and the currently installed update ID. No personal information,
+              messages, or device identifiers are included.
+            </li>
+            <li>
+              <strong>Update bundle delivery:</strong> If a compatible update is
+              available, the app downloads the JavaScript bundle and static
+              assets directly from public GitHub Releases (
+              <code>github.com/AnmolDotX/pulse-chat/releases</code>). Every
+              update is cryptographically signed with RSA-SHA256 and verified
+              against an embedded public certificate before it runs.
+            </li>
+            <li>
+              <strong>Standard network logs:</strong> Like any HTTPS request on
+              the internet, Cloudflare, our update manifest server, and GitHub
+              may briefly process your IP address strictly to deliver the
+              response and protect against abuse. We do not use these logs for
+              analytics, profiling, or tracking.
+            </li>
+          </ul>
+        </section>
+
+        <section class="policy-section">
+          <h2>5. Third-Party Services</h2>
+          <ul>
+            <li>
+              <strong>Google Nearby Connections (Play Services):</strong>{" "}
+              Provides the local device discovery and encrypted peer-to-peer
+              radio transport used by Pulse offline.
+            </li>
+            <li>
+              <strong>Cloudflare &amp; GitHub Releases:</strong> Used only to
+              protect and serve the website and code-signed OTA update files.
+            </li>
+            <li>
+              <strong>Google Play Store:</strong> If you install Pulse from
+              Google Play, Google&apos;s own Privacy Policy governs Play Store
+              distribution and services.
+            </li>
+          </ul>
+        </section>
+
+        <section class="policy-section">
+          <h2>6. Your Control &amp; Data Deletion</h2>
+          <p>
+            Because your data lives locally on your phone, you have complete
+            control over it at all times:
+          </p>
+          <ul>
+            <li>Delete individual messages via long-press inside any chat.</li>
+            <li>
+              Use <strong>Forget Device</strong> in a contact&apos;s details to
+              unpair and clear the 1-to-1 chat history and local shared files on
+              both devices.
+            </li>
+            <li>
+              Clear temporary media cache from{" "}
+              <strong>Profile → Storage → Clear cache</strong>.
+            </li>
+            <li>
+              Uninstall Pulse or clear app storage in Android Settings to
+              permanently erase all local data and your Keystore identity key.
+            </li>
+          </ul>
+        </section>
+
+        <section class="policy-section">
+          <h2>7. Children&apos;s Privacy</h2>
+          <p>
+            Pulse is intended for users aged 13 and older and does not knowingly
+            collect personal information from children.
+          </p>
+        </section>
+
+        <section class="policy-section">
+          <h2>8. Changes &amp; Contact</h2>
+          <p>
+            If we ever update this privacy policy, we will revise the &ldquo;Last
+            updated&rdquo; date above and publish the changes on this page.
+            Because Pulse is open source, you can inspect the source code at{" "}
+            <a href={GITHUB_URL} target="_blank" rel="noreferrer">
+              github.com/AnmolDotX/pulse-chat
+            </a>
+            .
+          </p>
+          <p>
+            Questions or privacy inquiries can be directed to{" "}
+            <strong>Anmol Kumar</strong> at{" "}
+            <a href="https://zarasana.com" target="_blank" rel="noreferrer">
+              Zarasana Design &amp; Development Studio
+            </a>{" "}
+            or by opening an issue on GitHub.
+          </p>
+        </section>
+      </article>
+    </div>
+  </main>
+
+  <Footer />
+</BaseLayout>
+
+<style>
+  .privacy-main {
+    padding: 132px 0 72px;
+  }
+
+  .privacy-wrap {
+    max-width: 780px;
+  }
+
+  .privacy-hero {
+    margin-bottom: 40px;
+  }
+
+  .privacy-kicker {
+    font-size: 0.8rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-2);
+    margin-bottom: 14px;
+  }
+
+  .privacy-title {
+    font-size: clamp(2.4rem, 5vw, 3.6rem);
+    font-weight: 500;
+    letter-spacing: -0.04em;
+    line-height: 1.05;
+    color: var(--ink);
+    margin-bottom: 18px;
+  }
+
+  .privacy-title em {
+    font-family: var(--font-serif);
+    font-style: italic;
+    font-weight: 400;
+    letter-spacing: -0.01em;
+  }
+
+  .privacy-lead {
+    font-size: 1.05rem;
+    line-height: 1.65;
+    color: var(--ink-2);
+    max-width: 66ch;
+    margin-bottom: 14px;
+  }
+
+  .privacy-updated {
+    font-size: 0.85rem;
+    color: var(--ink-3);
+  }
+
+  .privacy-summary {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 44px;
+  }
+
+  .summary-tile {
+    background: var(--surface);
+    border-radius: var(--radius-md);
+    padding: 18px 16px;
+    box-shadow: var(--shadow-soft);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .summary-label {
+    font-size: 0.78rem;
+    color: var(--ink-3);
+    font-weight: 400;
+  }
+
+  .summary-value {
+    font-size: 0.94rem;
+    color: var(--ink);
+    font-weight: 500;
+    letter-spacing: -0.01em;
+  }
+
+  .privacy-article {
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+
+  .policy-section {
+    padding-bottom: 28px;
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .policy-section:last-child {
+    border-bottom: none;
+    padding-bottom: 0;
+  }
+
+  .policy-section h2 {
+    font-size: 1.25rem;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+    margin-bottom: 12px;
+  }
+
+  .policy-section p {
+    font-size: 0.97rem;
+    line-height: 1.72;
+    color: var(--ink-2);
+    margin-bottom: 10px;
+  }
+
+  .policy-section p:last-child {
+    margin-bottom: 0;
+  }
+
+  .policy-section ul {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 10px;
+  }
+
+  .policy-section li {
+    position: relative;
+    padding-left: 18px;
+    font-size: 0.95rem;
+    line-height: 1.68;
+    color: var(--ink-2);
+  }
+
+  .policy-section li::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 11px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--ink-3);
+  }
+
+  .policy-section strong {
+    font-weight: 500;
+    color: var(--ink);
+  }
+
+  .policy-section a {
+    color: var(--ink);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-decoration-color: rgba(17, 18, 20, 0.28);
+    transition: text-decoration-color 0.2s var(--ease);
+  }
+
+  .policy-section a:hover {
+    text-decoration-color: var(--ink);
+  }
+
+  .policy-section code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+      monospace;
+    font-size: 0.85em;
+    background: var(--bg-subtle);
+    color: var(--ink);
+    padding: 2px 6px;
+    border-radius: 6px;
+  }
+
+  @media (max-width: 720px) {
+    .privacy-main {
+      padding: 108px 0 56px;
+    }
+
+    .privacy-summary {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+</style>

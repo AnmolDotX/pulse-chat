@@ -4,6 +4,7 @@ import "../styles/global.css";
 interface Props {
   title?: string;
   description?: string;
+  canonicalPath?: string;
 }
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, "");
@@ -12,9 +13,10 @@ const siteUrl = "https://pulse.zarasana.com";
 const {
   title = "Pulse : Free Offline Messaging App Without Internet",
   description = "Free offline Bluetooth & Wi-Fi chat app for Android. Message, send voice notes, and share files directly with zero internet, accounts, or servers.",
+  canonicalPath = "/",
 } = Astro.props;
 
-const canonicalUrl = `${siteUrl}/`;
+const canonicalUrl = `${siteUrl}${canonicalPath.startsWith("/") ? canonicalPath : `/${canonicalPath}`}`;
 const ogImageUrl = `${siteUrl}/images/og-cover.jpg`;
 
 const softwareJsonLd = {

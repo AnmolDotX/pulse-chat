@@ -29,6 +29,7 @@ yarn-error.*
 # macOS
 .DS_Store
 *.pem
+!certs/ota-cert.pem
 
 # local env files
 .env*.local
@@ -53,3 +54,8 @@ website/.astro/
 
 # Local AI agent skills (keep locally, do not pollute GitHub language stats)
 .agents/
+
+# Local release & OTA secrets / CI staging
+certs/*private*.pem
+*.keystore
+ota-release-assets/
