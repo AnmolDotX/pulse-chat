@@ -27,7 +27,7 @@ function withReleaseSigning(config) {
       }
 
       const releaseSigningLine =
-        /(release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/;
+        /(buildTypes\s*\{[\s\S]*?\brelease\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/;
       if (releaseSigningLine.test(contents)) {
         contents = contents.replace(
           releaseSigningLine,
