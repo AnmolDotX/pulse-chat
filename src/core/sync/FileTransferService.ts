@@ -32,6 +32,7 @@ import {
   type FileResumePayload,
 } from "@/core/networking/protocol/files";
 import { useAppStore } from "@/core/state/appStore";
+import { PermissionManager } from "../permissions/PermissionManager";
 import { useChatStore } from "@/core/state/chatStore";
 import { useConnectionStore } from "@/core/state/connectionStore";
 import { useNotificationStore } from "@/core/state/notificationStore";
@@ -232,6 +233,8 @@ class FileTransferServiceImpl {
       throw new Error("Local profile is not ready.");
     }
 
+    await PermissionManager.requestNotificationPermission();
+
     const fileId = Crypto.randomUUID();
     const messageId = Crypto.randomUUID();
     const conversationId = MessageRepository.getConversationId(
@@ -301,6 +304,8 @@ class FileTransferServiceImpl {
     const existing = await FileRepository.getFileById(fileId);
     const senderId = offer?.senderId ?? existing?.ownerId;
     if (!profile || !senderId) return;
+
+    await PermissionManager.requestNotificationPermission();
 
     const requiredSize = offer?.fileSize ?? existing?.fileSize ?? 0;
     await this.assertSufficientStorage(requiredSize);

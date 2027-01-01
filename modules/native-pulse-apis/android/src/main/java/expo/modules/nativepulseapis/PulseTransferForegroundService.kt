@@ -57,6 +57,11 @@ class PulseTransferForegroundService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onDestroy() {
+        stopForegroundCompat()
+        super.onDestroy()
+    }
+
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -93,6 +98,8 @@ class PulseTransferForegroundService : Service() {
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
 
         if (subtitle.isNotEmpty()) {
             builder.setContentText(subtitle)

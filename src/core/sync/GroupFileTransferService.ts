@@ -27,6 +27,7 @@ import {
   type GroupMessagePayload,
 } from "@/core/networking/protocol/groups";
 import { useAppStore } from "@/core/state/appStore";
+import { PermissionManager } from "../permissions/PermissionManager";
 import { useConnectionStore } from "@/core/state/connectionStore";
 import { useGroupStore } from "@/core/state/groupStore";
 import type { GroupFileAssetRecord, GroupMessageRecord } from "@/core/types/models";
@@ -165,6 +166,8 @@ class GroupFileTransferServiceImpl {
     const group = await GroupRepository.getGroupById(groupId);
     if (!group || group.localStatus !== "ACTIVE") return null;
 
+    await PermissionManager.requestNotificationPermission();
+
     const fileId = Crypto.randomUUID();
     const prepared = await NativePulseApisModule.prepareOutgoingFile(
       input.uri,
@@ -299,6 +302,8 @@ class GroupFileTransferServiceImpl {
 
     const asset = await GroupFileRepository.getAsset(fileId);
     if (!asset || asset.localStatus === "COMPLETED") return;
+
+    await PermissionManager.requestNotificationPermission();
 
     await this.assertSufficientStorage(asset.fileSize);
 

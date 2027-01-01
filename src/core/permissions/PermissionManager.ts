@@ -11,6 +11,8 @@ export interface PermissionCheckResult {
 /**
  * Centralized Android permission and hardware radio (Bluetooth, Wi-Fi, Location) manager.
  */
+let notificationPromptedThisSession = false;
+
 export const PermissionManager = {
   getRequiredPermissions(): Permission[] {
     if (Platform.OS !== "android") return [];
@@ -72,11 +74,35 @@ export const PermissionManager = {
       }
     }
 
+    await this.requestNotificationPermission();
+
     return {
       granted: denied.length === 0,
       denied,
       permanentlyDenied,
     };
+  },
+
+  async requestNotificationPermission(): Promise<boolean> {
+    if (Platform.OS !== "android" || Number(Platform.Version) < 33) {
+      return true;
+    }
+
+    const perm = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS;
+    if (!perm) return true;
+
+    try {
+      const alreadyGranted = await PermissionsAndroid.check(perm);
+      if (alreadyGranted) return true;
+
+      if (notificationPromptedThisSession) return false;
+      notificationPromptedThisSession = true;
+
+      const status = await PermissionsAndroid.request(perm);
+      return status === PermissionsAndroid.RESULTS.GRANTED;
+    } catch {
+      return false;
+    }
   },
 
   async getRadioStatus(): Promise<RadioStatus> {
