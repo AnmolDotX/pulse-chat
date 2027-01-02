@@ -1,0 +1,67 @@
+{
+  "voice": "en-US-AndrewNeural",
+  "total_duration_s": 24.5,
+  "total_frames_60fps": 1470,
+  "lines": [
+    {
+      "id": "vo_1",
+      "file": "audio/story-vo_1.wav",
+      "text": "What if you could message anyone, with zero internet?",
+      "start_s": 0.25,
+      "duration_s": 2.363,
+      "end_s": 2.613,
+      "start_frame": 15,
+      "end_frame": 157
+    },
+    {
+      "id": "vo_2",
+      "file": "audio/story-vo_2.wav",
+      "text": "Texts, voice notes, photos, and full-quality files \u2014 all from one offline app!",
+      "start_s": 3.033,
+      "duration_s": 4.242,
+      "end_s": 7.275,
+      "start_frame": 182,
+      "end_frame": 436
+    },
+    {
+      "id": "vo_3",
+      "file": "audio/story-vo_3.wav",
+      "text": "Just open Pulse! Nearby phones show up right around you, over Bluetooth and Wi-Fi.",
+      "start_s": 7.725,
+      "duration_s": 4.191,
+      "end_s": 11.916,
+      "start_frame": 464,
+      "end_frame": 715
+    },
+    {
+      "id": "vo_4",
+      "file": "audio/story-vo_4.wav",
+      "text": "No accounts! No servers! You tap Accept, and it transfers right there!",
+      "start_s": 12.336,
+      "duration_s": 3.527,
+      "end_s": 15.863,
+      "start_frame": 740,
+      "end_frame": 952
+    },
+    {
+      "id": "vo_5",
+      "file": "audio/story-vo_5.wav",
+      "text": "Zero signal on a flight, a trek, or a concert? You stay connected!",
+      "start_s": 16.313,
+      "duration_s": 3.425,
+      "end_s": 19.738,
+      "start_frame": 979,
+      "end_frame": 1184
+    },
+    {
+      "id": "vo_6",
+      "file": "audio/story-vo_6.wav",
+      "text": "Only possible on Pulse! Try it now on the Play Store!",
+      "start_s": 20.158,
+      "duration_s": 2.634,
+      "end_s": 22.792,
+      "start_frame": 1209,
+      "end_frame": 1368
+    }
+  ]
+}

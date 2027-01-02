@@ -21,16 +21,16 @@ import { DEFAULT_ORB_THEME, type OrbThemeId } from "@/theme/colors";
  * Standalone 3D-lit volumetric shader orbs (zero raster images, zero strobing).
  *
  * One silky-smooth SkSL fragment shader supporting 10 orb themes (`u_mode` 0..9):
- *   0 — Pulse       : default monochrome obsidian-to-silver liquid glass sphere
- *   1 — Batman      : pure black/white/gray storm sphere + glowing silver bat SDF
- *   2 — Doctor Doom : fractured dark gunmetal sphere + smooth emerald magma fissures
- *   3 — Spider-Man  : crimson 3D web sphere + smooth scarlet energy sheen + spider SDF
- *   4 — Ultron      : liquid-chrome AI sphere + smooth cobalt-cyan filaments & rings
- *   5 — Iron Man    : dark crimson & brushed gold Arc Reactor sphere + segmented rings
- *   6 — Captain Am. : metallic vibranium shield rings + glowing 5-point star SDF
- *   7 — Black Widow : matte obsidian silk sphere + glowing crimson hourglass SDF
- *   8 — Thor        : dark storm-cloud sphere + smooth gliding Bifrost lightning flow
- *   9 — Hulk        : surging gamma-green plasma sphere + deep emerald veins
+ *   0 — Pulse    : default monochrome obsidian-to-silver liquid glass sphere
+ *   1 — Nocturne : pure black/white/gray storm sphere + glowing silver wing SDF
+ *   2 — Rift     : fractured dark gunmetal sphere + smooth emerald magma fissures
+ *   3 — Crimson  : crimson 3D weave sphere + smooth scarlet energy sheen + emblem SDF
+ *   4 — Aether   : liquid-chrome AI sphere + smooth cobalt-cyan filaments & rings
+ *   5 — Solaris  : dark crimson & brushed gold fusion sphere + segmented rings
+ *   6 — Aegis    : metallic concentric alloy rings + glowing 5-point star SDF
+ *   7 — Velvet   : matte obsidian silk sphere + glowing ruby hourglass SDF
+ *   8 — Tempest  : dark storm-cloud sphere + smooth gliding electric current flow
+ *   9 — Kinetic  : surging jade-green plasma sphere + deep emerald veins
  *
  * Every animation uses purely continuous sinusoidal / FBM phase motion (no
  * stepped `floor(t * ...)` flickers or jitter) so motion stays liquid smooth.
@@ -179,7 +179,7 @@ float sdBat(float2 p) {
   return min(min(wings, torso), tail);
 }
 
-// 5-pointed star SDF (Captain America shield core)
+// 5-pointed star SDF (Aegis core)
 float sdStar5(float2 p, float r, float rf) {
   const float2 k1 = float2(0.809016994375, -0.587785252292);
   const float2 k2 = float2(-k1.x, k1.y);
@@ -193,7 +193,7 @@ float sdStar5(float2 p, float r, float rf) {
   return length(p - ba * h) * sign(p.y * ba.x - p.x * ba.y);
 }
 
-// Black Widow hourglass SDF (two mirrored triangles meeting at center)
+// Velvet hourglass SDF (two mirrored triangles meeting at center)
 float sdHourglass(float2 p) {
   float2 q = float2(abs(p.x), abs(p.y));
   float h = 0.38;
@@ -252,9 +252,9 @@ float4 modePulse(float2 uv, float2 sp, float r, float z, float3 N, float sphereM
 }
 
 // ---------------------------------------------------------------------------
-// Mode 1 — Batman (Pure Black, White & Gray): obsidian storm + silver bat SDF
+// Mode 1 — Nocturne (Pure Black, White & Gray): obsidian storm + silver crest
 // ---------------------------------------------------------------------------
-float4 modeBatman(float2 uv, float2 sp, float r, float z, float3 N, float sphereMask, float t) {
+float4 modeNocturne(float2 uv, float2 sp, float r, float z, float3 N, float sphereMask, float t) {
   float3 L = normalize(float3(-0.46, 0.56, 0.69));
   float3 H = normalize(L + float3(0.0, 0.0, 1.0));
   float ndotl = max(dot(N, L), 0.0);
@@ -295,9 +295,9 @@ float4 modeBatman(float2 uv, float2 sp, float r, float z, float3 N, float sphere
 }
 
 // ---------------------------------------------------------------------------
-// Mode 2 — Doctor Doom: fractured gunmetal sphere + emerald magma fissures
+// Mode 2 — Rift: fractured gunmetal sphere + emerald magma fissures
 // ---------------------------------------------------------------------------
-float4 modeDoom(float2 uv, float2 sp, float r, float z, float3 N, float sphereMask, float t) {
+float4 modeRift(float2 uv, float2 sp, float r, float z, float3 N, float sphereMask, float t) {
   float3 L = normalize(float3(-0.42, 0.58, 0.70));
   float3 H = normalize(L + float3(0.0, 0.0, 1.0));
   float ndotl = max(dot(N, L), 0.0);
@@ -349,9 +349,9 @@ float4 modeDoom(float2 uv, float2 sp, float r, float z, float3 N, float sphereMa
 }
 
 // ---------------------------------------------------------------------------
-// Mode 3 — Spider-Man: smooth crimson web sphere + gliding sheen + spider SDF
+// Mode 3 — Crimson: smooth crimson weave sphere + gliding sheen
 // ---------------------------------------------------------------------------
-float4 modeSpider(float2 uv, float2 sp, float r, float z, float3 N, float sphereMask, float t) {
+float4 modeCrimson(float2 uv, float2 sp, float r, float z, float3 N, float sphereMask, float t) {
   float3 L = normalize(float3(-0.38, 0.62, 0.68));
   float3 H = normalize(L + float3(0.0, 0.0, 1.0));
   float ndotl = max(dot(N, L), 0.0);
@@ -405,9 +405,9 @@ float4 modeSpider(float2 uv, float2 sp, float r, float z, float3 N, float sphere
 }
 
 // ---------------------------------------------------------------------------
-// Mode 4 — Ultron: smooth liquid-chrome AI sphere + flowing filaments & rings
+// Mode 4 — Aether: smooth liquid-chrome sphere + flowing filaments & rings
 // ---------------------------------------------------------------------------
-float4 modeUltron(float2 uv, float2 sp, float r, float z, float3 N, float sphereMask, float t) {
+float4 modeAether(float2 uv, float2 sp, float r, float z, float3 N, float sphereMask, float t) {
   float3 L = normalize(float3(-0.40, 0.60, 0.69));
   float3 H = normalize(L + float3(0.0, 0.0, 1.0));
   float beat = 0.5 + 0.5 * sin(t * 1.5);
@@ -467,9 +467,9 @@ float4 modeUltron(float2 uv, float2 sp, float r, float z, float3 N, float sphere
 }
 
 // ---------------------------------------------------------------------------
-// Mode 5 — Iron Man: dark crimson & gold sphere with warm Arc Reactor core
+// Mode 5 — Solaris: dark crimson & gold sphere with warm fusion core
 // ---------------------------------------------------------------------------
-float4 modeIronMan(float2 uv, float2 sp, float r, float z, float3 N, float sphereMask, float t) {
+float4 modeSolaris(float2 uv, float2 sp, float r, float z, float3 N, float sphereMask, float t) {
   float3 L = normalize(float3(-0.38, 0.58, 0.71));
   float3 H = normalize(L + float3(0.0, 0.0, 1.0));
   float ndotl = max(dot(N, L), 0.0);
@@ -483,7 +483,7 @@ float4 modeIronMan(float2 uv, float2 sp, float r, float z, float3 N, float spher
   float3 armor = mix(float3(0.20, 0.025, 0.025), float3(0.50, 0.065, 0.045), ndotl * 0.7 + z * 0.3)
                + float3(0.98, 0.76, 0.32) * (spec * 0.85 + pow(fresnel, 2.0) * 0.55);
 
-  // Arc Reactor segmented inner rings
+  // Fusion segmented inner rings
   float ring1 = smoothstep(0.035, 0.008, abs(sr - 0.52));
   float seg1 = smoothstep(0.32, 0.42, abs(sin((ang + t * 0.25) * 5.0)));
   float ring2 = smoothstep(0.026, 0.006, abs(sr - 0.32));
@@ -502,9 +502,9 @@ float4 modeIronMan(float2 uv, float2 sp, float r, float z, float3 N, float spher
 }
 
 // ---------------------------------------------------------------------------
-// Mode 6 — Captain America: vibranium shield bands + glowing 5-point star SDF
+// Mode 6 — Aegis: concentric metallic alloy bands + glowing 5-point star SDF
 // ---------------------------------------------------------------------------
-float4 modeCaptain(float2 uv, float2 sp, float r, float z, float3 N, float sphereMask, float t) {
+float4 modeAegis(float2 uv, float2 sp, float r, float z, float3 N, float sphereMask, float t) {
   float3 L = normalize(float3(-0.36, 0.60, 0.71));
   float3 H = normalize(L + float3(0.0, 0.0, 1.0));
   float ndotl = max(dot(N, L), 0.0);
@@ -513,7 +513,7 @@ float4 modeCaptain(float2 uv, float2 sp, float r, float z, float3 N, float spher
   float sr = length(sp);
   float sweep = 0.5 + 0.5 * sin(atan(sp.y, sp.x + 0.00001) - t * 0.7);
 
-  // Classic vibranium concentric bands (outer crimson, silver, inner crimson, deep cobalt center)
+  // Concentric metallic alloy bands (outer crimson, silver, inner crimson, deep cobalt center)
   float3 cRed = float3(0.76, 0.12, 0.16);
   float3 cSilver = float3(0.84, 0.88, 0.93);
   float3 cBlue = float3(0.06, 0.20, 0.48);
@@ -539,9 +539,9 @@ float4 modeCaptain(float2 uv, float2 sp, float r, float z, float3 N, float spher
 }
 
 // ---------------------------------------------------------------------------
-// Mode 7 — Black Widow: matte obsidian silk sphere + crimson hourglass SDF
+// Mode 7 — Velvet: matte obsidian silk sphere + glowing ruby hourglass SDF
 // ---------------------------------------------------------------------------
-float4 modeBlackWidow(float2 uv, float2 sp, float r, float z, float3 N, float sphereMask, float t) {
+float4 modeVelvet(float2 uv, float2 sp, float r, float z, float3 N, float sphereMask, float t) {
   float3 L = normalize(float3(-0.42, 0.56, 0.71));
   float3 H = normalize(L + float3(0.0, 0.0, 1.0));
   float ndotl = max(dot(N, L), 0.0);
@@ -574,9 +574,9 @@ float4 modeBlackWidow(float2 uv, float2 sp, float r, float z, float3 N, float sp
 }
 
 // ---------------------------------------------------------------------------
-// Mode 8 — Thor: dark storm-cloud sphere + smooth gliding Bifrost currents
+// Mode 8 — Tempest: dark storm-cloud sphere + smooth gliding electric currents
 // ---------------------------------------------------------------------------
-float4 modeThor(float2 uv, float2 sp, float r, float z, float3 N, float sphereMask, float t) {
+float4 modeTempest(float2 uv, float2 sp, float r, float z, float3 N, float sphereMask, float t) {
   float3 L = normalize(float3(-0.40, 0.60, 0.69));
   float3 H = normalize(L + float3(0.0, 0.0, 1.0));
   float ndotl = max(dot(N, L), 0.0);
@@ -606,9 +606,9 @@ float4 modeThor(float2 uv, float2 sp, float r, float z, float3 N, float sphereMa
 }
 
 // ---------------------------------------------------------------------------
-// Mode 9 — Hulk: dense surging gamma-green plasma sphere + deep veins
+// Mode 9 — Kinetic: dense surging jade-green plasma sphere + deep veins
 // ---------------------------------------------------------------------------
-float4 modeHulk(float2 uv, float2 sp, float r, float z, float3 N, float sphereMask, float t) {
+float4 modeKinetic(float2 uv, float2 sp, float r, float z, float3 N, float sphereMask, float t) {
   float3 L = normalize(float3(-0.38, 0.56, 0.72));
   float3 H = normalize(L + float3(0.0, 0.0, 1.0));
   float ndotl = max(dot(N, L), 0.0);
@@ -657,23 +657,23 @@ half4 main(float2 fragCoord) {
   if (u_mode < 0.5) {
     res = modePulse(uv, sp, r, z, N, sphereMask, t);
   } else if (u_mode < 1.5) {
-    res = modeBatman(uv, sp, r, z, N, sphereMask, t);
+    res = modeNocturne(uv, sp, r, z, N, sphereMask, t);
   } else if (u_mode < 2.5) {
-    res = modeDoom(uv, sp, r, z, N, sphereMask, t);
+    res = modeRift(uv, sp, r, z, N, sphereMask, t);
   } else if (u_mode < 3.5) {
-    res = modeSpider(uv, sp, r, z, N, sphereMask, t);
+    res = modeCrimson(uv, sp, r, z, N, sphereMask, t);
   } else if (u_mode < 4.5) {
-    res = modeUltron(uv, sp, r, z, N, sphereMask, t);
+    res = modeAether(uv, sp, r, z, N, sphereMask, t);
   } else if (u_mode < 5.5) {
-    res = modeIronMan(uv, sp, r, z, N, sphereMask, t);
+    res = modeSolaris(uv, sp, r, z, N, sphereMask, t);
   } else if (u_mode < 6.5) {
-    res = modeCaptain(uv, sp, r, z, N, sphereMask, t);
+    res = modeAegis(uv, sp, r, z, N, sphereMask, t);
   } else if (u_mode < 7.5) {
-    res = modeBlackWidow(uv, sp, r, z, N, sphereMask, t);
+    res = modeVelvet(uv, sp, r, z, N, sphereMask, t);
   } else if (u_mode < 8.5) {
-    res = modeThor(uv, sp, r, z, N, sphereMask, t);
+    res = modeTempest(uv, sp, r, z, N, sphereMask, t);
   } else {
-    res = modeHulk(uv, sp, r, z, N, sphereMask, t);
+    res = modeKinetic(uv, sp, r, z, N, sphereMask, t);
   }
 
   float edge = smoothstep(1.0, 0.82, r);
@@ -695,15 +695,15 @@ export interface OrbShaderPreset {
 
 export const ORB_SHADER_PRESETS: Record<OrbThemeId, OrbShaderPreset> = {
   pulse: { mode: 0, primary: "#F5F6F8", secondary: "#9CA3AF", staticTime: 2.0 },
-  batman: { mode: 1, primary: "#E5E7EB", secondary: "#6B7280", staticTime: 3.1 },
-  doom: { mode: 2, primary: "#22C55E", secondary: "#86EFAC", staticTime: 3.4 },
-  spiderman: { mode: 3, primary: "#EF4444", secondary: "#FCA5A5", staticTime: 2.6 },
-  ultron: { mode: 4, primary: "#3B82F6", secondary: "#67E8F9", staticTime: 4.1 },
-  ironman: { mode: 5, primary: "#F59E0B", secondary: "#EF4444", staticTime: 1.8 },
-  captain: { mode: 6, primary: "#38BDF8", secondary: "#EF4444", staticTime: 2.2 },
-  blackwidow: { mode: 7, primary: "#F43F5E", secondary: "#FB7185", staticTime: 1.5 },
-  thor: { mode: 8, primary: "#60A5FA", secondary: "#E0F2FE", staticTime: 3.8 },
-  hulk: { mode: 9, primary: "#4ADE80", secondary: "#16A34A", staticTime: 2.9 },
+  nocturne: { mode: 1, primary: "#E5E7EB", secondary: "#6B7280", staticTime: 3.1 },
+  rift: { mode: 2, primary: "#22C55E", secondary: "#86EFAC", staticTime: 3.4 },
+  crimson: { mode: 3, primary: "#EF4444", secondary: "#FCA5A5", staticTime: 2.6 },
+  aether: { mode: 4, primary: "#3B82F6", secondary: "#67E8F9", staticTime: 4.1 },
+  solaris: { mode: 5, primary: "#F59E0B", secondary: "#EF4444", staticTime: 1.8 },
+  aegis: { mode: 6, primary: "#38BDF8", secondary: "#EF4444", staticTime: 2.2 },
+  velvet: { mode: 7, primary: "#F43F5E", secondary: "#FB7185", staticTime: 1.5 },
+  tempest: { mode: 8, primary: "#60A5FA", secondary: "#E0F2FE", staticTime: 3.8 },
+  kinetic: { mode: 9, primary: "#4ADE80", secondary: "#16A34A", staticTime: 2.9 },
 };
 
 const TIME_WRAP_S = 900;

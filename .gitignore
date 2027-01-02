@@ -59,3 +59,7 @@ website/.astro/
 certs/*private*.pem
 *.keystore
 ota-release-assets/
+
+# Remotion promo video dependencies & rendered outputs
+video/node_modules/
+video/out/

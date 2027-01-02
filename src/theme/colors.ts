@@ -1,14 +1,14 @@
 export type OrbThemeId =
   | "pulse"
-  | "batman"
-  | "doom"
-  | "spiderman"
-  | "ultron"
-  | "ironman"
-  | "captain"
-  | "blackwidow"
-  | "thor"
-  | "hulk";
+  | "nocturne"
+  | "rift"
+  | "crimson"
+  | "aether"
+  | "solaris"
+  | "aegis"
+  | "velvet"
+  | "tempest"
+  | "kinetic";
 
 export const DEFAULT_ORB_THEME: OrbThemeId = "pulse";
 
@@ -33,35 +33,35 @@ export const ORB_THEMES: OrbThemeConfig[] = [
     glowColor: "rgba(245, 246, 248, 0.24)",
   },
   {
-    id: "batman",
-    name: "Batman",
-    tagline: "Dark Knight",
+    id: "nocturne",
+    name: "Nocturne",
+    tagline: "Storm Shadow",
     accent: "#E5E7EB",
     accentSoft: "rgba(229, 231, 235, 0.14)",
     accentText: "#0A0B0D",
     glowColor: "rgba(229, 231, 235, 0.26)",
   },
   {
-    id: "doom",
-    name: "Doctor Doom",
-    tagline: "Battleworld",
+    id: "rift",
+    name: "Rift",
+    tagline: "Emerald Core",
     accent: "#22C55E",
     accentSoft: "rgba(34, 197, 94, 0.16)",
     accentText: "#0A0B0D",
     glowColor: "rgba(34, 197, 94, 0.28)",
   },
   {
-    id: "spiderman",
-    name: "Spider-Man",
-    tagline: "Crimson Web",
+    id: "crimson",
+    name: "Crimson",
+    tagline: "Scarlet Weave",
     accent: "#EF4444",
     accentSoft: "rgba(239, 68, 68, 0.16)",
     accentText: "#FFFFFF",
     glowColor: "rgba(239, 68, 68, 0.28)",
   },
   {
-    id: "ultron",
-    name: "Ultron",
+    id: "aether",
+    name: "Aether",
     tagline: "Plasma Core",
     accent: "#3B82F6",
     accentSoft: "rgba(59, 130, 246, 0.16)",
@@ -69,45 +69,45 @@ export const ORB_THEMES: OrbThemeConfig[] = [
     glowColor: "rgba(59, 130, 246, 0.28)",
   },
   {
-    id: "ironman",
-    name: "Iron Man",
-    tagline: "Arc Reactor",
+    id: "solaris",
+    name: "Solaris",
+    tagline: "Fusion Core",
     accent: "#F59E0B",
     accentSoft: "rgba(245, 158, 11, 0.16)",
     accentText: "#0A0B0D",
     glowColor: "rgba(245, 158, 11, 0.28)",
   },
   {
-    id: "captain",
-    name: "Captain America",
-    tagline: "Vibranium",
+    id: "aegis",
+    name: "Aegis",
+    tagline: "Alloy Rings",
     accent: "#38BDF8",
     accentSoft: "rgba(56, 189, 248, 0.16)",
     accentText: "#0A0B0D",
     glowColor: "rgba(56, 189, 248, 0.28)",
   },
   {
-    id: "blackwidow",
-    name: "Black Widow",
-    tagline: "Stealth",
+    id: "velvet",
+    name: "Velvet",
+    tagline: "Obsidian Silk",
     accent: "#F43F5E",
     accentSoft: "rgba(244, 63, 94, 0.16)",
     accentText: "#FFFFFF",
     glowColor: "rgba(244, 63, 94, 0.28)",
   },
   {
-    id: "thor",
-    name: "Thor",
-    tagline: "Stormbreaker",
+    id: "tempest",
+    name: "Tempest",
+    tagline: "Arc Storm",
     accent: "#60A5FA",
     accentSoft: "rgba(96, 165, 250, 0.16)",
     accentText: "#0A0B0D",
     glowColor: "rgba(96, 165, 250, 0.28)",
   },
   {
-    id: "hulk",
-    name: "Hulk",
-    tagline: "Gamma Core",
+    id: "kinetic",
+    name: "Kinetic",
+    tagline: "Jade Surge",
     accent: "#4ADE80",
     accentSoft: "rgba(74, 222, 128, 0.16)",
     accentText: "#0A0B0D",
@@ -117,16 +117,35 @@ export const ORB_THEMES: OrbThemeConfig[] = [
 
 export const ORB_THEMES_MAP: Record<OrbThemeId, OrbThemeConfig> = {
   pulse: ORB_THEMES[0],
-  batman: ORB_THEMES[1],
-  doom: ORB_THEMES[2],
-  spiderman: ORB_THEMES[3],
-  ultron: ORB_THEMES[4],
-  ironman: ORB_THEMES[5],
-  captain: ORB_THEMES[6],
-  blackwidow: ORB_THEMES[7],
-  thor: ORB_THEMES[8],
-  hulk: ORB_THEMES[9],
+  nocturne: ORB_THEMES[1],
+  rift: ORB_THEMES[2],
+  crimson: ORB_THEMES[3],
+  aether: ORB_THEMES[4],
+  solaris: ORB_THEMES[5],
+  aegis: ORB_THEMES[6],
+  velvet: ORB_THEMES[7],
+  tempest: ORB_THEMES[8],
+  kinetic: ORB_THEMES[9],
 };
+
+// Seamless migration map for beta installs that stored pre-rename theme IDs in SQLite
+const LEGACY_ORB_THEME_ALIASES: Record<string, OrbThemeId> = {
+  batman: "nocturne",
+  doom: "rift",
+  spiderman: "crimson",
+  ultron: "aether",
+  ironman: "solaris",
+  captain: "aegis",
+  blackwidow: "velvet",
+  thor: "tempest",
+  hulk: "kinetic",
+};
+
+export function resolveOrbThemeId(value: string | null): OrbThemeId {
+  if (!value) return DEFAULT_ORB_THEME;
+  if (value in ORB_THEMES_MAP) return value as OrbThemeId;
+  return LEGACY_ORB_THEME_ALIASES[value] ?? DEFAULT_ORB_THEME;
+}
 
 export interface ThemeColors {
   background: string;

@@ -29,7 +29,7 @@ Pulse's Radar centerpiece is an interactive, theme-colored 3D-lit energy sphere 
 
 ### 1. Single unified 10-theme SkSL fragment shader (`src/components/OrbShaderCanvas.tsx`)
 
-- `ORB_SHADER_SKSL` is compiled **once** and cached in module scope (`cachedEffect`). A single `u_mode` float (`0..9`) selects between 10 volumetric presets defined in `ORB_SHADER_PRESETS` and `src/theme/colors.ts` (`pulse`, `batman`, `doom`, `spiderman`, `ultron`, `ironman`, `captain`, `blackwidow`, `thor`, `hulk`).
+- `ORB_SHADER_SKSL` is compiled **once** and cached in module scope (`cachedEffect`). A single `u_mode` float (`0..9`) selects between 10 volumetric presets defined in `ORB_SHADER_PRESETS` and `src/theme/colors.ts` (`pulse`, `nocturne`, `rift`, `crimson`, `aether`, `solaris`, `aegis`, `velvet`, `tempest`, `kinetic`).
 - Every preset computes analytical sphere normals (`z = sqrt(max(0.0, 1.0 - dot(sp, sp)))`), directional Blinn-Phong specular highlights, Fresnel rim glow, and procedural geometry:
   - 4-octave rotated `fbm()` mist and filaments (`modePulse`, `modeBatman`, `modeThor`, `modeHulk`).
   - Dual-layer `voronoiCrack()` magma fissures on gunmetal plates (`modeDoom`).

@@ -1,0 +1,31 @@
+{
+  "name": "pulse-promo-video",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Remotion promotional videos for Pulse (9:16 Viral Short + 16:9 Launch Trailer)",
+  "scripts": {
+    "dev": "remotion studio",
+    "studio": "remotion studio",
+    "audio:gen": "python3 scripts/generate_audio.py",
+    "audio:story": "python3 scripts/generate_story_audio.py",
+    "render:story": "remotion render PulseStory out/pulse-story-16x9.mp4 --codec=h264 --crf=16 --gl=angle",
+    "render:story:vertical": "remotion render PulseStoryVertical out/pulse-story-9x16.mp4 --codec=h264 --crf=16 --gl=angle",
+    "render:short": "remotion render PulseShort out/pulse-short-9x16.mp4 --codec=h264 --crf=16 --gl=angle",
+    "render:trailer": "remotion render PulseTrailer out/pulse-trailer-16x9.mp4 --codec=h264 --crf=16 --gl=angle",
+    "render:all": "pnpm run render:story && pnpm run render:story:vertical && pnpm run render:short && pnpm run render:trailer",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.286",
+    "@remotion/google-fonts": "^4.0.286",
+    "@remotion/media": "^4.0.286",
+    "@remotion/transitions": "^4.0.286",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "remotion": "^4.0.286"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "typescript": "^5.8.2"
+  }
+}

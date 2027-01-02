@@ -1,6 +1,10 @@
 import { create } from "zustand";
 import type { RadioStatus } from "../../../modules/native-pulse-apis/src/NativePulseApis.types";
-import { DEFAULT_ORB_THEME, ORB_THEMES_MAP, type OrbThemeId } from "@/theme/colors";
+import {
+  DEFAULT_ORB_THEME,
+  resolveOrbThemeId,
+  type OrbThemeId,
+} from "@/theme/colors";
 import { DatabaseManager } from "../database/DatabaseManager";
 import { PermissionManager } from "../permissions/PermissionManager";
 import { IdentityService } from "../security/IdentityService";
@@ -39,10 +43,6 @@ function computeRadiosReady(status: RadioStatus): boolean {
   return status.bluetoothEnabled && status.wifiEnabled && status.locationEnabled;
 }
 
-function isOrbThemeId(value: string | null): value is OrbThemeId {
-  return Boolean(value && value in ORB_THEMES_MAP);
-}
-
 export const useAppStore = create<AppStoreState>((set) => ({
   isBootstrapped: false,
   bootstrapError: null,
@@ -71,6 +71,13 @@ export const useAppStore = create<AppStoreState>((set) => ({
         DatabaseManager.getSetting("haptics_enabled").catch(() => null),
       ]);
 
+      const resolvedOrbTheme = resolveOrbThemeId(storedOrbTheme);
+      if (storedOrbTheme && storedOrbTheme !== resolvedOrbTheme) {
+        void DatabaseManager.setSetting("orb_theme", resolvedOrbTheme).catch(
+          () => undefined
+        );
+      }
+
       set({
         isBootstrapped: true,
         bootstrapError: null,
@@ -79,9 +86,7 @@ export const useAppStore = create<AppStoreState>((set) => ({
         radioStatus,
         radiosReady: computeRadiosReady(radioStatus),
         onboardingCompleted: Boolean(profile) && permissionsGranted,
-        orbTheme: isOrbThemeId(storedOrbTheme)
-          ? storedOrbTheme
-          : DEFAULT_ORB_THEME,
+        orbTheme: resolvedOrbTheme,
         hapticsEnabled: storedHaptics !== "false",
       });
     } catch (error) {
